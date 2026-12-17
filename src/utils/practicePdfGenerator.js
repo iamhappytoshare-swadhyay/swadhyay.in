@@ -274,15 +274,17 @@ export async function generatePracticeQuizPdfBlob({
    * Build ONE bordered OMR column box for a slice of questions (no inner grid lines).
    * qSlice: array of { qNo (1-indexed), q (question object) }
    */
-  function buildOmrColumnTable(qSlice, maxOpts) {
-    const step = maxOpts > 4 ? 19 : 23
-    const vbWidth = Math.max(88, maxOpts * step + 4)
-    const svgWidth = Math.min(100, Math.max(82, maxOpts * 20))
-    const bubbleLetters = Array.from({ length: maxOpts }, (_, i) =>
-      (OPTION_LETTERS[i] || String(i + 1)).toUpperCase(),
-    )
-
-    const buildRowBubblesSvg = () => {
+  function buildOmrColumnTable(qSlice) {
+    const svgCache = {}
+    const getRowSvg = (optCount) => {
+      const count = Math.min(6, Math.max(4, Number(optCount || 4)))
+      if (svgCache[count]) return svgCache[count]
+      const step = count > 4 ? 19 : 23
+      const vbWidth = Math.max(88, count * step + 4)
+      const svgWidth = Math.min(100, Math.max(82, count * 20))
+      const bubbleLetters = Array.from({ length: count }, (_, i) =>
+        (OPTION_LETTERS[i] || String(i + 1)).toUpperCase(),
+      )
       const circles = bubbleLetters
         .map((letter, i) => {
           const cx = 10 + i * step
@@ -292,10 +294,12 @@ export async function generatePracticeQuizPdfBlob({
           )
         })
         .join('')
-      return `<svg width="${svgWidth}" height="11.6" viewBox="0 0 ${vbWidth} 12.4">${circles}</svg>`
+      svgCache[count] = {
+        svg: `<svg width="${svgWidth}" height="11.6" viewBox="0 0 ${vbWidth} 12.4">${circles}</svg>`,
+        width: svgWidth,
+      }
+      return svgCache[count]
     }
-
-    const rowSvg = buildRowBubblesSvg()
 
     const headerRow = [
       {
@@ -328,6 +332,10 @@ export async function generatePracticeQuizPdfBlob({
           { text: ' ', fontSize: 8, fillColor: rowFill, margin: [2, topPad, 2, botPad] },
         ]
       }
+      const optCount = Array.isArray(entry.q?.options)
+        ? entry.q.options.filter((o) => String(o || '').trim() !== '').length
+        : 4
+      const rowBubble = getRowSvg(optCount)
       return [
         {
           text: String(entry.qNo),
@@ -339,8 +347,8 @@ export async function generatePracticeQuizPdfBlob({
           margin: [2, topPad + 0.5, 2, botPad],
         },
         {
-          svg: rowSvg,
-          width: svgWidth,
+          svg: rowBubble.svg,
+          width: rowBubble.width,
           alignment: 'center',
           fillColor: rowFill,
           margin: [2, topPad, 2, botPad],
@@ -371,12 +379,6 @@ export async function generatePracticeQuizPdfBlob({
 
   /** Build the OMR section(s) with 4-column layout; fits on current page if remainingH allows */
   function buildOmrPage(qList, quizTitle, initialRemainingH = 0, pageCapacity = 788) {
-    // Determine max option count across all questions (min 4)
-    const maxOpts = Math.max(
-      4,
-      ...qList.map((q) => (Array.isArray(q.options) ? q.options.length : 4)),
-    )
-
     // ── Title bar ──────────────────────────────────────────────────────────────
     const titleBar = {
       margin: [0, 0, 0, 5],
@@ -514,7 +516,7 @@ export async function generatePracticeQuizPdfBlob({
         while (sl.length < maxRows) sl.push(null)
       })
 
-      const colTables = slices.map((sl) => buildOmrColumnTable(sl, maxOpts))
+      const colTables = slices.map((sl) => buildOmrColumnTable(sl))
 
       const fourColGrid = {
         margin: [0, 0, 0, 0],
@@ -838,9 +840,34 @@ export async function generatePracticeQuizPdfBlob({
     const hasOptions = options.length > 0
     const hasAfterOptions = Boolean(solved)
 
+    // 0. PDF-only section heading / topic title in an attractive red box (hidden in quiz UI)
+    const sectionHeadingText = q.sectionHeading ? htmlToPlainText(q.sectionHeading) : ''
+    if (sectionHeadingText) {
+      const headingBoxId = `q_${idx}_heading`
+      const headingParas = sectionHeadingText.split('\n').filter((p) => p.trim())
+      headingParas.forEach((hPara) => {
+        const hLines = splitTextIntoWrappedLines(hPara, 9.2, COL_WIDTH_PT - 16, true)
+        hLines.forEach((hLine) => {
+          blocks.push({
+            boxGroupId: headingBoxId,
+            boxStyle: 'heading',
+            node: {
+              text: toPdfTextRuns(hLine, { bold: true, color: '#991b1b' }),
+              fontSize: 9.2,
+              bold: true,
+              color: '#991b1b',
+              lineHeight: CONTENT_LH,
+            },
+            height: 9.2 * POPPINS_LH,
+          })
+        })
+      })
+    }
+
     // 1. Question text — split into 1-line blocks so any 1-line space at column bottom is used
     const qParagraphs = qText ? qText.split('\n') : ['']
     qParagraphs.forEach((para, pIdx) => {
+      const paraGroupId = `q_${idx}_p_${pIdx}`
       const prefix = pIdx === 0 ? `Q${idx + 1}. ` : ''
       const lines = splitTextIntoWrappedLines(prefix + (para || ' '), 9.3, COL_WIDTH_PT, true)
       const isLastPara = pIdx === qParagraphs.length - 1
@@ -863,6 +890,7 @@ export async function generatePracticeQuizPdfBlob({
         }
 
         blocks.push({
+          paraGroupId,
           node: {
             text: textNode,
             fontSize: 9.3,
@@ -955,6 +983,7 @@ export async function generatePracticeQuizPdfBlob({
           }
           blocks.push({
             boxGroupId,
+            paraGroupId: `q_${idx}_exp`,
             node: {
               text: textNode,
               fontSize: 8.3,
@@ -981,43 +1010,112 @@ export async function generatePracticeQuizPdfBlob({
     return blocks
   }
 
-  function buildColumnStack(colBlocks) {
-    const stack = []
-    let i = 0
-    while (i < colBlocks.length) {
-      const b = colBlocks[i]
-      if (!b.boxGroupId) {
-        stack.push(b.node)
-        i += 1
-        continue
-      }
-      const groupId = b.boxGroupId
-      const boxStack = []
-      while (i < colBlocks.length && colBlocks[i].boxGroupId === groupId) {
-        boxStack.push(colBlocks[i].node)
-        i += 1
-      }
-      stack.push({
-        margin: [3, 1.5, 0, 6],
+  function buildBoxTable(boxStack, boxStyle = 'answer') {
+    if (boxStyle === 'heading') {
+      return {
+        margin: [0, 2, 0, 4],
         table: {
           widths: ['*'],
           body: [
             [
               {
                 stack: boxStack,
-                fillColor: '#f0fdf4',
-                margin: [4, 3, 4, 3],
+                fillColor: '#fef2f2',
+                margin: [5, 3, 5, 3],
               },
             ],
           ],
         },
         layout: {
-          hLineWidth: () => 0.6,
-          vLineWidth: () => 0.6,
-          hLineColor: () => '#86efac',
-          vLineColor: () => '#86efac',
+          hLineWidth: () => 0.7,
+          vLineWidth: (idx) => (idx === 0 ? 3 : 0.7),
+          hLineColor: () => '#fca5a5',
+          vLineColor: (idx) => (idx === 0 ? '#dc2626' : '#fca5a5'),
         },
+      }
+    }
+    return {
+      margin: [3, 1.5, 0, 6],
+      table: {
+        widths: ['*'],
+        body: [
+          [
+            {
+              stack: boxStack,
+              fillColor: '#f0fdf4',
+              margin: [4, 3, 4, 3],
+            },
+          ],
+        ],
+      },
+      layout: {
+        hLineWidth: () => 0.6,
+        vLineWidth: () => 0.6,
+        hLineColor: () => '#86efac',
+        vLineColor: () => '#86efac',
+      },
+    }
+  }
+
+  function mergeJustifiedBlocks(blockList) {
+    const out = []
+    let i = 0
+    while (i < blockList.length) {
+      const b = blockList[i]
+      if (!b.paraGroupId) {
+        out.push(b.node)
+        i += 1
+        continue
+      }
+      const pGroup = b.paraGroupId
+      const grouped = []
+      while (i < blockList.length && blockList[i].paraGroupId === pGroup) {
+        grouped.push(blockList[i].node)
+        i += 1
+      }
+      const mergedRuns = []
+      grouped.forEach((n, idx) => {
+        if (idx > 0) mergedRuns.push(' ')
+        if (Array.isArray(n.text)) {
+          mergedRuns.push(...n.text)
+        } else {
+          mergedRuns.push(n.text)
+        }
       })
+      const first = grouped[0]
+      const last = grouped[grouped.length - 1]
+      out.push({
+        ...first,
+        text: mergedRuns,
+        alignment: 'justify',
+        ...(last.margin ? { margin: last.margin } : {}),
+      })
+    }
+    return out
+  }
+
+  function buildColumnStack(colBlocks) {
+    const stack = []
+    let i = 0
+    while (i < colBlocks.length) {
+      const b = colBlocks[i]
+      if (!b.boxGroupId) {
+        const nonBoxGroup = []
+        while (i < colBlocks.length && !colBlocks[i].boxGroupId) {
+          nonBoxGroup.push(colBlocks[i])
+          i += 1
+        }
+        stack.push(...mergeJustifiedBlocks(nonBoxGroup))
+        continue
+      }
+      const groupId = b.boxGroupId
+      const boxStyle = b.boxStyle || 'answer'
+      const boxBlocks = []
+      while (i < colBlocks.length && colBlocks[i].boxGroupId === groupId) {
+        boxBlocks.push(colBlocks[i])
+        i += 1
+      }
+      stack.push(buildBoxTable(mergeJustifiedBlocks(boxBlocks), boxStyle))
     }
     return stack
   }
@@ -1039,6 +1137,7 @@ export async function generatePracticeQuizPdfBlob({
         continue
       }
       const groupId = b.boxGroupId
+      const boxStyle = b.boxStyle || 'answer'
       const boxStack = []
       while (pIdx < blocks.length && blocks[pIdx].boxGroupId === groupId) {
         boxStack.push({ ...blocks[pIdx].node, id: `b_${pIdx}` })
@@ -1046,19 +1145,7 @@ export async function generatePracticeQuizPdfBlob({
       }
       boxStack.push({ id: `box_in_${groupId}`, text: ' ', fontSize: 0.01 })
       probeStack.push({ id: `box_pre_${groupId}`, text: ' ', fontSize: 0.01 })
-      probeStack.push({
-        margin: [3, 1.5, 0, 6],
-        table: {
-          widths: ['*'],
-          body: [[{ stack: boxStack, fillColor: '#f0fdf4', margin: [4, 3, 4, 3] }]],
-        },
-        layout: {
-          hLineWidth: () => 0.6,
-          vLineWidth: () => 0.6,
-          hLineColor: () => '#86efac',
-          vLineColor: () => '#86efac',
-        },
-      })
+      probeStack.push(buildBoxTable(boxStack, boxStyle))
       probeStack.push({ id: `box_out_${groupId}`, text: ' ', fontSize: 0.01 })
     }
     probeStack.push({ id: 'probe_end', text: ' ', fontSize: 0.01 })
@@ -1257,9 +1344,16 @@ export async function generatePracticeQuizPdfBlob({
         {
           columns: [
             {
-              text: 'Visit www.swadhyay.in for free study materials and government exam updates.',
+              text: [
+                { text: 'Visit ', color: '#6b21a8', link: links.websiteUrl },
+                { text: 'www.swadhyay.in', color: '#991b1b', link: links.websiteUrl },
+                {
+                  text: ' for free study materials and government exam updates.',
+                  color: '#6b21a8',
+                  link: links.websiteUrl,
+                },
+              ],
               link: links.websiteUrl,
-              color: '#6b21a8',
               bold: true,
               fontSize: 8.8,
             },

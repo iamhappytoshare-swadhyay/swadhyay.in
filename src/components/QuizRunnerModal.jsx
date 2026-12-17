@@ -57,6 +57,7 @@ import {
   saveQuizAttemptToD1,
   sendUserPresence,
   toggleUserBookmark,
+  recordBookmarkedQuestionCorrectAttempt,
 } from '../services/studentService.js'
 import { formatExplanationText, renderMathInHtml } from '../utils/renderMathHtml.js'
 import {
@@ -628,17 +629,22 @@ export default function QuizRunnerModal({
       const qText = String(q?.questionText || q?.question || '').trim()
       if (!qText && !stableQId) return
 
+      const rawItemType = String(quizDetails?.itemType || quiz?.itemType || '').trim().toLowerCase()
+      const normalizedItemType =
+        rawItemType === 'practice' ? 'practice' : rawItemType === 'ncert' ? 'ncert' : 'quiz'
+
       const bookmarkItem = {
         id: stableQId.startsWith('q_') ? stableQId : `q_${stableQId}`,
         qId: stableQId,
         type: 'question',
+        itemType: normalizedItemType,
         title: qText,
         questionText: qText,
         options: Array.isArray(q.options) ? q.options : [],
         correctOption: Number(q.correctOption ?? 0),
         explanation: q.explanation || '',
         category: quizDetails?.category || quiz?.category || quizDetails?.title || quiz?.title || 'Quiz Question',
-        path: `/${String(quizDetails?.itemType || quiz?.itemType || '').toLowerCase() === 'practice' ? 'practice' : 'quiz'}/${currentQuizId}`,
+        path: `/${normalizedItemType}/${currentQuizId}`,
         quizId: currentQuizId,
         quizTitle: quizDetails?.title || quiz?.title || '',
       }
@@ -885,6 +891,7 @@ export default function QuizRunnerModal({
   const barTtsSettingsRef = useRef(null)
   const [submitting, setSubmitting] = useState(false)
   const submitLockRef = useRef(false)
+  const instantLeaderboardPointsRef = useRef(0)
 
   useEffect(() => {
     setShowOneLiner(Boolean(initialOneLiner))
@@ -1900,12 +1907,16 @@ export default function QuizRunnerModal({
                 ? Promise.resolve([])
                 : recordQuizLeaderboardEntry({ ...quiz, ...quizDetails }, attemptRecord),
             ])
-        if (!PAUSE_GLOBAL_LEADERBOARD) {
+        const remainingGlobalDelta = Math.max(
+          0,
+          Number((marksObtained - instantLeaderboardPointsRef.current).toFixed(4)),
+        )
+        if (!PAUSE_GLOBAL_LEADERBOARD && remainingGlobalDelta > 0) {
           void recordGlobalLeaderboardEntry({
             uid: user?.uid || '',
             studentCode: getStoredStudentCode(),
             name: studentName,
-            scoreDelta: marksObtained,
+            scoreDelta: remainingGlobalDelta,
           })
         }
         loadBoard(studentName, marksObtained, timeTakenSeconds, updatedTop100)
@@ -2060,6 +2071,7 @@ export default function QuizRunnerModal({
       // ignore
     }
 
+    instantLeaderboardPointsRef.current = 0
     setCurrentIndex(0)
     setVisitedQuestions({ 0: true })
     setLastAnsweredEvent({ idx: -1, seq: 0 })
@@ -2094,6 +2106,45 @@ export default function QuizRunnerModal({
       !isQuestionBookmarked(targetQ, qIdx)
     ) {
       void handleToggleBookmark(targetQ, qIdx)
+    }
+
+    if (isCorrect && targetQ && isQuestionBookmarked(targetQ, qIdx)) {
+      const currentQuizId = String(targetQ?.quizId || quizDetails?.id || quiz?.id || '').trim()
+      const stableQId = getQuestionStableId(targetQ, currentQuizId, qIdx)
+      const qText = String(targetQ?.questionText || targetQ?.question || '').trim()
+      void recordBookmarkedQuestionCorrectAttempt(user?.uid || '', userBookmarks, {
+        id: stableQId.startsWith('q_') ? stableQId : `q_${stableQId}`,
+        qId: stableQId,
+        type: 'question',
+        title: qText,
+        questionText: qText,
+      })
+
+      if (!isRetryMode && !PAUSE_GLOBAL_LEADERBOARD) {
+        const marksPerQ = Math.max(0.25, Number(quizDetails?.marksPerQuestion || quiz?.marksPerQuestion || 1))
+        instantLeaderboardPointsRef.current += marksPerQ
+        const activeName =
+          String(
+            studentName ||
+              getStoredStudentName() ||
+              user?.displayName ||
+              user?.email?.split('@')[0] ||
+              'Student',
+          ).trim() || 'Student'
+        const activeCode = getStoredStudentCode() || (!user?.uid ? getOrCreateStudentCode() : '')
+        void recordGlobalLeaderboardEntry({
+          uid: user?.uid || '',
+          studentCode: activeCode,
+          name: activeName,
+          scoreDelta: marksPerQ,
+        }).then((res) => {
+          if (res) {
+            try {
+              window.dispatchEvent(new CustomEvent('swadhyay_quiz_completed'))
+            } catch {}
+          }
+        })
+      }
     }
 
     setAnswers((prev) => {
@@ -2559,6 +2610,7 @@ export default function QuizRunnerModal({
     setMarkedForReview({})
     setVisitedQuestions({ 0: true })
     setReachedLastQuestion(false)
+    instantLeaderboardPointsRef.current = 0
     setCurrentIndex(0)
     setResultData(null)
     setWarning5mShown(false)

@@ -158,6 +158,7 @@ export default function QuizManager({ mode = 'quizzes' }) {
   const [categories, setCategories] = useState([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [exportingPdf, setExportingPdf] = useState('')
   const [globalShowOneLiner, setGlobalShowOneLiner] = useState(true)
   const [globalOneLinerSaving, setGlobalOneLinerSaving] = useState(false)
   const [showSolvedPdf, setShowSolvedPdf] = useState(true)
@@ -760,6 +761,7 @@ export default function QuizManager({ mode = 'quizzes' }) {
             options: opts,
             correctOptionIndex: Number(q.correctOption ?? q.correctOptionIndex ?? q.correctAnswerIndex ?? 0),
             explanation: q.explanation || 'Explanation not available.',
+            ...(q.sectionHeading ? { sectionHeading: q.sectionHeading } : {}),
           }
         }),
       )
@@ -798,11 +800,48 @@ export default function QuizManager({ mode = 'quizzes' }) {
     updateQuestionsPreview(nextList)
   }
 
+  async function handleSaveAsPdf(solved) {
+    if (exportingPdf) return
+    const el = document.getElementById('bulk-questions-text')
+    const raw = (el ? el.value : bulkText).trim()
+    let pdfQuestions = []
+    if (raw) {
+      const { added } = parseBulkQuestionsText(raw)
+      pdfQuestions = added
+    } else if (tempQuestionsList.length > 0) {
+      pdfQuestions = tempQuestionsList
+    }
+    if (!pdfQuestions.length) {
+      setParseStatusMsg('कृपया पहले टेक्स्ट बॉक्स में प्रश्न पेस्ट करें।')
+      return
+    }
+    const modeKey = solved ? 'solved' : 'unsolved'
+    setExportingPdf(modeKey)
+    try {
+      const [{ downloadPracticeQuizPdf }, siteSettings] = await Promise.all([
+        import('../utils/practicePdfGenerator.js'),
+        getWebsiteSettings().catch(() => null),
+      ])
+      await downloadPracticeQuizPdf({
+        quiz: { title: String(quizForm?.title || '').trim() || 'Practice Set' },
+        questions: pdfQuestions,
+        solved,
+        siteSettings,
+      })
+      setParseStatusMsg(`✅ ${pdfQuestions.length} प्रश्नों की ${solved ? 'Solved' : 'Unsolved'} PDF डाउनलोड हो गई।`)
+    } catch (err) {
+      setParseStatusMsg(err?.message || 'PDF जनरेट करने में त्रुटि हुई।')
+    } finally {
+      setExportingPdf('')
+    }
+  }
+
   function handleStartEditQuestion(index) {
     const q = tempQuestionsList[index]
     setEditingIndex(index)
     const validIdx = typeof q.correctOptionIndex === 'number' ? q.correctOptionIndex : 0
     setEditDraft({
+      sectionHeading: q.sectionHeading || '',
       question: q.question,
       options: [...q.options],
       correctOptionIndex: validIdx,
@@ -816,11 +855,13 @@ export default function QuizManager({ mode = 'quizzes' }) {
     const cleanOptions = editDraft.options.map((o) => String(o || '').trim())
     const rawIdx = editDraft.correctOptionIndex ?? editDraft.correctAnswerIndex ?? 0
     const idx = Math.min(Math.max(0, Number(rawIdx)), cleanOptions.length - 1)
+    const cleanHeading = String(editDraft.sectionHeading || '').trim()
     const updated = {
       question: String(editDraft.question || '').trim(),
       options: cleanOptions,
       correctOptionIndex: idx,
       explanation: String(editDraft.explanation || '').trim() || 'व्याख्या उपलब्ध नहीं है।',
+      ...(cleanHeading ? { sectionHeading: cleanHeading } : {}),
     }
     const nextList = tempQuestionsList.map((item, i) => (i === editingIndex ? updated : item))
     setTempQuestionsList(nextList)
@@ -876,11 +917,13 @@ export default function QuizManager({ mode = 'quizzes' }) {
       const cleanOptions = (editDraft.options || []).map((o) => String(o || '').trim())
       const rawIdx = editDraft.correctOptionIndex ?? editDraft.correctAnswerIndex ?? 0
       const idx = Math.min(Math.max(0, Number(rawIdx)), Math.max(0, cleanOptions.length - 1))
+      const cleanHeading = String(editDraft.sectionHeading || '').trim()
       const committed = {
         question: String(editDraft.question || '').trim(),
         options: cleanOptions,
         correctOptionIndex: idx,
         explanation: String(editDraft.explanation || '').trim() || 'व्याख्या उपलब्ध नहीं है।',
+        ...(cleanHeading ? { sectionHeading: cleanHeading } : {}),
       }
       resolvedQuestions = tempQuestionsList.map((item, i) => (i === editingIndex ? committed : item))
       setTempQuestionsList(resolvedQuestions)
@@ -1550,6 +1593,26 @@ export default function QuizManager({ mode = 'quizzes' }) {
                 <Save size={16} />
                 <span>{saving ? 'Saving Quiz…' : 'Save / Publish Quiz to Firestore & App'}</span>
               </button>
+              <button
+                type="button"
+                className="qz-btn-primary"
+                disabled={Boolean(exportingPdf)}
+                onClick={() => handleSaveAsPdf(false)}
+                title="टेक्स्ट बॉक्स के पूरे कंटेंट (टाइटल/हैडिंग सहित) को Unsolved PDF में डाउनलोड करें"
+              >
+                <Download size={16} />
+                <span>{exportingPdf === 'unsolved' ? 'PDF बन रही है…' : 'सेव एज पीडीएफ (Unsolved)'}</span>
+              </button>
+              <button
+                type="button"
+                className="qz-btn-primary"
+                disabled={Boolean(exportingPdf)}
+                onClick={() => handleSaveAsPdf(true)}
+                title="टेक्स्ट बॉक्स के पूरे कंटेंट (टाइटल/हैडिंग सहित) को Solved PDF में डाउनलोड करें"
+              >
+                <Download size={16} />
+                <span>{exportingPdf === 'solved' ? 'PDF बन रही है…' : 'सेव एज पीडीएफ (Solved)'}</span>
+              </button>
               {renderQuizShareButtons()}
             </div>
           </div>
@@ -1850,6 +1913,17 @@ export default function QuizManager({ mode = 'quizzes' }) {
                   {editingIndex === idx && editDraft ? (
                     <div className="qz-inline-edit">
                       <div className="cms-field">
+                        <label>PDF Section Heading (Optional — केवल PDF में प्रश्न के ऊपर दिखेगी, Quiz में नहीं)</label>
+                        <input
+                          type="text"
+                          placeholder="जैसे: विषय 5 : खेल"
+                          value={editDraft.sectionHeading || ''}
+                          onChange={(e) =>
+                            setEditDraft((d) => ({ ...d, sectionHeading: e.target.value }))
+                          }
+                        />
+                      </div>
+                      <div className="cms-field">
                         <label>Question (Multi-line supported)</label>
                         <textarea
                           rows={5}
@@ -1978,6 +2052,26 @@ export default function QuizManager({ mode = 'quizzes' }) {
               <button type="submit" className="qz-btn-publish" disabled={saving}>
                 <Save size={16} />
                 <span>{saving ? 'Saving Quiz…' : 'Save / Publish Quiz to Firestore & App'}</span>
+              </button>
+              <button
+                type="button"
+                className="qz-btn-primary"
+                disabled={Boolean(exportingPdf)}
+                onClick={() => handleSaveAsPdf(false)}
+                title="टेक्स्ट बॉक्स के पूरे कंटेंट (टाइटल/हैडिंग सहित) को Unsolved PDF में डाउनलोड करें"
+              >
+                <Download size={16} />
+                <span>{exportingPdf === 'unsolved' ? 'PDF बन रही है…' : 'सेव एज पीडीएफ (Unsolved)'}</span>
+              </button>
+              <button
+                type="button"
+                className="qz-btn-primary"
+                disabled={Boolean(exportingPdf)}
+                onClick={() => handleSaveAsPdf(true)}
+                title="टेक्स्ट बॉक्स के पूरे कंटेंट (टाइटल/हैडिंग सहित) को Solved PDF में डाउनलोड करें"
+              >
+                <Download size={16} />
+                <span>{exportingPdf === 'solved' ? 'PDF बन रही है…' : 'सेव एज पीडीएफ (Solved)'}</span>
               </button>
               {renderQuizShareButtons()}
             </div>

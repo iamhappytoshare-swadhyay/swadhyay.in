@@ -225,6 +225,8 @@ export async function toggleUserBookmark(uid, currentBookmarks = [], item) {
                 explanation: String(item.explanation || ''),
                 quizId: String(item.quizId || ''),
                 quizTitle: String(item.quizTitle || ''),
+                ...(item.itemType ? { itemType: String(item.itemType) } : {}),
+                correctAttempts: Number(item.correctAttempts || 0),
               }
             : {}),
           ...(item.type === 'oneliner'
@@ -241,12 +243,17 @@ export async function toggleUserBookmark(uid, currentBookmarks = [], item) {
         ...validExisting.filter((b) => !isSameBookmarkItem(b, item)),
       ].slice(0, 300)
 
+  await persistBookmarksList(uid, next)
+  return { saved: !exists, bookmarks: next }
+}
+
+async function persistBookmarksList(uid, next) {
   // Always save to localStorage immediately for instant UI & offline support
   writeLocalBookmarks(uid, next)
 
   // Also sync to Firestore if signed in
   if (PAUSE_BOOKMARK_SYNC) {
-    return { saved: !exists, bookmarks: next }
+    return
   }
 
   if (uid && db) {
@@ -275,7 +282,36 @@ export async function toggleUserBookmark(uid, currentBookmarks = [], item) {
     writeStudentD1Data(activeCode, 'bookmarks', payload, payload.updatedAtMs)
     void writeRtdbNode(`students/${activeCode}/bookmarks`, payload)
   }
-  return { saved: !exists, bookmarks: next }
+}
+
+export async function recordBookmarkedQuestionCorrectAttempt(
+  uid,
+  currentBookmarks = [],
+  item,
+  threshold = 3,
+) {
+  const existing = Array.isArray(currentBookmarks) ? currentBookmarks : []
+  const matchIdx = existing.findIndex(
+    (b) => b && b.type === 'question' && isSameBookmarkItem(b, item),
+  )
+  if (matchIdx === -1) {
+    return { matched: false, removed: false, count: 0, bookmarks: existing }
+  }
+
+  const target = existing[matchIdx]
+  const nextCount = Number(target.correctAttempts || 0) + 1
+  const removed = nextCount >= threshold
+
+  const next = removed
+    ? existing.filter((_, i) => i !== matchIdx)
+    : existing.map((b, i) => (i === matchIdx ? { ...b, correctAttempts: nextCount } : b))
+
+  if (removed) {
+    await persistBookmarksList(uid, next)
+  } else {
+    writeLocalBookmarks(uid, next)
+  }
+  return { matched: true, removed, count: nextCount, bookmarks: next }
 }
 
 async function syncStudentCodeListRecord({

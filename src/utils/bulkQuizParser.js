@@ -135,6 +135,7 @@ export function parseBulkQuestionsText(rawText) {
   const questions = []
   let curQ = null
   let state = 'NONE' // 'QUESTION', 'OPTIONS', 'ANSWER', 'EXPLANATION', 'POST_ANSWER', 'POST_EXPLANATION'
+  let pendingHeadings = []
 
   function finalizeCurrent() {
     if (!curQ) return
@@ -148,6 +149,7 @@ export function parseBulkQuestionsText(rawText) {
         options: opts,
         correctOptionIndex: correctIdx,
         explanation: explanationText || 'व्याख्या उपलब्ध नहीं है।',
+        ...(curQ.sectionHeading ? { sectionHeading: curQ.sectionHeading } : {}),
       })
     }
     curQ = null
@@ -159,6 +161,9 @@ export function parseBulkQuestionsText(rawText) {
 
   const isExplanationStart = (line) =>
     /^\s*(?:(?:व्याख्या|स्पष्टीकरण)(?:[:.)-]\s*|\s+|$)|(?:Explanation|Explain|Exp)(?:[:.)-]\s*|\s+|$))/i.test(line)
+
+  const isSectionHeadingLine = (line) =>
+    /^\s*(?:विषय|अध्याय|टॉपिक|उप-?विषय|इकाई|भाग|खंड|प्रकरण|Topic|Subject|Unit|Chapter|Section|Part)\s*(?:\d+|[०-९]+|[A-Z])?\s*[:.\-–—]/i.test(line)
 
   const hasAnyQuestionHeader = lines.some((l) => isQuestionStart(l.trim()))
 
@@ -188,7 +193,9 @@ export function parseBulkQuestionsText(rawText) {
         options: [],
         answerRaw: '',
         explanationLines: [],
+        sectionHeading: pendingHeadings.join('\n').trim(),
       }
+      pendingHeadings = []
       const cleanQ = stripQuestionPrefix(line)
       if (cleanQ) curQ.questionLines.push(cleanQ)
       state = 'QUESTION'
@@ -205,14 +212,23 @@ export function parseBulkQuestionsText(rawText) {
       continue
     }
 
+    // 2b. Section heading encountered right after answer/explanation even without a blank line
+    if ((state === 'EXPLANATION' || state === 'ANSWER') && isSectionHeadingLine(line)) {
+      pendingHeadings.push(line)
+      state = 'POST_EXPLANATION'
+      continue
+    }
+
     // 3. If we are in POST_ANSWER (i.e. between answer and 'प्रश्न' without explanation):
     if (state === 'POST_ANSWER') {
+      pendingHeadings.push(line)
       continue
     }
 
     // 4. If we are in POST_EXPLANATION (i.e. between explanation and 'प्रश्न'):
-    // Topic/subtopic or any extra text between explanation and next question is omitted!
+    // Topic/subtopic or extra headings between questions are saved for PDF display only!
     if (state === 'POST_EXPLANATION') {
+      pendingHeadings.push(line)
       continue
     }
 
@@ -248,8 +264,9 @@ export function parseBulkQuestionsText(rawText) {
 
     // If curQ has not been initialized yet:
     if (!curQ) {
-      // If the document contains formal question headers ahead, drop leading headings/titles
+      // Save leading headings/titles for PDF display (not shown in quiz UI)
       if (hasAnyQuestionHeader) {
+        pendingHeadings.push(line)
         continue
       }
       curQ = {
@@ -257,6 +274,7 @@ export function parseBulkQuestionsText(rawText) {
         options: [],
         answerRaw: '',
         explanationLines: [],
+        sectionHeading: '',
       }
       state = 'QUESTION'
       continue

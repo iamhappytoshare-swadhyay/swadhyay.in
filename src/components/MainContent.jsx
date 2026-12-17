@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { BookOpen, ClipboardCheck, FileText } from 'lucide-react'
 import Icon from './Icon.jsx'
 import ErrorBoundary from './ErrorBoundary.jsx'
 import PostCommentsSection from './PostCommentsSection.jsx'
@@ -20,6 +21,7 @@ import {
   DOWNLOADS_CHANGED_EVENT,
   getEffectiveBookmarks,
   getEffectiveDownloads,
+  recordBookmarkedQuestionCorrectAttempt,
   invalidateLeaderboardCache,
   isStudentCodeTaken,
   listLeaderboardEntries,
@@ -27,6 +29,7 @@ import {
   lookupStudentNameById,
   lookupStudentRecordById,
   readLocalGuestProfile,
+  recordGlobalLeaderboardEntry,
   recordUserDownload,
   resolveQuestionBookmarks,
   saveGuestProfileByCode,
@@ -59,12 +62,33 @@ import {
   categoryTone,
 } from '../data/catalog.js'
 
+function resolveBookmarkItemType(item, publishedQuizzes = []) {
+  const explicit = String(item?.itemType || '').trim().toLowerCase()
+  if (explicit === 'practice' || explicit === 'ncert' || explicit === 'quiz') {
+    return explicit
+  }
+  const itemQuizId = String(item?.quizId || '').trim()
+  if (itemQuizId && Array.isArray(publishedQuizzes)) {
+    const matchedQuiz = publishedQuizzes.find((q) => q && q.id === itemQuizId)
+    const quizType = String(matchedQuiz?.itemType || '').trim().toLowerCase()
+    if (quizType === 'practice' || quizType === 'ncert' || quizType === 'quiz') {
+      return quizType
+    }
+  }
+  const pathStr = String(item?.path || '').toLowerCase()
+  if (pathStr.startsWith('/practice')) return 'practice'
+  if (pathStr.startsWith('/ncert')) return 'ncert'
+  return 'quiz'
+}
+
 function resolveBookmarkQuestion(item, publishedQuizzes = []) {
   if (item.type !== 'question') return item
 
-  // If already has non-empty options array, return
+  const resolvedItemType = resolveBookmarkItemType(item, publishedQuizzes)
+
+  // If already has non-empty options array, return with resolved itemType
   if (Array.isArray(item.options) && item.options.length >= 2 && item.options.some((o) => o && String(o).trim())) {
-    return item
+    return { ...item, itemType: resolvedItemType }
   }
 
   const rawQId = String(item.id || '').replace(/^q_/, '')
@@ -85,6 +109,7 @@ function resolveBookmarkQuestion(item, publishedQuizzes = []) {
     if (found) {
       return {
         ...item,
+        itemType: resolvedItemType,
         questionText: found.questionText || found.question || item.title || '',
         options: Array.isArray(found.options) ? found.options : [],
         correctOption: Number(found.correctOption ?? 0),
@@ -3239,6 +3264,9 @@ function Bookmarks({ user, profile, onOpenPath, onToggleBookmark, onSignIn, publ
   const [showQuizModal, setShowQuizModal] = useState(false)
   const [resolvedBookmarks, setResolvedBookmarks] = useState(null)
   const [bookmarkVersion, setBookmarkVersion] = useState(0)
+  const [selectedOptions, setSelectedOptions] = useState({})
+  const [selectedSection, setSelectedSection] = useState('quiz')
+  const [masteredNotice, setMasteredNotice] = useState('')
   const { containerRef: bmkOneLinerRef, zoomScale: bmkOneLinerZoomScale } = usePinchZoom({
     initialScale: 1,
     enabled: activeTab === 'oneliner',
@@ -3294,31 +3322,24 @@ function Bookmarks({ user, profile, onOpenPath, onToggleBookmark, onSignIn, publ
     .filter((b) => b.type === 'question')
     .map((b) => resolveBookmarkQuestion(b, publishedQuizzes))
 
+  const quizSectionBookmarks = questionBookmarks.filter((q) => q.itemType === 'quiz')
+  const practiceSectionBookmarks = questionBookmarks.filter((q) => q.itemType === 'practice')
+  const ncertSectionBookmarks = questionBookmarks.filter((q) => q.itemType === 'ncert')
+
+  const sectionBuckets = [
+    { key: 'quiz', label: 'Quiz', icon: ClipboardCheck, items: quizSectionBookmarks },
+    { key: 'practice', label: 'Practice', icon: FileText, items: practiceSectionBookmarks },
+    { key: 'ncert', label: 'NCERT', icon: BookOpen, items: ncertSectionBookmarks },
+  ]
+  const activeBucket = sectionBuckets.find((b) => b.key === selectedSection) || sectionBuckets[0]
+  const visibleSectionQuestions = activeBucket.items
+
   const oneLinerBookmarks = activeBookmarks.filter((b) => b.type === 'oneliner')
 
   const otherBookmarks = activeBookmarks.filter((b) => b.type !== 'question' && b.type !== 'oneliner')
 
   return (
     <div className="bmk-page-container">
-      <div className="bmk-tab-bar" style={{ display: 'flex', gap: 10, marginBottom: 16 }}>
-        <button
-          type="button"
-          className={`btn-secondary bmk-tab-btn ${activeTab === 'questions' ? 'is-active' : ''}`}
-          style={activeTab === 'questions' ? { fontWeight: 700 } : undefined}
-          onClick={() => activeTab !== 'questions' && onOpenPath && onOpenPath('/bookmarks')}
-        >
-          बुकमार्क प्रश्न ({questionBookmarks.length})
-        </button>
-        <button
-          type="button"
-          className={`btn-secondary bmk-tab-btn ${activeTab === 'oneliner' ? 'is-active' : ''}`}
-          style={activeTab === 'oneliner' ? { fontWeight: 700 } : undefined}
-          onClick={() => activeTab !== 'oneliner' && onOpenPath && onOpenPath('/bookmarked-oneliner')}
-        >
-          Bookmarked 1 Liner ({oneLinerBookmarks.length})
-        </button>
-      </div>
-
       {activeTab === 'oneliner' ? (
         <div
           className="bmk-questions-section bmk-oneliner-section"
@@ -3426,8 +3447,62 @@ function Bookmarks({ user, profile, onOpenPath, onToggleBookmark, onSignIn, publ
         </div>
       ) : (
         <>
-      {/* 2. Top Button to Start Quiz of Bookmarked Questions */}
-      {questionBookmarks.length > 0 ? (
+      {/* 0. Three Category Boxes: Quiz, Practice, NCERT */}
+      <div className="bmk-section-boxes">
+        {sectionBuckets.map((bucket) => {
+          const isActive = bucket.key === activeBucket.key
+          const BucketIcon = bucket.icon
+          return (
+            <button
+              key={bucket.key}
+              type="button"
+              className={`bmk-section-box ${isActive ? 'is-active' : ''}`}
+              onClick={() => setSelectedSection(bucket.key)}
+            >
+              <span className="bmk-section-box-icon">
+                <BucketIcon size={18} />
+              </span>
+              <span className="bmk-section-box-info">
+                <span className="bmk-section-box-title">{bucket.label}</span>
+                <span className="bmk-section-box-count">{bucket.items.length} प्रश्न</span>
+              </span>
+            </button>
+          )
+        })}
+      </div>
+
+      {/* 2. Top Button to Start Quiz of Selected Box's Bookmarked Questions */}
+      {masteredNotice ? (
+        <div
+          role="status"
+          style={{
+            marginBottom: 12,
+            padding: '10px 14px',
+            borderRadius: 10,
+            background: 'rgba(16, 185, 129, 0.12)',
+            border: '1px solid #10b981',
+            color: '#065f46',
+            fontWeight: 700,
+            fontSize: '0.88rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+          }}
+        >
+          <span>{masteredNotice}</span>
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => setMasteredNotice('')}
+            aria-label="Close notice"
+          >
+            <Icon name="x" size={14} />
+          </button>
+        </div>
+      ) : null}
+
+      {visibleSectionQuestions.length > 0 ? (
         <div className="bmk-top-action-bar">
           <button
             type="button"
@@ -3435,21 +3510,24 @@ function Bookmarks({ user, profile, onOpenPath, onToggleBookmark, onSignIn, publ
             onClick={() => setShowQuizModal(true)}
           >
             <Icon name="bookmark" size={18} />
-            <span>Start Quiz of Bookmarked Qsns ({questionBookmarks.length} प्रश्न)</span>
+            <span>Start {activeBucket.label} Quiz ({visibleSectionQuestions.length} प्रश्न)</span>
           </button>
         </div>
       ) : null}
 
-      {/* 1. Bookmarked Questions List with full options and correct answer */}
-      {questionBookmarks.length > 0 && (
+      {/* 1. Bookmarked Questions List for Selected Box */}
+      {visibleSectionQuestions.length > 0 ? (
         <div className="bmk-questions-section">
           <h3 className="bmk-section-title">
-            बुकमार्क किए गए प्रश्न ({questionBookmarks.length})
+            {activeBucket.label} — बुकमार्क किए गए प्रश्न ({visibleSectionQuestions.length})
           </h3>
           <div className="bmk-questions-list">
-            {questionBookmarks.map((q, idx) => {
+            {visibleSectionQuestions.map((q, idx) => {
               const options = Array.isArray(q.options) ? q.options : []
               const correctOpt = Number(q.correctOption ?? 0)
+              const qKey = q.id || `bmk-q-${idx}`
+              const chosenOpt = selectedOptions[qKey]
+              const isAnswered = chosenOpt !== undefined && chosenOpt !== null
 
               return (
                 <div key={`bmk-q-${q.id || idx}`} className="bmk-question-card">
@@ -3464,6 +3542,11 @@ function Bookmarks({ user, profile, onOpenPath, onToggleBookmark, onSignIn, publ
                       )}
                       {q.savedAt ? (
                         <span className="bmk-q-date">· {formatDate(q.savedAt)}</span>
+                      ) : null}
+                      {Number(q.correctAttempts || 0) > 0 ? (
+                        <span className="bmk-q-date" style={{ color: '#059669', fontWeight: 700 }}>
+                          · सही: {Number(q.correctAttempts)}/3
+                        </span>
                       ) : null}
                     </div>
 
@@ -3483,16 +3566,63 @@ function Bookmarks({ user, profile, onOpenPath, onToggleBookmark, onSignIn, publ
                     {q.questionText || q.title}
                   </h4>
 
-                  {/* Options List with Highlighted Correct Answer */}
+                  {/* Options List (interactive: answer & explanation appear after selecting an option) */}
                   {options.length > 0 ? (
                     <div className="bmk-options-grid">
                       {options.map((opt, optIdx) => {
-                        const isCorrect = optIdx === correctOpt
-                        const optLabel = ['A', 'B', 'C', 'D'][optIdx] || String(optIdx + 1)
+                        const isCorrect = isAnswered && optIdx === correctOpt
+                        const isWrongSelected = isAnswered && optIdx === chosenOpt && optIdx !== correctOpt
+                        const optLabel = ['A', 'B', 'C', 'D', 'E', 'F'][optIdx] || String(optIdx + 1)
                         return (
-                          <div
+                          <button
                             key={optIdx}
-                            className={`bmk-option-row ${isCorrect ? 'is-correct' : ''}`}
+                            type="button"
+                            disabled={isAnswered}
+                            onClick={() => {
+                              if (isAnswered) return
+                              setSelectedOptions((prev) =>
+                                prev[qKey] !== undefined ? prev : { ...prev, [qKey]: optIdx },
+                              )
+                              if (optIdx === correctOpt) {
+                                void recordBookmarkedQuestionCorrectAttempt(
+                                  user?.uid || '',
+                                  activeBookmarks,
+                                  q,
+                                ).then((res) => {
+                                  if (res?.removed) {
+                                    setMasteredNotice(
+                                      '🎉 बधाई हो! यह प्रश्न 3 बार सही हल हो गया, इसलिए बुकमार्क लिस्ट से स्वतः हटा दिया गया।',
+                                    )
+                                  }
+                                })
+                                if (!PAUSE_GLOBAL_LEADERBOARD) {
+                                  const resolvedUid = user?.uid || ''
+                                  const resolvedCode =
+                                    getStoredStudentCode() ||
+                                    (!resolvedUid ? getOrCreateStudentCode() : '')
+                                  const resolvedName =
+                                    getStoredStudentName() ||
+                                    profile?.displayName ||
+                                    profile?.name ||
+                                    user?.displayName ||
+                                    user?.email?.split('@')[0] ||
+                                    'Student'
+                                  void recordGlobalLeaderboardEntry({
+                                    uid: resolvedUid,
+                                    studentCode: resolvedCode,
+                                    name: resolvedName,
+                                    scoreDelta: 1,
+                                  }).then((res) => {
+                                    if (res) {
+                                      try {
+                                        window.dispatchEvent(new CustomEvent('swadhyay_quiz_completed'))
+                                      } catch {}
+                                    }
+                                  })
+                                }
+                              }
+                            }}
+                            className={`bmk-option-row ${isCorrect ? 'is-correct' : ''} ${isWrongSelected ? 'is-wrong' : ''}`}
                           >
                             <span className="bmk-opt-badge">{optLabel}</span>
                             <span className="bmk-opt-text">{opt}</span>
@@ -3500,8 +3630,12 @@ function Bookmarks({ user, profile, onOpenPath, onToggleBookmark, onSignIn, publ
                               <span className="bmk-correct-tag">
                                 ✓ सही उत्तर
                               </span>
+                            ) : isWrongSelected ? (
+                              <span className="bmk-wrong-tag">
+                                ✗ आपका उत्तर
+                              </span>
                             ) : null}
-                          </div>
+                          </button>
                         )
                       })}
                     </div>
@@ -3511,8 +3645,8 @@ function Bookmarks({ user, profile, onOpenPath, onToggleBookmark, onSignIn, publ
                     </div>
                   )}
 
-                  {/* Explanation if present */}
-                  {q.explanation ? (
+                  {/* Explanation shown only after selecting an option */}
+                  {isAnswered && q.explanation ? (
                     <div className="bmk-explanation-card">
                       <strong>व्याख्या:</strong> {q.explanation}
                     </div>
@@ -3522,6 +3656,10 @@ function Bookmarks({ user, profile, onOpenPath, onToggleBookmark, onSignIn, publ
             })}
           </div>
         </div>
+      ) : (
+        <p className="empty" style={{ marginTop: 12 }}>
+          {activeBucket.label} सेक्शन में अभी कोई बुकमार्क प्रश्न नहीं है।
+        </p>
       )}
 
       {/* Other Saved Bookmarks (e.g. Posts, Articles) */}
@@ -3566,16 +3704,17 @@ function Bookmarks({ user, profile, onOpenPath, onToggleBookmark, onSignIn, publ
       )}
 
       {/* Bookmarked Quiz Modal (Normal Quiz Interface) */}
-      {showQuizModal && questionBookmarks.length > 0 ? (
+      {showQuizModal && visibleSectionQuestions.length > 0 ? (
         <ErrorBoundary>
           <Suspense fallback={null}>
             <QuizRunnerModal
               quiz={{
-                id: 'bookmarked_all_quiz',
-                title: 'बुकमार्क्ड प्रश्नों की क्विज़',
+                id: `bookmarked_${activeBucket.key}_quiz`,
+                title: `${activeBucket.label} — बुकमार्क्ड प्रश्नों की क्विज़`,
+                itemType: activeBucket.key,
                 isCustomInlineQuiz: true,
-                questions: questionBookmarks,
-                durationMinutes: Math.max(5, questionBookmarks.length),
+                questions: visibleSectionQuestions,
+                durationMinutes: Math.max(5, visibleSectionQuestions.length),
                 showOneLiner: false,
               }}
               showOneLinerGlobal={false}

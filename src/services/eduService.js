@@ -672,6 +672,7 @@ export async function saveQuiz({
             '',
         ).trim(),
         explanation: String(q.explanation || '').trim(),
+        ...(q.sectionHeading ? { sectionHeading: String(q.sectionHeading).trim() } : {}),
       }))
     : undefined
 

@@ -329,6 +329,7 @@
 .mqp-fullwidth-progress-strip {
   width: 100%;
   height: 5px;
+  flex-shrink: 0;
   background: #ef4444; /* लाल रंग में अवशेष प्रश्नों का बार */
   position: relative;
   overflow: hidden;
@@ -3172,17 +3173,26 @@ body.quiz-active[data-theme="dark"] {
 
 /* 1. When Bars are Hidden (Full-Screen Focus Mode in both Portrait & Landscape) */
 .modern-quiz-player.bars-hidden .mqp-topbar,
-.modern-quiz-player.bars-hidden .mqp-fullwidth-progress-strip,
 .modern-quiz-player.bars-hidden .mqp-bottombar,
 .modern-quiz-player.bars-hidden .mqp-solutions-header {
   display: none !important;
+}
+
+/* Keep the green/red progress strip always visible at the very top even when bars are hidden */
+.modern-quiz-player.bars-hidden .mqp-fullwidth-progress-strip {
+  display: block !important;
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  z-index: 99991 !important;
 }
 
 .modern-quiz-player.bars-hidden .mqp-main-area,
 .modern-quiz-player.bars-hidden .mqp-scroll-area,
 .modern-quiz-player.bars-hidden .mqp-solutions-body,
 .modern-quiz-player.bars-hidden .mqp-solutions-content {
-  padding-top: 4px !important;
+  padding-top: 8px !important;
   padding-bottom: 24px !important;
   padding-left: 10px !important;
   padding-right: 10px !important;
@@ -3191,7 +3201,7 @@ body.quiz-active[data-theme="dark"] {
 }
 
 .modern-quiz-player.bars-hidden .mqp-question-block {
-  scroll-margin-top: 4px;
+  scroll-margin-top: 8px;
 }
 
 /* 2. When Bars are Visible in Landscape Mobile (Overlaid gently) */
