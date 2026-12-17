@@ -92,56 +92,25 @@ export default function NcertExplorer({ onOpenFile, onTrackDownload }) {
   }, [currentPrefix])
 
   return (
-    <div style={{ maxWidth: 840, margin: '0 auto', padding: '8px 0 32px' }}>
+    <div className="ncert-container">
       {/* Clean Header Bar */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          marginBottom: 20,
-          padding: '0 4px',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+      <div className="ncert-header">
+        <div className="ncert-header-title-wrap">
           {currentPrefix ? (
             <button
               type="button"
               onClick={() => setCurrentPrefix(parentPrefix !== null ? parentPrefix : '')}
               aria-label="पीछे जाएं"
-              style={{
-                background: 'none',
-                border: 'none',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: 40,
-                height: 40,
-                borderRadius: '50%',
-                color: '#1e293b',
-                transition: 'background 0.15s ease',
-              }}
-              onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(0, 0, 0, 0.06)')}
-              onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
+              className="ncert-back-btn"
             >
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <line x1="19" y1="12" x2="5" y2="12" />
                 <polyline points="12 19 5 12 12 5" />
               </svg>
             </button>
           ) : null}
 
-          <h1
-            style={{
-              margin: 0,
-              fontSize: '1.65rem',
-              fontWeight: 800,
-              color: '#1e1b4b',
-              letterSpacing: '-0.3px',
-              wordBreak: 'break-word',
-            }}
-          >
+          <h1 className="ncert-title">
             {currentTitle}
           </h1>
         </div>
@@ -152,28 +121,9 @@ export default function NcertExplorer({ onOpenFile, onTrackDownload }) {
           onClick={() => fetchTree(currentPrefix)}
           title="रिफ्रेश करें"
           aria-label="रिफ्रेश करें"
-          style={{
-            background: 'none',
-            border: 'none',
-            cursor: 'pointer',
-            padding: 8,
-            borderRadius: '50%',
-            color: '#1e1b4b',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            transition: 'all 0.15s ease',
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.background = 'rgba(0, 0, 0, 0.06)'
-            e.currentTarget.style.transform = 'rotate(45deg)'
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.background = 'none'
-            e.currentTarget.style.transform = 'none'
-          }}
+          className="ncert-refresh-btn"
         >
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
             <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.19" />
           </svg>
         </button>
@@ -181,11 +131,11 @@ export default function NcertExplorer({ onOpenFile, onTrackDownload }) {
 
       {/* Loading state */}
       {loading && (
-        <div style={{ textAlign: 'center', padding: '60px 0', color: 'var(--text-muted)' }}>
-          <div style={{ fontSize: '1.1rem', fontWeight: 600, color: '#1e293b', marginBottom: 6 }}>
+        <div style={{ textAlign: 'center', padding: '50px 0', color: 'var(--text-muted)' }}>
+          <div style={{ fontSize: '1.05rem', fontWeight: 600, color: 'var(--text-primary, #1e293b)', marginBottom: 6 }}>
             लोड हो रहा है…
           </div>
-          <span style={{ fontSize: '0.88rem' }}>कृपया प्रतीक्षा करें</span>
+          <span style={{ fontSize: '0.86rem' }}>कृपया प्रतीक्षा करें</span>
         </div>
       )}
 
@@ -193,12 +143,12 @@ export default function NcertExplorer({ onOpenFile, onTrackDownload }) {
       {!loading && error && (
         <div
           style={{
-            padding: '16px 20px',
-            borderRadius: 14,
-            background: '#fef2f2',
-            border: '1px solid #fecaca',
+            padding: '14px 16px',
+            borderRadius: 12,
+            background: 'var(--error-bg, #fef2f2)',
+            border: '1px solid var(--error-border, #fecaca)',
             color: '#991b1b',
-            marginBottom: 20,
+            marginBottom: 16,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -213,13 +163,13 @@ export default function NcertExplorer({ onOpenFile, onTrackDownload }) {
             type="button"
             onClick={() => fetchTree(currentPrefix)}
             style={{
-              padding: '8px 18px',
+              padding: '6px 14px',
               borderRadius: 8,
               border: 'none',
               background: '#dc2626',
               color: '#ffffff',
               fontWeight: 600,
-              fontSize: '0.88rem',
+              fontSize: '0.84rem',
               cursor: 'pointer',
             }}
           >
@@ -231,7 +181,7 @@ export default function NcertExplorer({ onOpenFile, onTrackDownload }) {
       {/* Main Content */}
       {!loading && !error && (
         <div>
-          {/* Folders List (Exact banner style from reference image) */}
+          {/* Folders List */}
           {treeData.folders.map((folder, idx) => {
             const cardBg = getFolderColor(folder.name, idx)
             const countText =
@@ -251,45 +201,13 @@ export default function NcertExplorer({ onOpenFile, onTrackDownload }) {
                     setCurrentPrefix(folder.prefix)
                   }
                 }}
-                style={{
-                  background: cardBg,
-                  borderRadius: 18,
-                  padding: '18px 24px',
-                  marginBottom: 14,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  cursor: 'pointer',
-                  color: '#ffffff',
-                  boxShadow: '0 4px 12px rgba(0, 0, 0, 0.08)',
-                  transition: 'transform 0.18s ease, box-shadow 0.18s ease',
-                  userSelect: 'none',
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.transform = 'translateY(-2px)'
-                  e.currentTarget.style.boxShadow = '0 8px 20px rgba(0, 0, 0, 0.16)'
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.transform = 'none'
-                  e.currentTarget.style.boxShadow = '0 4px 12px rgba(0, 0, 0, 0.08)'
-                }}
+                className="ncert-folder-card"
+                style={{ background: cardBg }}
               >
                 {/* Left: Folder Icon + Title & Subtitle */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 20, minWidth: 0 }}>
-                  <div
-                    style={{
-                      width: 44,
-                      height: 44,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                    }}
-                  >
-                    {/* Bold Solid Folder SVG */}
+                <div className="ncert-folder-left">
+                  <div className="ncert-folder-icon-wrap">
                     <svg
-                      width="38"
-                      height="38"
                       viewBox="0 0 24 24"
                       fill="#ffffff"
                       stroke="#ffffff"
@@ -299,39 +217,19 @@ export default function NcertExplorer({ onOpenFile, onTrackDownload }) {
                     </svg>
                   </div>
 
-                  <div style={{ minWidth: 0 }}>
-                    <div
-                      style={{
-                        fontSize: '1.35rem',
-                        fontWeight: 700,
-                        lineHeight: 1.25,
-                        letterSpacing: '-0.2px',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                      title={folder.name}
-                    >
+                  <div style={{ minWidth: 0, flex: '1 1 auto' }}>
+                    <div className="ncert-folder-title" title={folder.name}>
                       {folder.name}
                     </div>
-                    <div
-                      style={{
-                        fontSize: '0.92rem',
-                        color: 'rgba(255, 255, 255, 0.92)',
-                        marginTop: 4,
-                        fontWeight: 500,
-                      }}
-                    >
+                    <div className="ncert-folder-subtitle">
                       {countText}
                     </div>
                   </div>
                 </div>
 
                 {/* Right: Chevron Arrow */}
-                <div style={{ flexShrink: 0, paddingLeft: 12 }}>
+                <div className="ncert-folder-arrow">
                   <svg
-                    width="26"
-                    height="26"
                     viewBox="0 0 24 24"
                     fill="none"
                     stroke="#ffffff"
@@ -348,56 +246,22 @@ export default function NcertExplorer({ onOpenFile, onTrackDownload }) {
 
           {/* Files List (When inside a folder that has PDFs) */}
           {treeData.files.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
+            <div className="ncert-files-list">
               {treeData.files.map((file) => {
                 const directProxyUrl = `${WORKER_API_URL}${file.proxyUrl}`
                 return (
-                  <div
-                    key={file.key}
-                    style={{
-                      background: 'var(--card-bg, #ffffff)',
-                      borderRadius: 14,
-                      padding: '14px 18px',
-                      border: '1px solid var(--border, #e2e8f0)',
-                      boxShadow: '0 2px 6px rgba(0, 0, 0, 0.04)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      flexWrap: 'wrap',
-                      gap: 12,
-                    }}
-                  >
+                  <div key={file.key} className="ncert-file-card">
                     {/* Left: PDF Icon + Title & File Size */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 14, flex: '1 1 280px', minWidth: 0 }}>
-                      <span
-                        style={{
-                          width: 40,
-                          height: 40,
-                          borderRadius: 10,
-                          background: '#fef2f2',
-                          color: '#dc2626',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          flexShrink: 0,
-                        }}
-                      >
-                        <Icon name="file" size={20} />
+                    <div className="ncert-file-left">
+                      <span className="ncert-file-icon-wrap">
+                        <Icon name="file" size={18} />
                       </span>
-                      <div style={{ minWidth: 0 }}>
-                        <div
-                          style={{
-                            fontWeight: 600,
-                            fontSize: '1rem',
-                            color: 'var(--text-primary, #0f172a)',
-                            lineHeight: 1.35,
-                            wordBreak: 'break-word',
-                          }}
-                        >
+                      <div className="ncert-file-info">
+                        <div className="ncert-file-title">
                           {file.title || file.name}
                         </div>
                         {file.size > 0 && (
-                          <div style={{ fontSize: '0.82rem', color: 'var(--text-muted, #64748b)', marginTop: 2 }}>
+                          <div className="ncert-file-size">
                             {formatBytes(file.size)}
                           </div>
                         )}
@@ -405,16 +269,18 @@ export default function NcertExplorer({ onOpenFile, onTrackDownload }) {
                     </div>
 
                     {/* Right: Actions */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    <div className="ncert-file-actions">
                       <button
                         type="button"
-                        className="btn-primary"
+                        className="btn-primary ncert-btn-read"
                         onClick={(e) => {
                           if (onOpenFile) {
                             onOpenFile(e, {
                               href: directProxyUrl,
+                              url: file.url || directProxyUrl,
                               id: `r2_${file.key}`,
                               type: 'ncert',
+                              name: file.name,
                               title: file.title || file.name,
                               category: 'ncert',
                             })
@@ -423,18 +289,12 @@ export default function NcertExplorer({ onOpenFile, onTrackDownload }) {
                             onTrackDownload?.({
                               id: `r2_${file.key}`,
                               type: 'ncert',
+                              name: file.name,
                               title: file.title || file.name,
                               category: 'ncert',
                               url: directProxyUrl,
                             })
                           }
-                        }}
-                        style={{
-                          padding: '7px 16px',
-                          borderRadius: 8,
-                          fontSize: '0.86rem',
-                          fontWeight: 600,
-                          cursor: 'pointer',
                         }}
                       >
                         पढ़ें
@@ -445,6 +305,7 @@ export default function NcertExplorer({ onOpenFile, onTrackDownload }) {
                         download={file.name}
                         target="_blank"
                         rel="noopener noreferrer"
+                        className="ncert-btn-download"
                         onClick={() => {
                           onTrackDownload?.({
                             id: `r2_${file.key}`,
@@ -453,16 +314,6 @@ export default function NcertExplorer({ onOpenFile, onTrackDownload }) {
                             category: 'ncert',
                             url: directProxyUrl,
                           })
-                        }}
-                        style={{
-                          padding: '7px 14px',
-                          borderRadius: 8,
-                          border: '1px solid var(--border, #cbd5e1)',
-                          background: 'var(--input-bg, #f8fafc)',
-                          color: 'var(--text-primary, #1e293b)',
-                          fontSize: '0.86rem',
-                          fontWeight: 600,
-                          textDecoration: 'none',
                         }}
                       >
                         डाउनलोड
@@ -477,7 +328,7 @@ export default function NcertExplorer({ onOpenFile, onTrackDownload }) {
           {/* Empty Folder Message */}
           {treeData.folders.length === 0 && treeData.files.length === 0 && (
             <div style={{ textAlign: 'center', padding: '50px 0', color: 'var(--text-muted)' }}>
-              <p style={{ margin: 0, fontSize: '1rem', fontWeight: 500 }}>
+              <p style={{ margin: 0, fontSize: '0.98rem', fontWeight: 500 }}>
                 इस फ़ोल्डर में कोई सामग्री उपलब्ध नहीं है।
               </p>
             </div>

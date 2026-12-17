@@ -3,6 +3,7 @@ import { ClipboardList, Edit3, ExternalLink, Plus, RefreshCw, Save, Trash2 } fro
 import { useAuth } from '../context/AuthContext.jsx'
 import { deletePyqItem, listPyqItems, savePyqItem } from '../services/eduService.js'
 import MediaUrlField from './components/MediaUrlField.jsx'
+import { adminConfirm } from './adminDialog.jsx'
 
 const EXAMS = ['KVS', 'NVS', 'EMRS', 'UPESSC', 'CTET', 'UGC NET', 'SSC', 'UPSC', 'Other']
 
@@ -107,7 +108,7 @@ export default function PyqManager() {
   }
 
   async function handleDelete(item) {
-    if (!window.confirm(`Delete PYQ "${item.title}"?`)) return
+    if (!(await adminConfirm(`Delete PYQ "${item.title}"?`))) return
     setSaving(true)
     try {
       await deletePyqItem(item.id)

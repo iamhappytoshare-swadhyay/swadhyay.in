@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { adminConfirm } from './adminDialog.jsx'
 import {
   AlertTriangle,
   BellRing,
@@ -15,12 +16,46 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Trash2,
   X,
   XCircle,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
 import { listPosts } from '../services/cmsService.js'
+import {
+  AUTO_REPLY_CATEGORIES,
+  AUTO_REPLY_SUGGESTION_COUNT,
+  generateSuggestedReply,
+  getCategorySuggestions,
+} from './utils/commentReplySuggester.js'
+
+const REPLY_SUGGEST_POS_STORAGE_KEY = 'swadhyay_admin_reply_suggest_pos_v1'
+
+function readReplySuggestPositions() {
+  const defaults = {
+    general: -1,
+    comment_based: -1,
+    website_info: -1,
+    hindi_quotes: -1,
+    english_quotes: -1,
+  }
+  try {
+    const raw = localStorage.getItem(REPLY_SUGGEST_POS_STORAGE_KEY)
+    if (!raw) return defaults
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return defaults
+    return { ...defaults, ...parsed }
+  } catch {
+    return defaults
+  }
+}
+
+function saveReplySuggestPositions(nextPositions) {
+  try {
+    localStorage.setItem(REPLY_SUGGEST_POS_STORAGE_KEY, JSON.stringify(nextPositions))
+  } catch {}
+}
 import {
   DEFAULT_COMMENT_SETTINGS,
   bulkDeleteComments,
@@ -90,6 +125,9 @@ export default function CommentsManager() {
   // Reply Management
   const [replyingId, setReplyingId] = useState('')
   const [replyDraft, setReplyDraft] = useState('')
+  const [replySuggestCategory, setReplySuggestCategory] = useState('comment_based')
+  const [replySuggestVariant, setReplySuggestVariant] = useState(0)
+  const [replySuggestPositions, setReplySuggestPositions] = useState(() => readReplySuggestPositions())
 
   // Per-post settings filter
   const [postSettingsSearch, setPostSettingsSearch] = useState('')
@@ -283,7 +321,7 @@ export default function CommentsManager() {
   }
 
   async function handleDeleteOne(commentId) {
-    if (!window.confirm('Permanently delete this comment and any admin reply?')) return
+    if (!(await adminConfirm('Permanently delete this comment and any admin reply?'))) return
     setBusyId(commentId)
     setBanner(null)
     try {
@@ -326,7 +364,7 @@ export default function CommentsManager() {
 
   async function handleBulkDelete() {
     if (!selectedIds.length) return
-    if (!window.confirm(`Delete ${selectedIds.length} selected comment(s) permanently?`)) return
+    if (!(await adminConfirm(`Delete ${selectedIds.length} selected comment(s) permanently?`))) return
     setBusyId('bulk')
     setBanner(null)
     try {
@@ -342,9 +380,44 @@ export default function CommentsManager() {
     }
   }
 
+  function applySuggestion(comment, categoryId, variantIndex) {
+    const safeIdx =
+      ((Number(variantIndex) || 0) % AUTO_REPLY_SUGGESTION_COUNT + AUTO_REPLY_SUGGESTION_COUNT) %
+      AUTO_REPLY_SUGGESTION_COUNT
+    setReplySuggestCategory(categoryId)
+    setReplySuggestVariant(safeIdx)
+    setReplySuggestPositions((prev) => {
+      const next = { ...prev, [categoryId]: safeIdx }
+      saveReplySuggestPositions(next)
+      return next
+    })
+    setReplyDraft(generateSuggestedReply(comment, safeIdx, categoryId))
+  }
+
   function openReplyBox(comment) {
     setReplyingId(comment.id)
-    setReplyDraft(comment.adminReply?.text || '')
+    const existingReply = comment.adminReply?.text
+    if (existingReply) {
+      setReplyDraft(existingReply)
+      return
+    }
+    const lastIdx = Number.isFinite(replySuggestPositions[replySuggestCategory])
+      ? replySuggestPositions[replySuggestCategory]
+      : -1
+    const nextVariant = (lastIdx + 1) % AUTO_REPLY_SUGGESTION_COUNT
+    applySuggestion(comment, replySuggestCategory, nextVariant)
+  }
+
+  function handleSelectSuggestionCategory(comment, categoryId) {
+    const lastIdx = Number.isFinite(replySuggestPositions[categoryId])
+      ? replySuggestPositions[categoryId]
+      : -1
+    const nextVariant = (lastIdx + 1) % AUTO_REPLY_SUGGESTION_COUNT
+    applySuggestion(comment, categoryId, nextVariant)
+  }
+
+  function handleJumpSuggestionNumber(comment, rawIndex) {
+    applySuggestion(comment, replySuggestCategory, Number(rawIndex))
   }
 
   async function handleSaveReply(comment) {
@@ -377,7 +450,7 @@ export default function CommentsManager() {
   }
 
   async function handleDeleteReply(commentId) {
-    if (!window.confirm('Delete this admin reply?')) return
+    if (!(await adminConfirm('Delete this admin reply?'))) return
     setBusyId(commentId)
     setBanner(null)
     try {
@@ -827,6 +900,28 @@ export default function CommentsManager() {
                         </td>
 
                         <td className="cmt-content-cell">
+                          {comment.parentId ? (() => {
+                            const parent = comments.find((p) => p.id === comment.parentId)
+                            return (
+                              <div
+                                className="cms-subtext"
+                                style={{
+                                  marginBottom: 4,
+                                  padding: '3px 8px',
+                                  borderRadius: 6,
+                                  background: 'rgba(99, 102, 241, 0.12)',
+                                  borderLeft: '2px solid #818cf8',
+                                  fontSize: '0.78rem',
+                                }}
+                              >
+                                ↩ Reply to{' '}
+                                <strong>{parent?.authorName || 'Comment'}</strong>
+                                {parent?.content
+                                  ? `: "${String(parent.content).slice(0, 60)}${parent.content.length > 60 ? '…' : ''}"`
+                                  : ''}
+                              </div>
+                            )
+                          })() : null}
                           <p className="cmt-body-text">{comment.content}</p>
 
                           {/* D. Admin Reply Display */}
@@ -837,10 +932,14 @@ export default function CommentsManager() {
                                   <ShieldCheck size={12} /> Admin Reply
                                 </span>
                                 <span className="cmt-admin-reply-meta">
-                                  {comment.adminReply.authorName} ·{' '}
+                                  {comment.adminReply.authorName ||
+                                    comment.adminReply.repliedBy ||
+                                    'Swadhyay Admin'}{' '}
+                                  ·{' '}
                                   {formatDateTime(
                                     comment.adminReply.updatedAt ||
-                                      comment.adminReply.createdAt,
+                                      comment.adminReply.createdAt ||
+                                      comment.adminReply.repliedAt,
                                   )}
                                 </span>
                                 <div className="cmt-admin-reply-actions">
@@ -872,11 +971,77 @@ export default function CommentsManager() {
                           {isReplying ? (
                             <div className="cmt-reply-composer">
                               <textarea
-                                rows={3}
+                                rows={4}
                                 placeholder="Write an official admin reply…"
                                 value={replyDraft}
                                 onChange={(e) => setReplyDraft(e.target.value)}
                               />
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  flexWrap: 'wrap',
+                                  gap: 6,
+                                  alignItems: 'center',
+                                  marginBottom: 8,
+                                }}
+                              >
+                                {AUTO_REPLY_CATEGORIES.map((cat) => {
+                                  const isActiveCat = replySuggestCategory === cat.id
+                                  return (
+                                    <button
+                                      key={cat.id}
+                                      type="button"
+                                      className="admin-btn-secondary"
+                                      onClick={() => handleSelectSuggestionCategory(comment, cat.id)}
+                                      disabled={isRowBusy}
+                                      title={`${cat.label} — अगला सुझाव भरें`}
+                                      style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 4,
+                                        fontSize: '0.78rem',
+                                        padding: '5px 10px',
+                                        borderColor: isActiveCat ? '#2563eb' : undefined,
+                                        background: isActiveCat ? 'rgba(37, 99, 235, 0.16)' : undefined,
+                                        color: isActiveCat ? '#60a5fa' : undefined,
+                                        fontWeight: isActiveCat ? 700 : 600,
+                                      }}
+                                    >
+                                      <Sparkles size={13} />
+                                      <span>{cat.label}</span>
+                                      {isActiveCat ? (
+                                        <span>({replySuggestVariant + 1}/{AUTO_REPLY_SUGGESTION_COUNT})</span>
+                                      ) : null}
+                                    </button>
+                                  )
+                                })}
+                                <select
+                                  aria-label="सुझाव संख्या चुनें"
+                                  title="सुझाव संख्या से सीधे सुझाव चुनें"
+                                  value={replySuggestVariant}
+                                  disabled={isRowBusy}
+                                  onChange={(e) => handleJumpSuggestionNumber(comment, e.target.value)}
+                                  style={{
+                                    padding: '5px 8px',
+                                    borderRadius: 6,
+                                    border: '1px solid var(--admin-border, #334155)',
+                                    background: 'var(--admin-surface, #0f172a)',
+                                    color: 'var(--admin-text, #f8fafc)',
+                                    fontSize: '0.78rem',
+                                    maxWidth: 220,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  {getCategorySuggestions(comment, replySuggestCategory).map((item, idx) => {
+                                    const snippet = item.length > 36 ? `${item.slice(0, 36)}…` : item
+                                    return (
+                                      <option key={idx} value={idx}>
+                                        #{idx + 1} — {snippet}
+                                      </option>
+                                    )
+                                  })}
+                                </select>
+                              </div>
                               <div className="cms-form-actions">
                                 <button
                                   type="button"

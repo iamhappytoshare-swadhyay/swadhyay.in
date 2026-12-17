@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from '../context/AuthContext.jsx'
 import Icon from './Icon.jsx'
+import { isAndroid, isInAppBrowser } from '../utils/browserDetection.js'
 
 function GoogleMark() {
   return (
@@ -27,6 +28,7 @@ function GoogleMark() {
 
 export default function LoginPromptModal({ t }) {
   const {
+    user,
     loginModalState,
     closeLoginModal,
     signInWithGoogle,
@@ -37,16 +39,37 @@ export default function LoginPromptModal({ t }) {
   } = useAuth()
 
   const modalRef = useRef(null)
+  const [copied, setCopied] = useState(false)
+  const isInApp = isInAppBrowser()
+  const isAndroidDevice = isAndroid()
+
+  const isOpen = Boolean(!user && loginModalState.isOpen)
   const isWelcome = Boolean(loginModalState.isWelcome)
   const lp = t?.loginPrompt || {}
 
+  const handleDismiss = useCallback(() => {
+    clearAuthError()
+    try {
+      sessionStorage.setItem('swadhyay_welcome_dismissed', 'true')
+    } catch {
+      // Storage unavailable
+    }
+    closeLoginModal()
+  }, [clearAuthError, closeLoginModal])
+
+  useEffect(() => {
+    if (user && loginModalState.isOpen) {
+      closeLoginModal()
+    }
+  }, [user, loginModalState.isOpen, closeLoginModal])
+
   useEffect(() => {
     function onKeyDown(e) {
-      if (e.key === 'Escape' && loginModalState.isOpen) {
+      if (e.key === 'Escape') {
         handleDismiss()
       }
     }
-    if (loginModalState.isOpen) {
+    if (isOpen) {
       window.addEventListener('keydown', onKeyDown)
       // Prevent background scrolling while modal is open
       document.body.style.overflow = 'hidden'
@@ -55,33 +78,25 @@ export default function LoginPromptModal({ t }) {
       window.removeEventListener('keydown', onKeyDown)
       document.body.style.overflow = ''
     }
-  }, [loginModalState.isOpen, isWelcome])
+  }, [isOpen, handleDismiss])
 
-  if (!loginModalState.isOpen) return null
-
-  function markSkippedInSession() {
-    try {
-      sessionStorage.setItem('swadhyay_login_skipped', 'true')
-    } catch {
-      /* SessionStorage might be blocked in restricted private browsing */
-    }
-  }
-
-  function handleDismiss() {
-    clearAuthError()
-    if (isWelcome) {
-      markSkippedInSession()
-    }
-    closeLoginModal()
-  }
-
-  function handleSkip() {
-    clearAuthError()
-    markSkippedInSession()
-    closeLoginModal()
-  }
+  if (user) return null
+  if (!isOpen) return null
 
   async function handleSignIn() {
+    try {
+      const current =
+        window.location.pathname && window.location.pathname !== '/'
+          ? `${window.location.pathname}${window.location.search || ''}`
+          : window.location.hash
+            ? window.location.hash.replace(/^#/, '')
+            : '/home'
+      if (current && current !== '/' && current !== '/home') {
+        sessionStorage.setItem('swadhyay_return_url', current)
+      }
+    } catch {
+      // Storage unavailable
+    }
     const ok = await signInWithGoogle({
       authNotConfigured: t?.authNotConfigured,
       authError: t?.authError,
@@ -96,6 +111,27 @@ export default function LoginPromptModal({ t }) {
           console.error('Pending auth action error:', err)
         }
       }
+    }
+  }
+
+  function handleCopyLink() {
+    try {
+      const url = window.location.href || 'https://swadhyay.in'
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url)
+      } else {
+        const input = document.createElement('input')
+        input.value = url
+        document.body.appendChild(input)
+        input.select()
+        document.execCommand('copy')
+        document.body.removeChild(input)
+      }
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2500)
+    } catch {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2500)
     }
   }
 
@@ -216,6 +252,37 @@ export default function LoginPromptModal({ t }) {
               </div>
             </div>
 
+            {isInApp && (
+              <div className="sw-login-inapp-alert" role="alert">
+                <div className="sw-login-inapp-title">
+                  <Icon name="alertCircle" size={17} />
+                  <span>इन-ऐप ब्राउज़र (Telegram/WhatsApp/Instagram)</span>
+                </div>
+                <p className="sw-login-inapp-text">
+                  Google सुरक्षा नीतियों के कारण इन-ऐप वेबव्यू में Google लॉगिन ब्लॉक हो सकता है। कृपया पूर्ण सुविधाओं हेतु लिंक को सामान्य Chrome या Safari ब्राउज़र में खोलें।
+                </p>
+                <div className="sw-login-inapp-actions">
+                  {isAndroidDevice && (
+                    <a
+                      href={`intent://${window.location.host}${window.location.pathname}${window.location.search}${window.location.hash}#Intent;scheme=https;package=com.android.chrome;end`}
+                      className="sw-login-inapp-btn"
+                    >
+                      <Icon name="externalLink" size={14} />
+                      <span>Chrome में खोलें</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    className="sw-login-inapp-btn-copy"
+                    onClick={handleCopyLink}
+                  >
+                    <Icon name={copied ? 'check' : 'copy'} size={14} />
+                    <span>{copied ? 'लिंक कॉपी हो गया!' : 'लिंक कॉपी करें'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="sw-login-action-box">
               <button
                 type="button"
@@ -234,15 +301,13 @@ export default function LoginPromptModal({ t }) {
               ) : null}
             </div>
 
-            {/* Bottom Skip Button as required */}
             <div className="sw-login-skip-wrap">
               <button
                 type="button"
                 className="sw-login-skip-btn"
-                onClick={handleSkip}
-                aria-label={lp.skipForNow || 'स्किप करें'}
+                onClick={handleDismiss}
               >
-                <span>{lp.skipForNow || 'स्किप करें (बिना लॉगिन जारी रखें) →'}</span>
+                <span>{lp.skipForNow || 'स्किप करें (बिना लॉगिन वेबसाइट देखें) →'}</span>
               </button>
               <p className="sw-login-skip-hint">
                 {lp.skipHint || 'बिना लॉगिन आप लेख, पाठ्यक्रम व सामान्य जानकारी पढ़ सकते हैं।'}
@@ -275,6 +340,37 @@ export default function LoginPromptModal({ t }) {
                 </div>
               </div>
             ) : null}
+
+            {isInApp && (
+              <div className="sw-login-inapp-alert" role="alert">
+                <div className="sw-login-inapp-title">
+                  <Icon name="alertCircle" size={17} />
+                  <span>इन-ऐप ब्राउज़र (Telegram/WhatsApp/Instagram)</span>
+                </div>
+                <p className="sw-login-inapp-text">
+                  Google सुरक्षा नीतियों के कारण इन-ऐप वेबव्यू में Google लॉगिन ब्लॉक हो सकता है। कृपया पूर्ण सुविधाओं हेतु लिंक को सामान्य Chrome या Safari ब्राउज़र में खोलें।
+                </p>
+                <div className="sw-login-inapp-actions">
+                  {isAndroidDevice && (
+                    <a
+                      href={`intent://${window.location.host}${window.location.pathname}${window.location.search}${window.location.hash}#Intent;scheme=https;package=com.android.chrome;end`}
+                      className="sw-login-inapp-btn"
+                    >
+                      <Icon name="externalLink" size={14} />
+                      <span>Chrome में खोलें</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    className="sw-login-inapp-btn-copy"
+                    onClick={handleCopyLink}
+                  >
+                    <Icon name={copied ? 'check' : 'copy'} size={14} />
+                    <span>{copied ? 'लिंक कॉपी हो गया!' : 'लिंक कॉपी करें'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="sw-login-action-box">
               <button

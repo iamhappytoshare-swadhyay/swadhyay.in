@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { adminConfirm } from './adminDialog.jsx'
 import {
   AlignCenter,
   AlignJustify,
@@ -196,6 +197,11 @@ export default function PagesManager() {
       ])
       setPages(list)
       setFirestoreMenuItems(menuList)
+      try {
+        localStorage.setItem('swadhyay_cached_menus', JSON.stringify(menuList || []))
+        const pub = (list || []).filter((p) => p.status === 'published')
+        localStorage.setItem('swadhyay_cached_pages', JSON.stringify(pub))
+      } catch {}
       return list
     } finally {
       setLoading(false)
@@ -343,7 +349,7 @@ export default function PagesManager() {
   }
 
   async function handleDelete(page) {
-    if (!window.confirm(`Delete page "${page.title}" permanently?`)) return
+    if (!(await adminConfirm(`Delete page "${page.title}" permanently?`))) return
     await deletePage(page.id)
     await loadPages()
   }
@@ -695,7 +701,7 @@ export default function PagesManager() {
                       <input
                         id="page-canonical"
                         type="url"
-                        placeholder={`https://swadhyay.in/#/page/${resolvedSlug}`}
+                        placeholder={`https://swadhyay.in/page/${resolvedSlug}`}
                         value={form.canonicalUrl}
                         onChange={(event) =>
                           setForm((prev) => ({
@@ -757,7 +763,7 @@ export default function PagesManager() {
                         }}
                       />
                       <span className="blogger-help-text">
-                        https://swadhyay.in/#/page/{resolvedSlug}
+                        https://swadhyay.in/page/{resolvedSlug}
                       </span>
                     </div>
 
@@ -821,7 +827,7 @@ export default function PagesManager() {
                 <div>
                   <strong>Live Page Preview</strong>
                   <span className="blogger-help-text">
-                    https://swadhyay.in/#/page/{resolvedSlug}
+                    https://swadhyay.in/page/{resolvedSlug}
                   </span>
                 </div>
                 <div className="admin-quick-actions">

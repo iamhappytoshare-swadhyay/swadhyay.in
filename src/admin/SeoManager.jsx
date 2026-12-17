@@ -90,7 +90,7 @@ export default function SeoManager() {
         metaDescription: selectedPost.metaDescription || selectedPost.shortDescription || '',
         focusKeyword: selectedPost.focusKeyword || '',
         canonicalUrl:
-          selectedPost.canonicalUrl || `https://swadhyay.in/#/post/${selectedPost.slug || ''}`,
+          selectedPost.canonicalUrl || `https://swadhyay.in/post/${selectedPost.slug || ''}`,
         ogTitle: selectedPost.ogTitle || selectedPost.seoTitle || selectedPost.title || '',
         ogDescription:
           selectedPost.ogDescription ||
@@ -108,15 +108,17 @@ export default function SeoManager() {
   const sitemapPreview = useMemo(() => {
     const base = globalSeo.canonicalUrl || 'https://swadhyay.in'
     const urls = [
-      `${base}/#/home`,
-      `${base}/#/ncert`,
-      `${base}/#/pyq`,
+      `${base}/home`,
+      `${base}/quiz`,
+      `${base}/practice`,
+      `${base}/ncert`,
+      `${base}/pyq`,
       ...posts
         .filter((p) => p.status === 'published' && p.robotsIndex !== false && p.slug)
-        .map((p) => p.canonicalUrl || `${base}/#/post/${p.slug}`),
+        .map((p) => p.canonicalUrl || `${base}/post/${p.slug}`),
       ...pages
         .filter((p) => p.status === 'published' && p.robotsIndex !== false && p.slug)
-        .map((p) => p.canonicalUrl || `${base}/#/page/${p.slug}`),
+        .map((p) => p.canonicalUrl || `${base}/page/${p.slug}`),
     ]
     return urls
   }, [posts, pages, globalSeo.canonicalUrl])

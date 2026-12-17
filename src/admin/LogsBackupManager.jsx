@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { adminPrompt } from './adminDialog.jsx'
 import {
   Database,
   Download,
@@ -191,8 +192,9 @@ export default function LogsBackupManager() {
 
   async function handleRestoreBackup(backup) {
     if (!isSuperAdmin) return
-    const typed = window.prompt(
+    const typed = await adminPrompt(
       `DANGER: Restoring "${backup.label}" will overwrite matching Firestore records.\nType RESTORE to confirm:`,
+      { title: 'Restore Backup', placeholder: 'RESTORE', confirmLabel: 'Restore' },
     )
     if (typed !== 'RESTORE') return
 

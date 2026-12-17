@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { adminConfirm } from './adminDialog.jsx'
 import {
   AlignCenter,
   AlignJustify,
@@ -77,8 +78,8 @@ const ROUTE_PRESETS = [
   { label: 'PYQ', url: '/pyq' },
   { label: 'History', url: '/history' },
   { label: 'Geography', url: '/geography' },
-  { label: 'KVS-NVS', url: '/post/kvs-nvs' },
-  { label: 'EMRS', url: '/post/emrs' },
+  { label: 'KVS-NVS', url: '/kvs-nvs' },
+  { label: 'EMRS', url: '/emrs' },
   { label: 'UPESSC', url: '/upessc' },
   { label: 'About Us Page', url: '/page/about-us' },
   { label: 'Contact Us Page', url: '/page/contact-us' },
@@ -221,6 +222,11 @@ export default function MenuManager() {
       ])
       setFirestoreItems(list)
       setPages(pagesList)
+      try {
+        localStorage.setItem('swadhyay_cached_menus', JSON.stringify(list || []))
+        const pub = (pagesList || []).filter((p) => p.status === 'published')
+        localStorage.setItem('swadhyay_cached_pages', JSON.stringify(pub))
+      } catch {}
       setHasOrderChanges(false)
     } catch (err) {
       setBanner({ type: 'error', text: err?.message || 'Unable to load menus.' })
@@ -449,7 +455,7 @@ export default function MenuManager() {
   }
 
   async function performSimpleDelete(item) {
-    if (!window.confirm(`Delete menu item "${item.labelEn}"?`)) return
+    if (!(await adminConfirm(`Delete menu item "${item.labelEn}"?`))) return
     setSaving(true)
     setBanner(null)
     try {
@@ -489,9 +495,9 @@ export default function MenuManager() {
 
   async function handleResetToDefault() {
     if (
-      !window.confirm(
+      !(await adminConfirm(
         'Reset menus to default built-in structure? Any custom menu items will be replaced with defaults.',
-      )
+      ))
     ) {
       return
     }
@@ -709,9 +715,9 @@ export default function MenuManager() {
 
   async function handleDeleteContent(pageId, pageTitle) {
     if (
-      !window.confirm(
+      !(await adminConfirm(
         `क्या आप पेज "${pageTitle || pageForm.title}" की सामग्री को डेटाबेस से पूरी तरह हटाना चाहते हैं?`,
-      )
+      ))
     ) {
       return
     }
@@ -1227,7 +1233,7 @@ export default function MenuManager() {
                       <input
                         id="page-canonical"
                         type="url"
-                        placeholder={`https://swadhyay.in/#/page/${resolvedSlug}`}
+                        placeholder={`https://swadhyay.in/page/${resolvedSlug}`}
                         value={pageForm.canonicalUrl}
                         onChange={(event) =>
                           setPageForm((prev) => ({

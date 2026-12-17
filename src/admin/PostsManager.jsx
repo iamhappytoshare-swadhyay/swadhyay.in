@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { adminConfirm } from './adminDialog.jsx'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -9,6 +10,7 @@ import {
   Edit3,
   ExternalLink,
   Eye,
+  EyeOff,
   FilePlus2,
   History,
   ImagePlus,
@@ -25,6 +27,7 @@ import { useAuth } from '../context/AuthContext.jsx'
 import {
   bulkDeletePosts,
   bulkUpdatePostsStatus,
+  bulkUpdatePostsVisibility,
   deletePostPermanently,
   discardPostDraftBuffer,
   duplicatePost,
@@ -35,18 +38,20 @@ import {
   movePostToTrash,
   restorePostFromTrash,
   savePost,
+  togglePostDashboardVisibility,
 } from '../services/cmsService.js'
 import { formatDateTime, slugify } from '../utils/slugify.js'
 import { postNeedsUniversalFrame, validatePostCode } from '../utils/postValidator.js'
 import UniversalPostRenderer from '../components/UniversalPostRenderer.jsx'
 import RichTextEditor from './components/RichTextEditor.jsx'
+import InteractiveCardBuilder from './components/InteractiveCardBuilder.jsx'
 import MediaLibrary from './MediaLibrary.jsx'
 
 const BUILTIN_CATEGORIES = [
   { slug: 'history', name: 'History' },
   { slug: 'geography', name: 'Geography' },
+  { slug: 'civics', name: 'Civics' },
   { slug: 'gk', name: 'GK' },
-  { slug: 'affairs', name: 'Current Affairs' },
   { slug: 'ncert', name: 'NCERT' },
   { slug: 'pyq', name: 'PYQ' },
 ]
@@ -59,6 +64,7 @@ function buildEmptyForm(user) {
     customCss: '',
     editorMode: 'visual',
     interactiveTool: false,
+    interactiveCard: null,
     shortDescription: '',
     featuredImage: '',
     categories: [],
@@ -73,6 +79,8 @@ function buildEmptyForm(user) {
     commentsEnabled: true,
     featured: false,
     scheduledFor: '',
+    hideFromDashboard: false,
+    visibility: 'public',
   }
 }
 
@@ -88,6 +96,7 @@ function formFromPost(post, source) {
     customCss: src.customCss || '',
     editorMode: inferredMode,
     interactiveTool: Boolean(src.interactiveTool),
+    interactiveCard: src.interactiveCard || null,
     shortDescription: src.shortDescription || '',
     featuredImage: src.featuredImage || '',
     categories: Array.isArray(src.categories) ? src.categories : src.category ? [src.category] : [],
@@ -102,6 +111,8 @@ function formFromPost(post, source) {
     commentsEnabled: src.commentsEnabled !== false,
     featured: Boolean(src.featured),
     scheduledFor: src.scheduledFor || '',
+    hideFromDashboard: Boolean(src.hideFromDashboard || src.visibility === 'hidden' || src.visibility === 'unlisted'),
+    visibility: (src.hideFromDashboard || src.visibility === 'hidden' || src.visibility === 'unlisted') ? 'hidden' : 'public',
   }
 }
 
@@ -316,7 +327,7 @@ export default function PostsManager() {
 
   async function handleDiscardDraftBuffer() {
     if (!editingPost?.id) return
-    if (!window.confirm('Discard unpublished draft edits and revert editor to the live published version?')) {
+    if (!(await adminConfirm('Discard unpublished draft edits and revert editor to the live published version?'))) {
       return
     }
     await discardPostDraftBuffer(editingPost.id)
@@ -409,13 +420,57 @@ export default function PostsManager() {
   async function handleBulkAction(action) {
     if (!selectedIds.length) return
     if (action === 'delete') {
-      if (!window.confirm(`Permanently delete ${selectedIds.length} selected posts?`)) return
+      if (!(await adminConfirm(`Permanently delete ${selectedIds.length} selected posts?`))) return
       await bulkDeletePosts(selectedIds)
     } else {
       await bulkUpdatePostsStatus(selectedIds, action)
     }
     setSelectedIds([])
     await loadData()
+  }
+
+  async function handleToggleVisibility(post) {
+    const isHidden = Boolean(
+      post.hideFromDashboard || post.visibility === 'hidden' || post.visibility === 'unlisted',
+    )
+    const nextHidden = !isHidden
+    try {
+      await togglePostDashboardVisibility(post.id, nextHidden, user)
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === post.id
+            ? {
+                ...p,
+                hideFromDashboard: nextHidden,
+                visibility: nextHidden ? 'hidden' : 'public',
+              }
+            : p,
+        ),
+      )
+      setStatusMessage(
+        nextHidden
+          ? `पोस्ट "${post.title}" को डैसबोर्ड से छिपा दिया गया है (हाइपरलिंक से एक्टिव रहेगी)।`
+          : `पोस्ट "${post.title}" अब डैसबोर्ड पर दिखाई देगी।`,
+      )
+    } catch (err) {
+      setStatusMessage(err?.message || 'विजिबिलिटी बदलने में त्रुटि हुई।')
+    }
+  }
+
+  async function handleBulkVisibility(hideFromDashboard) {
+    if (!selectedIds.length) return
+    try {
+      await bulkUpdatePostsVisibility(selectedIds, hideFromDashboard, user)
+      setSelectedIds([])
+      await loadData()
+      setStatusMessage(
+        hideFromDashboard
+          ? `${selectedIds.length} पोस्ट्स को डैसबोर्ड से छिपा दिया गया है (हाइपरलिंक से एक्टिव)।`
+          : `${selectedIds.length} पोस्ट्स अब डैसबोर्ड पर प्रदर्शित होंगी।`,
+      )
+    } catch (err) {
+      setStatusMessage(err?.message || 'बल्क विजिबिलिटी अपडेट असफल रहा।')
+    }
   }
 
   if (editingPost !== null) {
@@ -571,12 +626,12 @@ export default function PostsManager() {
                         ? 'rte-mode-btn is-active'
                         : 'rte-mode-btn'
                     }
-                    onClick={() => {
+                    onClick={async () => {
                       if (
                         form.editorMode === 'html_css' &&
                         postNeedsUniversalFrame(form.content, form.customCss)
                       ) {
-                        const ok = window.confirm(
+                        const ok = await adminConfirm(
                           'This post contains custom <style>, <script>, or interactive form tags. Switching to Visual Rich Text mode may strip those tags. Continue?',
                         )
                         if (!ok) return
@@ -702,10 +757,16 @@ export default function PostsManager() {
                   </div>
                 </div>
               ) : (
-                <RichTextEditor
-                  value={form.content}
-                  onChange={(html) => updateForm((prev) => ({ ...prev, content: html }))}
-                />
+                <>
+                  <InteractiveCardBuilder
+                    value={form.interactiveCard}
+                    onChange={(val) => updateForm((prev) => ({ ...prev, interactiveCard: val }))}
+                  />
+                  <RichTextEditor
+                    value={form.content}
+                    onChange={(html) => updateForm((prev) => ({ ...prev, content: html }))}
+                  />
+                </>
               )}
             </div>
           </div>
@@ -902,6 +963,32 @@ export default function PostsManager() {
             </div>
 
             <div className="admin-card cms-side-card">
+              <h2>डैसबोर्ड विजिबिलिटी (Visibility)</h2>
+              <div className="cms-field">
+                <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer', fontWeight: 600 }}>
+                  <input
+                    type="checkbox"
+                    style={{ marginTop: 3 }}
+                    checked={Boolean(form.hideFromDashboard)}
+                    onChange={(event) =>
+                      updateForm((prev) => ({
+                        ...prev,
+                        hideFromDashboard: event.target.checked,
+                        visibility: event.target.checked ? 'hidden' : 'public',
+                      }))
+                    }
+                  />
+                  <div>
+                    <span>डैसबोर्ड से छिपाएं (Hide from Dashboard)</span>
+                    <p style={{ margin: '3px 0 0', fontSize: '0.82rem', fontWeight: 400, color: 'var(--text-muted)' }}>
+                      चेक करने पर यह पोस्ट होमपेज व सूचियों से छिपी रहेगी, लेकिन हाइपरलिंक (डायरेक्ट लिंक) की मदद से पूरी तरह एक्टिव और खुली रहेगी।
+                    </p>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <div className="admin-card cms-side-card">
               <h2>SEO &amp; Social</h2>
               <div className="cms-field">
                 <label htmlFor="post-seo-title">SEO Title</label>
@@ -1008,7 +1095,7 @@ export default function PostsManager() {
                 <div>
                   <strong>Preview As User — End-User Post View</strong>
                   <span className="blogger-help-text">
-                    https://swadhyay.in/#/post/{form.slug || slugify(form.title, 'post')}
+                    https://swadhyay.in/post/{form.slug || slugify(form.title, 'post')}
                   </span>
                 </div>
                 <div className="admin-quick-actions">
@@ -1183,6 +1270,22 @@ export default function PostsManager() {
                   Delete Permanently
                 </button>
               )}
+              <button
+                type="button"
+                className="admin-pill-link"
+                onClick={() => handleBulkVisibility(false)}
+                title="चयनित पोस्ट्स को डैसबोर्ड पर दिखाएं"
+              >
+                डैसबोर्ड पर दिखाएं
+              </button>
+              <button
+                type="button"
+                className="admin-pill-link"
+                onClick={() => handleBulkVisibility(true)}
+                title="चयनित पोस्ट्स को डैसबोर्ड से छिपाएं"
+              >
+                डैसबोर्ड से छिपाएं
+              </button>
             </div>
           </div>
         ) : null}
@@ -1214,6 +1317,7 @@ export default function PostsManager() {
                   </th>
                   <th>Title</th>
                   <th>Categories</th>
+                  <th>विजिबिलिटी (Visibility)</th>
                   <th>Status</th>
                   <th>Updated</th>
                   <th>Actions</th>
@@ -1247,6 +1351,44 @@ export default function PostsManager() {
                         </div>
                       </td>
                       <td>{cats.length ? cats.join(', ') : '—'}</td>
+                      <td>
+                        {(() => {
+                          const isHidden = Boolean(
+                            post.hideFromDashboard ||
+                              post.visibility === 'hidden' ||
+                              post.visibility === 'unlisted',
+                          )
+                          return (
+                            <button
+                              type="button"
+                              className="admin-pill-link"
+                              onClick={() => handleToggleVisibility(post)}
+                              title={
+                                isHidden
+                                  ? 'यह पोस्ट डैसबोर्ड से छिपी है (हाइपरलिंक से एक्टिव है)। क्लिक करके डैसबोर्ड पर दिखाएं।'
+                                  : 'यह पोस्ट डैसबोर्ड पर दिख रही है। क्लिक करके डैसबोर्ड से छिपाएं।'
+                              }
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 5,
+                                fontSize: '0.80rem',
+                                padding: '4px 10px',
+                                borderRadius: 999,
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                background: isHidden ? '#fef3c7' : '#ecfdf5',
+                                color: isHidden ? '#92400e' : '#047857',
+                                border: `1px solid ${isHidden ? '#fde68a' : '#a7f3d0'}`,
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {isHidden ? <EyeOff size={13} /> : <Eye size={13} />}
+                              <span>{isHidden ? 'डैसबोर्ड से छिपा' : 'डैसबोर्ड पर दिखे'}</span>
+                            </button>
+                          )
+                        })()}
+                      </td>
                       <td>
                         <span
                           className={
@@ -1308,7 +1450,7 @@ export default function PostsManager() {
                                 type="button"
                                 className="admin-icon-btn"
                                 onClick={async () => {
-                                  if (window.confirm(`Permanently delete "${post.title}"?`)) {
+                                  if (await adminConfirm(`Permanently delete "${post.title}"?`)) {
                                     await deletePostPermanently(post.id)
                                     await loadData()
                                   }

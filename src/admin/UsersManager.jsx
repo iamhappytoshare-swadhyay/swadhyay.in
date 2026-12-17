@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { adminConfirm } from './adminDialog.jsx'
 import {
   Ban,
+  BookOpen,
+  Check,
   CheckCircle2,
   ClipboardList,
   Download,
@@ -18,14 +21,17 @@ import { useAuth } from '../context/AuthContext.jsx'
 import { SUPER_ADMIN_EMAIL } from '../config/constants.js'
 import {
   deleteUserAccountDoc,
+  listLiveUserPresence,
   listRegisteredUsersWithStats,
+  syncGlobalLeaderboardFromUsers,
   updateUserAccountStatus,
   updateUserDetails,
 } from '../services/userService.js'
+import { invalidateLeaderboardCache } from '../services/studentService.js'
 import { downloadCsv } from '../utils/csvExport.js'
 import { formatDate, toMillis } from '../utils/slugify.js'
 
-const PAGE_SIZE = 15
+const PAGE_SIZE = 30
 
 function formatDateTime(value) {
   const ms = toMillis(value)
@@ -52,8 +58,11 @@ function getInitials(user) {
 
 export default function UsersManager() {
   const { user: currentUser, role: currentRole, isSuperAdmin } = useAuth()
-  const [activeTab, setActiveTab] = useState('users') // 'users' | 'quiz_report'
+  const [activeTab, setActiveTab] = useState('users') // 'users' | 'quiz_report' | 'oneliner_report'
   const [users, setUsers] = useState([])
+  const [presenceMap, setPresenceMap] = useState(() => new Map())
+  const [liveOnly, setLiveOnly] = useState(true)
+  const [liveOneLinerOnly, setLiveOneLinerOnly] = useState(false)
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState('')
   const [banner, setBanner] = useState(null)
@@ -67,8 +76,13 @@ export default function UsersManager() {
   // Profile modal + editing
   const [profileUser, setProfileUser] = useState(null)
   const [editingProfile, setEditingProfile] = useState(false)
+  const [inlineEditUid, setInlineEditUid] = useState('')
+  const [inlineEditName, setInlineEditName] = useState('')
   const [editForm, setEditForm] = useState({
+    studentCode: '',
     displayName: '',
+    studyClass: '',
+    targetExam: '',
     phone: '',
     bio: '',
     userGroup: 'General',
@@ -78,8 +92,22 @@ export default function UsersManager() {
     setLoading(true)
     setBanner(null)
     try {
-      const rows = await listRegisteredUsersWithStats()
+      const [rows, pMap] = await Promise.all([
+        listRegisteredUsersWithStats(),
+        listLiveUserPresence(),
+      ])
       setUsers(rows)
+      setPresenceMap(pMap)
+      // Keep Cloudflare Global Leaderboard synced with all deduplicated quiz participants (at most once per 30 mins per session)
+      try {
+        const lastSync = Number(sessionStorage.getItem('swadhyay_lb_sync_ts') || 0)
+        if (Date.now() - lastSync > 30 * 60 * 1000) {
+          sessionStorage.setItem('swadhyay_lb_sync_ts', String(Date.now()))
+          void syncGlobalLeaderboardFromUsers(rows)
+        }
+      } catch {
+        void syncGlobalLeaderboardFromUsers(rows)
+      }
     } catch (error) {
       setBanner({ type: 'error', text: error?.message || 'Unable to load users.' })
     } finally {
@@ -93,6 +121,17 @@ export default function UsersManager() {
     }, 0)
     return () => clearTimeout(id)
   }, [loadUsers])
+
+  useEffect(() => {
+    if (activeTab !== 'users') return undefined
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      listLiveUserPresence()
+        .then((pMap) => setPresenceMap(pMap))
+        .catch(() => {})
+    }, 45000)
+    return () => clearInterval(timer)
+  }, [activeTab])
 
   const summary = useMemo(() => {
     const now = new Date()
@@ -136,18 +175,83 @@ export default function UsersManager() {
     return Array.from(set)
   }, [users])
 
+  const liveUsersCount = useMemo(() => {
+    const now = Date.now()
+    let count = 0
+    presenceMap.forEach((p) => {
+      if (p && now - p.updatedAtMs < 120000) count += 1
+    })
+    return count
+  }, [presenceMap])
+
+  const liveOneLinerCount = useMemo(() => {
+    const now = Date.now()
+    let count = 0
+    presenceMap.forEach((p) => {
+      if (p && now - p.updatedAtMs < 120000 && p.pageType === 'oneliner') count += 1
+    })
+    return count
+  }, [presenceMap])
+
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return users.filter((u) => {
-      if (statusFilter !== 'all' && u.accountStatus !== statusFilter) return false
-      if (groupFilter !== 'all' && u.userGroup !== groupFilter) return false
+    const now = Date.now()
+    const seenAllCodes = new Set(users.map((u) => String(u.studentCode || '').trim()).filter(Boolean))
+    const allWithVisitors = [...users]
+    presenceMap.forEach((p, code) => {
+      if (p && code && !seenAllCodes.has(code)) {
+        seenAllCodes.add(code)
+        allWithVisitors.push({
+          id: code,
+          uid: `code_${code}`,
+          studentCode: code,
+          displayName: p.name || `Student #${code}`,
+          accountStatus: 'active',
+          userGroup: 'General',
+          firstLoginAt: p.updatedAtMs,
+          lastLoginAt: p.updatedAtMs,
+          quizAttemptsCount: 0,
+          bookmarksCount: 0,
+          downloadsCount: 0,
+          quizHistory: [],
+          bookmarks: [],
+          downloads: [],
+          oneLinerReads: [],
+        })
+      }
+    })
+
+    let baseList = allWithVisitors
+    if (liveOnly || liveOneLinerOnly) {
+      const liveRows = []
+      allWithVisitors.forEach((u) => {
+        const code = String(u.studentCode || '').trim()
+        const p = presenceMap.get(code)
+        if (p && now - p.updatedAtMs < 120000) {
+          if (liveOneLinerOnly && p.pageType !== 'oneliner') return
+          liveRows.push(u)
+        }
+      })
+      baseList = liveRows
+    }
+
+    return baseList.filter((u) => {
+      if (!liveOnly && !liveOneLinerOnly && statusFilter !== 'all' && u.accountStatus !== statusFilter) return false
+      if (!liveOnly && !liveOneLinerOnly && groupFilter !== 'all' && u.userGroup !== groupFilter) return false
       if (q) {
-        const hay = `${u.displayName} ${u.email} ${u.userGroup}`.toLowerCase()
+        const p = presenceMap.get(String(u.studentCode || '').trim())
+        const pageTag =
+          p?.pageType === 'timer'
+            ? 'exam updates timer'
+            : p?.pageType === 'oneliner'
+              ? '1-liner oneliner'
+              : p?.pageType || ''
+        const hay = `${u.studentCode || ''} ${u.displayName || ''} ${u.studyClass || ''} ${u.targetExam || ''} ${u.phone || ''} ${u.userGroup || ''} ${pageTag} ${p?.pageTitle || ''} ${p?.pagePath || ''}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
     })
-  }, [users, search, statusFilter, groupFilter])
+  }, [users, presenceMap, liveOnly, liveOneLinerOnly, search, statusFilter, groupFilter])
 
   const totalPages = Math.max(1, Math.ceil(filteredUsers.length / PAGE_SIZE))
   const safePage = Math.min(page, totalPages)
@@ -162,19 +266,20 @@ export default function UsersManager() {
     users.forEach((u) => {
       u.quizHistory.forEach((attempt) => {
         if (q) {
-          const hay = `${u.displayName} ${u.email} ${attempt.quizTitle || ''}`.toLowerCase()
+          const hay = `${u.studentCode || ''} ${u.displayName} ${attempt.quizTitle || ''}`.toLowerCase()
           if (!hay.includes(q)) return
         }
         rows.push({
           id: `${u.uid}-${attempt.id}`,
+          studentCode: u.studentCode || '',
           userName: u.displayName,
-          userEmail: u.email,
-          quizName: attempt.quizTitle || attempt.quizId || 'Quiz',
-          attemptDate: attempt.submittedAt,
-          score: attempt.score ?? 0,
-          totalMarks: attempt.maxScore ?? attempt.totalQuestions ?? 0,
-          percentage: attempt.percentage ?? 0,
-          durationSeconds: attempt.durationSeconds ?? 0,
+          userEmail: u.studentCode ? `Unique ID: ${u.studentCode}` : '—',
+          quizName: attempt.quizTitle || attempt.quizName || attempt.quizId || 'Quiz',
+          attemptDate: attempt.submittedAt || attempt.createdAt || attempt.date,
+          score: attempt.score ?? attempt.marksObtained ?? 0,
+          totalMarks: attempt.maxScore ?? attempt.totalMarks ?? attempt.totalQuestions ?? 0,
+          percentage: attempt.percentage ?? attempt.accuracy ?? 0,
+          durationSeconds: attempt.durationSeconds ?? attempt.timeTakenSec ?? attempt.timeTakenSeconds ?? 0,
           status: 'Completed',
         })
       })
@@ -182,11 +287,94 @@ export default function UsersManager() {
     return rows.sort((a, b) => toMillis(b.attemptDate) - toMillis(a.attemptDate))
   }, [users, search])
 
-  function openProfile(u) {
+  const oneLinerReportRows = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    const rows = []
+    users.forEach((u) => {
+      const olBookmarks = (u.bookmarks || []).filter((b) => b && b.type === 'oneliner')
+      const totalOneLinerBookmarks = olBookmarks.length
+      const byQuizIdCount = new Map()
+      const byQuizTitleCount = new Map()
+      const inferredTopics = new Map()
+
+      olBookmarks.forEach((b) => {
+        const bQuizId = String(b.quizId || '').trim()
+        const bQuizTitle = String(b.quizTitle || '').trim()
+        if (bQuizId) {
+          byQuizIdCount.set(bQuizId, (byQuizIdCount.get(bQuizId) || 0) + 1)
+        }
+        if (bQuizTitle) {
+          const titleKey = bQuizTitle.toLowerCase()
+          byQuizTitleCount.set(titleKey, (byQuizTitleCount.get(titleKey) || 0) + 1)
+        }
+        const topicKey = bQuizId || bQuizTitle.toLowerCase()
+        if (topicKey && !inferredTopics.has(topicKey)) {
+          inferredTopics.set(topicKey, {
+            quizId: bQuizId,
+            quizTitle: bQuizTitle || bQuizId || '1-Liner Topic',
+            category: String(b.category || '').trim(),
+            readAt: b.savedAt || null,
+            readCount: 1,
+          })
+        }
+      })
+
+      const seenTopicKeys = new Set()
+      const readList = Array.isArray(u.oneLinerReadHistory) ? u.oneLinerReadHistory : []
+      const combinedReads = [...readList]
+      inferredTopics.forEach((topicItem, tKey) => {
+        const alreadyRecorded = readList.some((r) => {
+          const rId = String(r?.quizId || '').trim()
+          const rTitle = String(r?.quizTitle || '').trim().toLowerCase()
+          return (topicItem.quizId && rId === topicItem.quizId) || (rTitle && rTitle === topicItem.quizTitle.toLowerCase()) || tKey === rId || tKey === rTitle
+        })
+        if (!alreadyRecorded) {
+          combinedReads.push(topicItem)
+        }
+      })
+
+      combinedReads.forEach((readItem, idx) => {
+        if (!readItem) return
+        const rQuizId = String(readItem.quizId || '').trim()
+        const rQuizTitle = String(readItem.quizTitle || readItem.quizId || '1-Liner Quiz').trim()
+        const topicKey = rQuizId || rQuizTitle.toLowerCase()
+        if (seenTopicKeys.has(topicKey)) return
+        seenTopicKeys.add(topicKey)
+
+        if (q) {
+          const hay = `${u.studentCode || ''} ${u.displayName} ${rQuizTitle} ${readItem.category || ''}`.toLowerCase()
+          if (!hay.includes(q)) return
+        }
+
+        const topicBookmarksCount =
+          (rQuizId && byQuizIdCount.get(rQuizId)) ||
+          byQuizTitleCount.get(rQuizTitle.toLowerCase()) ||
+          0
+
+        rows.push({
+          id: `${u.uid}-ol-${rQuizId || idx}`,
+          studentCode: u.studentCode || '',
+          userName: u.displayName,
+          quizTitle: rQuizTitle,
+          category: readItem.category || '',
+          readCount: Number(readItem.readCount || 1),
+          readAt: readItem.readAt || null,
+          topicBookmarksCount,
+          totalOneLinerBookmarks,
+        })
+      })
+    })
+    return rows.sort((a, b) => toMillis(b.readAt) - toMillis(a.readAt))
+  }, [users, search])
+
+  function openProfile(u, startEditing = false) {
     setProfileUser(u)
-    setEditingProfile(false)
+    setEditingProfile(Boolean(startEditing))
     setEditForm({
+      studentCode: u.studentCode || '',
       displayName: u.displayName || '',
+      studyClass: u.studyClass || '',
+      targetExam: u.targetExam || '',
       phone: u.phone || '',
       bio: u.bio || '',
       userGroup: u.userGroup || 'General',
@@ -196,9 +384,9 @@ export default function UsersManager() {
   async function handleStatusChange(u, nextStatus) {
     if (u.email?.toLowerCase() === SUPER_ADMIN_EMAIL && !isSuperAdmin) return
     if (
-      !window.confirm(
+      !(await adminConfirm(
         `Set account status to "${nextStatus}" for ${u.displayName || u.email}?`,
-      )
+      ))
     ) {
       return
     }
@@ -225,7 +413,7 @@ export default function UsersManager() {
   async function handleBulkStatus(nextStatus) {
     if (!selectedIds.length) return
     if (
-      !window.confirm(`Update status to "${nextStatus}" for ${selectedIds.length} user(s)?`)
+      !(await adminConfirm(`Update status to "${nextStatus}" for ${selectedIds.length} user(s)?`))
     ) {
       return
     }
@@ -257,9 +445,9 @@ export default function UsersManager() {
       return
     }
     if (
-      !window.confirm(
+      !(await adminConfirm(
         `Permanently delete user profile for ${u.displayName || u.email}? This action cannot be undone.`,
-      )
+      ))
     ) {
       return
     }
@@ -284,13 +472,18 @@ export default function UsersManager() {
     setBusyId(profileUser.uid)
     setBanner(null)
     try {
-      await updateUserDetails(profileUser.uid, editForm, { ...currentUser, role: currentRole })
+      await updateUserDetails(profileUser.uid, { ...editForm, studentCode: profileUser.studentCode }, { ...currentUser, role: currentRole })
+      invalidateLeaderboardCache()
+      const updatedFields = {
+        ...editForm,
+        userGroup: editForm.targetExam || editForm.studyClass || editForm.userGroup || 'General',
+      }
       setUsers((prev) =>
-        prev.map((u) => (u.uid === profileUser.uid ? { ...u, ...editForm } : u)),
+        prev.map((u) => (u.uid === profileUser.uid ? { ...u, ...updatedFields } : u)),
       )
-      setProfileUser((prev) => (prev ? { ...prev, ...editForm } : null))
+      setProfileUser((prev) => (prev ? { ...prev, ...updatedFields } : null))
       setEditingProfile(false)
-      setBanner({ type: 'success', text: 'User profile updated.' })
+      setBanner({ type: 'success', text: 'User profile & leaderboards updated everywhere.' })
     } catch (error) {
       setBanner({ type: 'error', text: error?.message || 'Unable to update user.' })
     } finally {
@@ -298,14 +491,85 @@ export default function UsersManager() {
     }
   }
 
+  function startInlineNameEdit(u) {
+    setInlineEditUid(u.uid)
+    setInlineEditName(u.displayName || '')
+  }
+
+  function cancelInlineNameEdit() {
+    setInlineEditUid('')
+    setInlineEditName('')
+  }
+
+  async function saveInlineNameEdit(event, u) {
+    event.preventDefault()
+    const trimmedName = inlineEditName.trim()
+    if (!trimmedName) {
+      setBanner({ type: 'error', text: 'User name cannot be empty.' })
+      return
+    }
+    if (trimmedName === (u.displayName || '').trim()) {
+      cancelInlineNameEdit()
+      return
+    }
+    setBusyId(u.uid)
+    setBanner(null)
+    try {
+      await updateUserDetails(
+        u.uid,
+        {
+          studentCode: u.studentCode,
+          displayName: trimmedName,
+          studyClass: u.studyClass || '',
+          targetExam: u.targetExam || '',
+          phone: u.phone || '',
+          bio: u.bio || '',
+          userGroup: u.userGroup || 'General',
+        },
+        { ...currentUser, role: currentRole },
+      )
+      invalidateLeaderboardCache()
+      setUsers((prev) =>
+        prev.map((item) => (item.uid === u.uid ? { ...item, displayName: trimmedName } : item)),
+      )
+      setProfileUser((prev) =>
+        prev && prev.uid === u.uid ? { ...prev, displayName: trimmedName } : prev,
+      )
+      cancelInlineNameEdit()
+      setBanner({ type: 'success', text: `Name updated to "${trimmedName}" & synced.` })
+    } catch (error) {
+      setBanner({ type: 'error', text: error?.message || 'Unable to update user name.' })
+    } finally {
+      setBusyId('')
+    }
+  }
+
   function handleExportCsv() {
+    if (activeTab === 'oneliner_report') {
+      downloadCsv(
+        `swadhyay-oneliner-readers-${new Date().toISOString().slice(0, 10)}.csv`,
+        ['Unique ID', 'Learner', 'One-Liner Topic', 'Category', 'Times Read', 'Last Read', 'Topic 1-Liner Bookmarks', 'Total 1-Liner Bookmarks'],
+        oneLinerReportRows.map((r) => [
+          r.studentCode || '',
+          r.userName,
+          r.quizTitle,
+          r.category || '',
+          r.readCount,
+          formatDateTime(r.readAt),
+          r.topicBookmarksCount,
+          r.totalOneLinerBookmarks,
+        ]),
+      )
+      return
+    }
+
     if (activeTab === 'quiz_report') {
       downloadCsv(
         `swadhyay-quiz-participation-${new Date().toISOString().slice(0, 10)}.csv`,
-        ['Learner', 'Email', 'Quiz Name', 'Attempt Date', 'Score', 'Total Marks', 'Percentage', 'Time (s)', 'Status'],
+        ['Unique ID', 'Learner', 'Quiz Name', 'Attempt Date', 'Score', 'Total Marks', 'Percentage', 'Time (s)', 'Status'],
         quizReportRows.map((r) => [
+          r.studentCode || '',
           r.userName,
-          r.userEmail,
           r.quizName,
           formatDateTime(r.attemptDate),
           r.score,
@@ -319,18 +583,32 @@ export default function UsersManager() {
     }
 
     downloadCsv(
-      `swadhyay-users-${new Date().toISOString().slice(0, 10)}.csv`,
-      ['Full Name', 'Email', 'Role', 'Group', 'Status', 'Registered', 'Last Login', 'Quiz Attempts', 'PDF Downloads'],
+      `swadhyay-unique-id-users-${new Date().toISOString().slice(0, 10)}.csv`,
+      [
+        'Unique ID',
+        'Name',
+        'Qualification',
+        'Target Exam',
+        'Phone',
+        'Bio',
+        'ID Allotted',
+        'Last Activity',
+        'Quiz Attempts',
+        'Bookmarks',
+        'PDF Downloads',
+      ],
       filteredUsers.map((u) => [
+        u.studentCode || '',
         u.displayName,
-        u.email,
-        u.role,
-        u.userGroup,
-        u.accountStatus,
-        formatDateTime(u.createdAt),
+        u.studyClass || '',
+        u.targetExam || '',
+        u.phone || '',
+        u.bio || '',
+        formatDateTime(u.firstLoginAt || u.createdAt),
         formatDateTime(u.lastLoginAt),
         u.quizAttemptsCount,
-        u.downloadsCount,
+        u.bookmarksCount ?? 0,
+        u.downloadsCount ?? 0,
       ]),
     )
   }
@@ -349,12 +627,16 @@ export default function UsersManager() {
             <button
               type="button"
               role="tab"
-              aria-selected={activeTab === 'users'}
-              className={activeTab === 'users' ? 'cms-tab-btn is-active' : 'cms-tab-btn'}
-              onClick={() => setActiveTab('users')}
+              aria-selected={activeTab === 'users' && !liveOnly}
+              className={activeTab === 'users' && !liveOnly ? 'cms-tab-btn is-active' : 'cms-tab-btn'}
+              onClick={() => {
+                setLiveOnly(false)
+                setLiveOneLinerOnly(false)
+                setActiveTab('users')
+              }}
             >
               <Users size={14} style={{ marginRight: 6, verticalAlign: '-2px' }} />
-              Registered Users ({users.length})
+              Unique ID Users ({users.length})
             </button>
             <button
               type="button"
@@ -366,6 +648,16 @@ export default function UsersManager() {
               <ClipboardList size={14} style={{ marginRight: 6, verticalAlign: '-2px' }} />
               Quiz Participation ({quizReportRows.length})
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'oneliner_report'}
+              className={activeTab === 'oneliner_report' ? 'cms-tab-btn is-active' : 'cms-tab-btn'}
+              onClick={() => setActiveTab('oneliner_report')}
+            >
+              <BookOpen size={14} style={{ marginRight: 6, verticalAlign: '-2px' }} />
+              One-Liner Readers ({oneLinerReportRows.length})
+            </button>
           </div>
           <button type="button" className="admin-btn-secondary" onClick={handleExportCsv}>
             <Download size={15} />
@@ -374,6 +666,75 @@ export default function UsersManager() {
           <button type="button" className="admin-btn-secondary" onClick={loadUsers}>
             <RefreshCw size={15} className={loading ? 'spin-icon' : ''} />
             <span>Refresh</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const nextLive = activeTab !== 'users' ? true : !liveOnly
+              setActiveTab('users')
+              setLiveOnly(nextLive)
+              setLiveOneLinerOnly(false)
+              setPage(1)
+              listLiveUserPresence()
+                .then((pMap) => setPresenceMap(pMap))
+                .catch(() => {})
+            }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '7px 14px',
+              borderRadius: 8,
+              border: liveOnly ? '2px solid #15803d' : '1px solid #64748b',
+              background: liveOnly ? '#16a34a' : '#64748b',
+              color: '#ffffff',
+              fontWeight: 700,
+              fontSize: '0.86rem',
+              cursor: 'pointer',
+              boxShadow: liveOnly ? '0 0 0 3px rgba(22, 163, 74, 0.25)' : 'none',
+            }}
+          >
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: '50%',
+                background: liveOnly ? '#bbf7d0' : '#cbd5e1',
+                display: 'inline-block',
+              }}
+            />
+            <span>Live Users ({liveUsersCount})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const next = activeTab !== 'users' ? true : !liveOneLinerOnly
+              setActiveTab('users')
+              setLiveOneLinerOnly(next)
+              setLiveOnly(false)
+              setPage(1)
+              listLiveUserPresence()
+                .then((pMap) => setPresenceMap(pMap))
+                .catch(() => {})
+            }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '7px 14px',
+              borderRadius: 8,
+              border: liveOneLinerOnly ? '2px solid #6d28d9' : '1px solid #7c3aed',
+              background: liveOneLinerOnly ? '#6d28d9' : '#7c3aed',
+              color: '#ffffff',
+              fontWeight: 700,
+              fontSize: '0.86rem',
+              cursor: 'pointer',
+              boxShadow: liveOneLinerOnly ? '0 0 0 3px rgba(124, 58, 237, 0.25)' : 'none',
+            }}
+            title="अभी वन लाइनर पढ़ रहे यूज़र्स देखें"
+          >
+            <BookOpen size={14} />
+            <span>1-Liner Reading ({liveOneLinerCount})</span>
           </button>
         </div>
       </section>
@@ -463,8 +824,10 @@ export default function UsersManager() {
               type="search"
               placeholder={
                 activeTab === 'users'
-                  ? 'Search by name, email, or group…'
-                  : 'Search by learner or quiz name…'
+                  ? 'Search by Unique ID, name, qualification, exam, phone…'
+                  : activeTab === 'oneliner_report'
+                    ? 'Search by Unique ID, learner name, or 1-liner topic…'
+                    : 'Search by Unique ID, learner, or quiz name…'
               }
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -546,138 +909,176 @@ export default function UsersManager() {
               <table className="cms-table">
                 <thead>
                   <tr>
-                    <th style={{ width: 34 }}>
-                      <input
-                        type="checkbox"
-                        checked={
-                          paginatedUsers.length > 0 &&
-                          paginatedUsers.every((u) => selectedIds.includes(u.uid))
-                        }
-                        onChange={() => {
-                          const allSelected = paginatedUsers.every((u) =>
-                            selectedIds.includes(u.uid),
-                          )
-                          if (allSelected) {
-                            const s = new Set(paginatedUsers.map((u) => u.uid))
-                            setSelectedIds((prev) => prev.filter((id) => !s.has(id)))
-                          } else {
-                            setSelectedIds((prev) =>
-                              Array.from(new Set([...prev, ...paginatedUsers.map((u) => u.uid)])),
-                            )
-                          }
-                        }}
-                        aria-label="Select page users"
-                      />
-                    </th>
-                    <th>User</th>
-                    <th>Registration Date</th>
-                    <th>Last Login</th>
-                    <th>Quiz Attempts</th>
-                    <th>PDF Downloads</th>
-                    <th>Status</th>
+                    <th>Unique ID</th>
+                    <th>User &amp; Details</th>
+                    <th>Live Status &amp; Activity</th>
+                    <th>ID Allotted</th>
+                    <th>Last Activity</th>
+                    <th>Quizzes</th>
+                    <th>Bookmarks / Downloads</th>
                     <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {paginatedUsers.map((u) => (
+                  {paginatedUsers.map((u) => {
+                    const p = presenceMap.get(String(u.studentCode || '').trim())
+                    const isLive = Boolean(p && Date.now() - p.updatedAtMs < 120000)
+                    return (
                     <tr key={u.uid}>
                       <td>
-                        <input
-                          type="checkbox"
-                          checked={selectedIds.includes(u.uid)}
-                          onChange={() =>
-                            setSelectedIds((prev) =>
-                              prev.includes(u.uid)
-                                ? prev.filter((id) => id !== u.uid)
-                                : [...prev, u.uid],
-                            )
-                          }
-                          aria-label={`Select ${u.displayName}`}
-                        />
+                        <span
+                          className="cms-badge is-published"
+                          style={{ fontFamily: 'monospace', fontWeight: 800, letterSpacing: '0.5px' }}
+                        >
+                          #{u.studentCode}
+                        </span>
                       </td>
                       <td>
                         <div className="usr-cell">
-                          {u.photoURL ? (
-                            <img
-                              src={u.photoURL}
-                              alt=""
-                              className="auth-avatar"
-                              referrerPolicy="no-referrer"
-                            />
-                          ) : (
-                            <span className="auth-avatar auth-avatar-fallback">
-                              {getInitials(u)}
-                            </span>
-                          )}
+                          <span className="auth-avatar auth-avatar-fallback">
+                            {getInitials(u)}
+                          </span>
                           <div>
-                            <strong>{u.displayName}</strong>
+                            {inlineEditUid === u.uid ? (
+                              <form
+                                onSubmit={(e) => saveInlineNameEdit(e, u)}
+                                style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
+                              >
+                                <input
+                                  type="text"
+                                  value={inlineEditName}
+                                  onChange={(e) => setInlineEditName(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Escape') {
+                                      e.preventDefault()
+                                      cancelInlineNameEdit()
+                                    }
+                                  }}
+                                  autoFocus
+                                  disabled={busyId === u.uid}
+                                  aria-label="Edit user name"
+                                  style={{
+                                    padding: '4px 8px',
+                                    borderRadius: 6,
+                                    border: '1px solid var(--accent, #2563eb)',
+                                    background: 'var(--input-bg, #fff)',
+                                    color: 'var(--text, inherit)',
+                                    fontSize: '0.88rem',
+                                    minWidth: 150,
+                                  }}
+                                />
+                                <button
+                                  type="submit"
+                                  className="cmt-action-btn is-approve"
+                                  title="Save Name"
+                                  aria-label="Save Name"
+                                  disabled={busyId === u.uid}
+                                >
+                                  <Check size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="cmt-action-btn is-reject"
+                                  title="Cancel"
+                                  aria-label="Cancel"
+                                  onClick={cancelInlineNameEdit}
+                                  disabled={busyId === u.uid}
+                                >
+                                  <X size={14} />
+                                </button>
+                              </form>
+                            ) : (
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                <strong>{u.displayName}</strong>
+                                <button
+                                  type="button"
+                                  className="cmt-action-btn"
+                                  title="Edit Name"
+                                  aria-label={`Edit name for ${u.displayName}`}
+                                  onClick={() => startInlineNameEdit(u)}
+                                  style={{ width: 24, height: 24, borderRadius: 6 }}
+                                >
+                                  <Edit3 size={12} />
+                                </button>
+                              </div>
+                            )}
                             <div className="cms-subtext">
-                              {u.email || '—'} · {u.userGroup}
+                              {[u.studyClass, u.targetExam, u.phone].filter(Boolean).join(' · ') || 'No extra profile details'}
                             </div>
                           </div>
                         </div>
                       </td>
-                      <td className="cmt-date-cell">{formatDateTime(u.createdAt)}</td>
+                      <td>
+                        {isLive ? (
+                          <div>
+                            <span
+                              className="cms-badge is-published"
+                              style={{ background: '#dcfce7', color: '#15803d', fontWeight: 700 }}
+                            >
+                              ● Live
+                            </span>
+                            <div className="cms-subtext" style={{ marginTop: 4, maxWidth: 220, whiteSpace: 'normal' }}>
+                              {p.pageType && p.pageType !== 'notfound'
+                                ? `[${p.pageType === 'timer' ? 'EXAM UPDATES' : p.pageType.toUpperCase()}] `
+                                : ''}
+                              {p.pageType === 'notfound'
+                                ? p.pagePath && p.pagePath !== '/'
+                                  ? `Browsing ${p.pagePath}`
+                                  : 'Browsing Website'
+                                : p.pageType === 'timer'
+                                  ? 'Exam Updates'
+                                  : p.pageTitle || p.pagePath || 'Browsing'}
+                            </div>
+                          </div>
+                        ) : p ? (
+                          <div>
+                            <span className="cms-badge" style={{ opacity: 0.7 }}>
+                              Offline
+                            </span>
+                            <div className="cms-subtext" style={{ marginTop: 4, maxWidth: 220, whiteSpace: 'normal' }}>
+                              Last:{' '}
+                              {p.pageType === 'notfound'
+                                ? p.pagePath && p.pagePath !== '/'
+                                  ? p.pagePath
+                                  : 'Website'
+                                : p.pageType === 'timer'
+                                  ? 'Exam Updates'
+                                  : p.pageTitle || p.pagePath || p.pageType || 'Website'}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="cms-muted">Offline</span>
+                        )}
+                      </td>
+                      <td className="cmt-date-cell">{formatDateTime(u.firstLoginAt || u.createdAt)}</td>
                       <td className="cmt-date-cell">{formatDateTime(u.lastLoginAt)}</td>
                       <td>{u.quizAttemptsCount}</td>
-                      <td>{u.downloadsCount}</td>
                       <td>
-                        <span
-                          className={`cms-badge ${
-                            u.accountStatus === 'suspended'
-                              ? 'cmt-status-spam'
-                              : u.accountStatus === 'inactive'
-                                ? 'cmt-status-rejected'
-                                : 'is-published'
-                          }`}
-                        >
-                          {u.accountStatus}
-                        </span>
+                        {u.bookmarksCount ?? 0} / {u.downloadsCount ?? 0}
                       </td>
                       <td>
                         <div className="cms-row-actions">
                           <button
                             type="button"
                             className="cmt-action-btn"
-                            title="View Profile"
-                            onClick={() => openProfile(u)}
+                            title="View Details"
+                            onClick={() => openProfile(u, false)}
                           >
                             <Eye size={14} />
                           </button>
-                          {u.accountStatus !== 'active' ? (
-                            <button
-                              type="button"
-                              className="cmt-action-btn is-approve"
-                              title="Activate / Restore"
-                              onClick={() => handleStatusChange(u, 'active')}
-                              disabled={busyId === u.uid}
-                            >
-                              <UserCheck size={14} />
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="cmt-action-btn is-spam"
-                              title="Suspend Account"
-                              onClick={() => handleStatusChange(u, 'suspended')}
-                              disabled={busyId === u.uid}
-                            >
-                              <Ban size={14} />
-                            </button>
-                          )}
                           <button
                             type="button"
-                            className="cmt-action-btn is-delete"
-                            title="Delete Account"
-                            onClick={() => handleDeleteUser(u)}
-                            disabled={busyId === u.uid}
+                            className="cmt-action-btn"
+                            title="Edit User Details"
+                            onClick={() => openProfile(u, true)}
                           >
-                            <Trash2 size={14} />
+                            <Edit3 size={14} />
                           </button>
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    )
+                  })}
                 </tbody>
               </table>
             </div>
@@ -706,6 +1107,54 @@ export default function UsersManager() {
               </div>
             ) : null}
           </>
+        ) : activeTab === 'oneliner_report' ? (
+          /* One-Liner Readers Report */
+          <div className="cms-table-wrap">
+            <table className="cms-table">
+              <thead>
+                <tr>
+                  <th>Learner</th>
+                  <th>One-Liner Topic (Quiz)</th>
+                  <th>Times Read</th>
+                  <th>Last Read</th>
+                  <th>1-Liner Bookmarks</th>
+                </tr>
+              </thead>
+              <tbody>
+                {oneLinerReportRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="cms-muted">
+                      No one-liner reading records found yet.
+                    </td>
+                  </tr>
+                ) : (
+                  oneLinerReportRows.map((row) => (
+                    <tr key={row.id}>
+                      <td>
+                        <strong>{row.userName}</strong>
+                        <div className="cms-subtext">
+                          {row.studentCode ? `Unique ID: #${row.studentCode}` : '—'}
+                        </div>
+                      </td>
+                      <td>
+                        <strong>{row.quizTitle}</strong>
+                        {row.category ? (
+                          <div className="cms-subtext">{row.category}</div>
+                        ) : null}
+                      </td>
+                      <td>{row.readCount} बार</td>
+                      <td className="cmt-date-cell">{formatDateTime(row.readAt)}</td>
+                      <td>
+                        <span className="cms-badge is-published">
+                          {row.topicBookmarksCount} (कुल: {row.totalOneLinerBookmarks})
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         ) : (
           /* E. Quiz Participation Report */
           <div className="cms-table-wrap">
@@ -776,7 +1225,7 @@ export default function UsersManager() {
                 )}
                 <div>
                   <h2 style={{ margin: 0 }}>{profileUser.displayName}</h2>
-                  <p className="cms-subtext">{profileUser.email}</p>
+                  <p className="cms-subtext">Unique ID: #{profileUser.studentCode}</p>
                 </div>
               </div>
               <div className="cms-form-actions">
@@ -784,8 +1233,10 @@ export default function UsersManager() {
                   type="button"
                   className="admin-btn-secondary"
                   onClick={() => setEditingProfile((prev) => !prev)}
+                  style={{ padding: '6px 12px', fontSize: '0.82rem' }}
                 >
-                  <Edit3 size={14} /> {editingProfile ? 'Cancel Edit' : 'Edit Details'}
+                  <Edit3 size={14} />
+                  <span>{editingProfile ? 'Cancel Edit' : 'Edit Profile'}</span>
                 </button>
                 <button
                   type="button"
@@ -799,80 +1250,127 @@ export default function UsersManager() {
             </div>
 
             {editingProfile ? (
-              <form className="cms-form" onSubmit={handleSaveEdit}>
-                <div className="cms-field-row">
-                  <div className="cms-field">
-                    <label>Full Name</label>
+              <form onSubmit={handleSaveEdit} style={{ marginTop: 14, marginBottom: 18 }}>
+                <div className="usr-profile-grid" style={{ gap: 12 }}>
+                  <div>
+                    <label className="cms-subtext" htmlFor="edit-usr-name">Display Name *</label>
                     <input
-                      value={editForm.displayName}
-                      onChange={(e) =>
-                        setEditForm((p) => ({ ...p, displayName: e.target.value }))
-                      }
+                      id="edit-usr-name"
+                      type="text"
                       required
+                      value={editForm.displayName}
+                      onChange={(e) => setEditForm((p) => ({ ...p, displayName: e.target.value }))}
+                      style={{ width: '100%', padding: '8px 10px', borderRadius: 6, border: '1px solid var(--border, #334155)', marginTop: 4 }}
                     />
                   </div>
-                  <div className="cms-field">
-                    <label>User Group</label>
+                  <div>
+                    <label className="cms-subtext" htmlFor="edit-usr-class">Qualification / Class</label>
                     <input
-                      value={editForm.userGroup}
-                      onChange={(e) =>
-                        setEditForm((p) => ({ ...p, userGroup: e.target.value }))
-                      }
-                      placeholder="e.g. UPSC, KVS, Class 12"
+                      id="edit-usr-class"
+                      type="text"
+                      value={editForm.studyClass}
+                      onChange={(e) => setEditForm((p) => ({ ...p, studyClass: e.target.value }))}
+                      style={{ width: '100%', padding: '8px 10px', borderRadius: 6, border: '1px solid var(--border, #334155)', marginTop: 4 }}
+                    />
+                  </div>
+                  <div>
+                    <label className="cms-subtext" htmlFor="edit-usr-exam">Target Exam</label>
+                    <input
+                      id="edit-usr-exam"
+                      type="text"
+                      value={editForm.targetExam}
+                      onChange={(e) => setEditForm((p) => ({ ...p, targetExam: e.target.value }))}
+                      style={{ width: '100%', padding: '8px 10px', borderRadius: 6, border: '1px solid var(--border, #334155)', marginTop: 4 }}
+                    />
+                  </div>
+                  <div>
+                    <label className="cms-subtext" htmlFor="edit-usr-phone">Phone</label>
+                    <input
+                      id="edit-usr-phone"
+                      type="text"
+                      value={editForm.phone}
+                      onChange={(e) => setEditForm((p) => ({ ...p, phone: e.target.value }))}
+                      style={{ width: '100%', padding: '8px 10px', borderRadius: 6, border: '1px solid var(--border, #334155)', marginTop: 4 }}
                     />
                   </div>
                 </div>
-                <div className="cms-field">
-                  <label>Phone (optional)</label>
-                  <input
-                    value={editForm.phone}
-                    onChange={(e) => setEditForm((p) => ({ ...p, phone: e.target.value }))}
-                  />
-                </div>
-                <div className="cms-field">
-                  <label>Bio / Notes</label>
+                <div style={{ marginTop: 12 }}>
+                  <label className="cms-subtext" htmlFor="edit-usr-bio">Bio</label>
                   <textarea
+                    id="edit-usr-bio"
                     rows={2}
                     value={editForm.bio}
                     onChange={(e) => setEditForm((p) => ({ ...p, bio: e.target.value }))}
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: 6, border: '1px solid var(--border, #334155)', marginTop: 4 }}
                   />
                 </div>
-                <button
-                  type="submit"
-                  className="admin-btn-primary"
-                  disabled={busyId === profileUser.uid}
-                >
-                  Save Profile
-                </button>
+                <div className="cms-form-actions" style={{ marginTop: 14, display: 'flex', gap: 10 }}>
+                  <button
+                    type="submit"
+                    className="admin-btn-primary"
+                    disabled={busyId === profileUser.uid}
+                  >
+                    {busyId === profileUser.uid ? 'Saving…' : 'Save & Sync Name Everywhere'}
+                  </button>
+                  <button
+                    type="button"
+                    className="admin-btn-secondary"
+                    onClick={() => setEditingProfile(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
               </form>
             ) : (
               <>
                 <div className="usr-profile-grid">
                   <div>
-                    <span className="cms-subtext">Role</span>
-                    <strong>{profileUser.role}</strong>
+                    <span className="cms-subtext">Unique ID</span>
+                    <strong>#{profileUser.studentCode}</strong>
                   </div>
                   <div>
-                    <span className="cms-subtext">Account Status</span>
-                    <strong>{profileUser.accountStatus}</strong>
+                    <span className="cms-subtext">Qualification</span>
+                    <strong>{profileUser.studyClass || '—'}</strong>
                   </div>
                   <div>
-                    <span className="cms-subtext">Registered</span>
-                    <strong>{formatDateTime(profileUser.createdAt)}</strong>
-                  </div>
-                  <div>
-                    <span className="cms-subtext">Last Login</span>
-                    <strong>{formatDateTime(profileUser.lastLoginAt)}</strong>
-                  </div>
-                  <div>
-                    <span className="cms-subtext">Group</span>
-                    <strong>{profileUser.userGroup || 'General'}</strong>
+                    <span className="cms-subtext">Target Exam</span>
+                    <strong>{profileUser.targetExam || '—'}</strong>
                   </div>
                   <div>
                     <span className="cms-subtext">Phone</span>
                     <strong>{profileUser.phone || '—'}</strong>
                   </div>
+                  <div>
+                    <span className="cms-subtext">ID Allotted</span>
+                    <strong>{formatDateTime(profileUser.firstLoginAt || profileUser.createdAt)}</strong>
+                  </div>
+                  <div>
+                    <span className="cms-subtext">Last Activity</span>
+                    <strong>{formatDateTime(profileUser.lastLoginAt)}</strong>
+                  </div>
+                  <div>
+                    <span className="cms-subtext">Bookmarks</span>
+                    <strong>
+                      {profileUser.bookmarksCount ?? 0} (1-Liner: {profileUser.oneLinerBookmarksCount ?? 0})
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="cms-subtext">1-Liner Topics Read</span>
+                    <strong>{profileUser.oneLinerReadsCount ?? 0}</strong>
+                  </div>
+                  <div>
+                    <span className="cms-subtext">Downloads</span>
+                    <strong>{profileUser.downloadsCount ?? 0}</strong>
+                  </div>
                 </div>
+                {profileUser.bio ? (
+                  <div style={{ marginTop: 12 }}>
+                    <span className="cms-subtext">Bio</span>
+                    <p style={{ margin: '4px 0 0', fontSize: '0.9rem' }}>{profileUser.bio}</p>
+                  </div>
+                ) : null}
+              </>
+            )}
 
                 <h3 style={{ marginTop: 18, marginBottom: 8 }}>
                   Quiz Participation History ({profileUser.quizHistory.length})
@@ -913,8 +1411,6 @@ export default function UsersManager() {
                     ))}
                   </div>
                 )}
-              </>
-            )}
           </div>
         </div>
       ) : null}

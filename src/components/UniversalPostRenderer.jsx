@@ -4,6 +4,86 @@ import { renderMathInHtml } from '../utils/renderMathHtml.js'
 import { postNeedsUniversalFrame } from '../utils/postValidator.js'
 
 const BASE_POST_CSS = `
+:root {
+  --post-text: #1f2937;
+  --post-text-muted: #4b5563;
+  --post-heading: #111827;
+  --post-link: #dc2626;
+  --post-link-hover: #b91c1c;
+  --post-border: #e5e7eb;
+  --post-quote-bg: #fef2f2;
+  --post-quote-text: #374151;
+  --post-code-bg: #f3f4f6;
+  --post-code-text: #111827;
+  --post-pre-bg: #0f172a;
+  --post-pre-text: #f8fafc;
+  --post-th-bg: #f9fafb;
+  --post-th-text: #111827;
+  --post-tr-even-bg: #fcfcfd;
+  --post-input-bg: #ffffff;
+  --post-input-border: #d1d5db;
+  --post-input-text: #111827;
+  --post-btn-bg: #f3f4f6;
+  --post-btn-border: #d1d5db;
+  --post-btn-text: #111827;
+  color-scheme: light;
+}
+
+html[data-theme="dark"],
+body[data-theme="dark"],
+.dark {
+  --post-text: #e8edf5;
+  --post-text-muted: #94a3b8;
+  --post-heading: #f8fafc;
+  --post-link: #ff8a80;
+  --post-link-hover: #ff5252;
+  --post-border: #323b4e;
+  --post-quote-bg: rgba(239, 83, 80, 0.14);
+  --post-quote-text: #fecaca;
+  --post-code-bg: #1e2533;
+  --post-code-text: #f1f5f9;
+  --post-pre-bg: #0b0f19;
+  --post-pre-text: #f8fafc;
+  --post-th-bg: #1e2533;
+  --post-th-text: #f8fafc;
+  --post-tr-even-bg: #171d28;
+  --post-input-bg: #141a26;
+  --post-input-border: #323b4e;
+  --post-input-text: #f8fafc;
+  --post-btn-bg: #222b3d;
+  --post-btn-border: #323b4e;
+  --post-btn-text: #f8fafc;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not([data-theme=""]),
+  html:not([data-theme="light"]):not([data-theme=""]) {
+    --post-text: #e8edf5;
+    --post-text-muted: #94a3b8;
+    --post-heading: #f8fafc;
+    --post-link: #ff8a80;
+    --post-link-hover: #ff5252;
+    --post-border: #323b4e;
+    --post-quote-bg: rgba(239, 83, 80, 0.14);
+    --post-quote-text: #fecaca;
+    --post-code-bg: #1e2533;
+    --post-code-text: #f1f5f9;
+    --post-pre-bg: #0b0f19;
+    --post-pre-text: #f8fafc;
+    --post-th-bg: #1e2533;
+    --post-th-text: #f8fafc;
+    --post-tr-even-bg: #171d28;
+    --post-input-bg: #141a26;
+    --post-input-border: #323b4e;
+    --post-input-text: #f8fafc;
+    --post-btn-bg: #222b3d;
+    --post-btn-border: #323b4e;
+    --post-btn-text: #f8fafc;
+    color-scheme: dark;
+  }
+}
+
 *, *::before, *::after {
   box-sizing: border-box;
 }
@@ -29,7 +109,7 @@ body {
   font-family: "Inter", "Noto Sans Devanagari", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: 16px;
   line-height: 1.72;
-  color: #1f2937;
+  color: var(--post-text);
   background: transparent;
   -webkit-font-smoothing: antialiased;
   overflow-wrap: break-word;
@@ -39,9 +119,10 @@ body {
   width: 100%;
   max-width: 100%;
   padding: 2px 2px 12px;
+  color: var(--post-text);
 }
 h1, h2, h3, h4, h5, h6 {
-  color: #111827;
+  color: var(--post-heading);
   font-weight: 700;
   line-height: 1.3;
   margin: 1.25em 0 0.55em;
@@ -51,21 +132,31 @@ h2 { font-size: clamp(1.28rem, 2.4vw, 1.55rem); }
 h3 { font-size: clamp(1.1rem, 2vw, 1.28rem); }
 p {
   margin: 0 0 1em;
+  color: var(--post-text);
 }
 a {
-  color: #dc2626;
+  color: var(--post-link);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 a:hover {
-  color: #b91c1c;
+  color: var(--post-link-hover);
 }
 ul, ol {
   margin: 0 0 1.1em;
   padding-left: 1.45em;
+  color: var(--post-text);
 }
 li {
   margin-bottom: 0.35em;
+  color: var(--post-text);
+}
+strong, b {
+  font-weight: 700;
+  color: var(--post-heading);
+}
+em, i {
+  color: inherit;
 }
 img, video, svg {
   max-width: 100%;
@@ -75,35 +166,40 @@ img, video, svg {
 blockquote {
   margin: 1.1em 0;
   padding: 12px 16px;
-  border-left: 4px solid #dc2626;
-  background: #fef2f2;
-  color: #374151;
+  border-left: 4px solid var(--post-link);
+  background: var(--post-quote-bg);
+  color: var(--post-quote-text);
   border-radius: 0 8px 8px 0;
 }
 pre {
-  background: #0f172a;
-  color: #f8fafc;
+  background: var(--post-pre-bg);
+  color: var(--post-pre-text);
   padding: 14px 16px;
   border-radius: 10px;
   overflow-x: auto;
   font-size: 0.9rem;
   line-height: 1.55;
   margin: 1em 0;
+  border: 1px solid var(--post-border);
 }
 code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.9em;
-  background: #f3f4f6;
+  background: var(--post-code-bg);
+  color: var(--post-code-text);
   padding: 2px 6px;
   border-radius: 5px;
+  border: 1px solid var(--post-border);
 }
 pre code {
   background: transparent;
+  color: inherit;
+  border: none;
   padding: 0;
 }
 hr {
   border: none;
-  border-top: 1px solid #e5e7eb;
+  border-top: 1px solid var(--post-border);
   margin: 1.4em 0;
 }
 .sw-table-scroll {
@@ -113,7 +209,7 @@ hr {
   -webkit-overflow-scrolling: touch;
   margin: 1.1em 0;
   border-radius: 10px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--post-border);
 }
 .sw-table-scroll > table,
 table {
@@ -122,18 +218,19 @@ table {
   font-size: 0.94rem;
 }
 th, td {
-  border: 1px solid #e5e7eb;
+  border: 1px solid var(--post-border);
   padding: 10px 12px;
   text-align: left;
   vertical-align: top;
+  color: var(--post-text);
 }
 th {
-  background: #f9fafb;
+  background: var(--post-th-bg);
   font-weight: 600;
-  color: #111827;
+  color: var(--post-th-text);
 }
 tr:nth-child(even) td {
-  background: #fcfcfd;
+  background: var(--post-tr-even-bg);
 }
 form {
   margin: 1.1em 0;
@@ -142,7 +239,7 @@ form {
 label {
   display: block;
   font-weight: 600;
-  color: #374151;
+  color: var(--post-text-muted);
   font-size: 0.92rem;
   margin-bottom: 6px;
 }
@@ -164,15 +261,15 @@ select,
 textarea) {
   width: 100%;
   padding: 9px 12px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--post-input-border);
   border-radius: 8px;
-  background: #ffffff;
-  color: #111827;
+  background: var(--post-input-bg);
+  color: var(--post-input-text);
   margin-bottom: 12px;
 }
 :where(input, select, textarea):focus {
   outline: 2px solid rgba(220, 38, 38, 0.25);
-  border-color: #dc2626;
+  border-color: var(--post-link);
 }
 :where(button, input[type="button"]) {
   display: inline-flex;
@@ -181,14 +278,14 @@ textarea) {
   gap: 6px;
   padding: 9px 18px;
   border-radius: 8px;
-  border: 1px solid #d1d5db;
-  background: #f3f4f6;
-  color: #111827;
+  border: 1px solid var(--post-btn-border);
+  background: var(--post-btn-bg);
+  color: var(--post-btn-text);
   font-weight: 600;
   cursor: pointer;
 }
 :where(button, input[type="button"]):hover {
-  background: #e5e7eb;
+  filter: brightness(1.1);
 }
 :where(button[type="submit"], input[type="submit"]) {
   display: inline-flex;
@@ -197,14 +294,14 @@ textarea) {
   gap: 6px;
   padding: 9px 18px;
   border-radius: 8px;
-  border: 1px solid #dc2626;
-  background: #dc2626;
+  border: 1px solid var(--post-link);
+  background: var(--post-link);
   color: #ffffff;
   font-weight: 600;
   cursor: pointer;
 }
 :where(button[type="submit"], input[type="submit"]):hover {
-  background: #b91c1c;
+  background: var(--post-link-hover);
 }
 .cms-video-embed {
   position: relative;
@@ -223,6 +320,7 @@ textarea) {
 .katex-block {
   overflow-x: auto;
   padding: 6px 0;
+  color: var(--post-text);
 }
 @media (max-width: 640px) {
   html, body {
@@ -232,6 +330,54 @@ textarea) {
     padding: 8px 10px;
     font-size: 0.88rem;
   }
+}
+
+/* Dark mode overrides for hardcoded black text or white backgrounds pasted by authors */
+html[data-theme="dark"] [style*="color: #000"],
+html[data-theme="dark"] [style*="color:#000"],
+html[data-theme="dark"] [style*="color: rgb(0, 0, 0)"],
+html[data-theme="dark"] [style*="color:rgb(0,0,0)"],
+html[data-theme="dark"] [style*="color: #111"],
+html[data-theme="dark"] [style*="color:#111"],
+html[data-theme="dark"] [style*="color: #1f2937"],
+html[data-theme="dark"] [style*="color:#1f2937"],
+html[data-theme="dark"] [style*="color: #0f172a"],
+html[data-theme="dark"] [style*="color:#0f172a"],
+html[data-theme="dark"] [style*="color: #374151"],
+html[data-theme="dark"] [style*="color:#374151"],
+html[data-theme="dark"] [style*="color: #4b5563"],
+html[data-theme="dark"] [style*="color:#4b5563"],
+html[data-theme="dark"] [style*="color: #1a202c"],
+html[data-theme="dark"] [style*="color:#1a202c"],
+html[data-theme="dark"] [style*="color: #2d3748"],
+html[data-theme="dark"] [style*="color:#2d3748"],
+html[data-theme="dark"] [style*="color: rgb(17, 24, 39)"],
+html[data-theme="dark"] [style*="color:rgb(17,24,39)"],
+html[data-theme="dark"] [style*="color: rgb(31, 41, 55)"],
+html[data-theme="dark"] [style*="color:rgb(31,41,55)"],
+html[data-theme="dark"] [style*="color: rgb(15, 23, 42)"],
+html[data-theme="dark"] [style*="color:rgb(15,23,42)"],
+html[data-theme="dark"] [style*="color: rgb(55, 65, 81)"],
+html[data-theme="dark"] [style*="color:rgb(55,65,81)"],
+html[data-theme="dark"] [style*="color: black"],
+html[data-theme="dark"] [style*="color:black"],
+html[data-theme="dark"] font[color="#000000"],
+html[data-theme="dark"] font[color="#000"],
+html[data-theme="dark"] font[color="black"] {
+  color: var(--post-text) !important;
+}
+
+html[data-theme="dark"] [style*="background-color: rgb(255, 255, 255)"],
+html[data-theme="dark"] [style*="background-color:rgb(255,255,255)"],
+html[data-theme="dark"] [style*="background-color: #fff"],
+html[data-theme="dark"] [style*="background-color:#fff"],
+html[data-theme="dark"] [style*="background-color: white"],
+html[data-theme="dark"] [style*="background-color:white"],
+html[data-theme="dark"] [style*="background: #fff"],
+html[data-theme="dark"] [style*="background:#fff"],
+html[data-theme="dark"] [style*="background: white"],
+html[data-theme="dark"] [style*="background:white"] {
+  background: transparent !important;
 }
 `
 
@@ -255,15 +401,15 @@ function renderMathSafelyOutsideCode(rawHtml) {
           strict: false,
         })}</div>`
       })
-      return withDisplay.replace(/(?<!\$)\$(?!\$)([^$\n<>]+?)(?<!\$)\$(?!\$)/g, (_, expr) => {
+      return withDisplay.replace(/(^|[^$])\$(?!\$)([^$\n<>]+?)\$(?!\$)/g, (_, prefix, expr) => {
         const cleanExpr = expr.trim()
-        if (!cleanExpr) return ''
+        if (!cleanExpr) return prefix
         hasMath = true
-        return katex.renderToString(cleanExpr, {
+        return `${prefix}${katex.renderToString(cleanExpr, {
           displayMode: false,
           throwOnError: false,
           strict: false,
-        })
+        })}`
       })
     })
     .join('')
@@ -430,6 +576,113 @@ function buildAutoResizeScript(frameId) {
       postHeight();
     }
   });
+
+  window.addEventListener('message', function(ev) {
+    if (!ev || !ev.data) return;
+    if (ev.data.type === 'swadhyay-theme-sync') {
+      var t = ev.data.theme || 'light';
+      if (document.documentElement) document.documentElement.setAttribute('data-theme', t);
+      if (document.body) document.body.setAttribute('data-theme', t);
+    }
+  });
+
+  function getCaretContext(clientX, clientY) {
+    if (typeof clientX !== 'number' || typeof clientY !== 'number') {
+      return { clickedWord: '', snippetText: '' };
+    }
+    try {
+      var textNode = null;
+      var offset = 0;
+      if (typeof document.caretPositionFromPoint === 'function') {
+        var pos = document.caretPositionFromPoint(clientX, clientY);
+        if (pos && pos.offsetNode && pos.offsetNode.nodeType === 3) {
+          textNode = pos.offsetNode;
+          offset = pos.offset || 0;
+        }
+      } else if (typeof document.caretRangeFromPoint === 'function') {
+        var range = document.caretRangeFromPoint(clientX, clientY);
+        if (range && range.startContainer && range.startContainer.nodeType === 3) {
+          textNode = range.startContainer;
+          offset = range.startOffset || 0;
+        }
+      }
+      if (!textNode) return { clickedWord: '', snippetText: '' };
+      var raw = textNode.textContent || '';
+      if (!raw.trim()) return { clickedWord: '', snippetText: '' };
+      var start = offset;
+      var end = offset;
+      while (start > 0 && !/\\s/.test(raw[start - 1])) start -= 1;
+      while (end < raw.length && !/\\s/.test(raw[end])) end += 1;
+      var clickedWord = raw.slice(start, end).trim();
+      var snipStart = Math.max(0, start - 20);
+      var snipEnd = Math.min(raw.length, end + 60);
+      var snippetText = raw.slice(snipStart, snipEnd).trim();
+      return { clickedWord: clickedWord, snippetText: snippetText };
+    } catch (_) {
+      return { clickedWord: '', snippetText: '' };
+    }
+  }
+
+  var lastIframeDoubleTrigger = 0;
+  function emitTtsDoubleTap(target, clientX, clientY) {
+    try {
+      if (!target) return;
+      if (target.closest && target.closest('button, a, input, textarea, select')) return;
+      var now = Date.now();
+      if (now - lastIframeDoubleTrigger < 450) return;
+      lastIframeDoubleTrigger = now;
+
+      var blockEl = (target.closest && target.closest('h1, h2, h3, h4, h5, h6, p, li, blockquote, td, th')) || target;
+      var blockText = (blockEl && blockEl.textContent ? blockEl.textContent : '').replace(/\\s+/g, ' ').trim();
+      var selectedWord = '';
+      try {
+        selectedWord = (window.getSelection ? window.getSelection().toString() : '').trim();
+      } catch (_) {}
+      var caret = getCaretContext(clientX, clientY);
+      window.parent.postMessage({
+        type: 'swadhyay-tts-double-tap',
+        frameId: FRAME_ID,
+        blockText: blockText,
+        clickedWord: selectedWord || caret.clickedWord,
+        snippetText: caret.snippetText
+      }, '*');
+    } catch (_) {}
+  }
+
+  document.addEventListener('dblclick', function(e) {
+    emitTtsDoubleTap(e.target, e.clientX, e.clientY);
+  });
+
+  var tStartX = 0, tStartY = 0, tMoved = false, tLastTime = 0, tLastX = 0, tLastY = 0;
+  document.addEventListener('touchstart', function(e) {
+    if (!e.touches || e.touches.length !== 1) { tMoved = true; return; }
+    tStartX = e.touches[0].clientX;
+    tStartY = e.touches[0].clientY;
+    tMoved = false;
+  }, { passive: true });
+
+  document.addEventListener('touchmove', function(e) {
+    if (!e.touches || e.touches.length !== 1) { tMoved = true; return; }
+    if (Math.abs(e.touches[0].clientX - tStartX) > 16 || Math.abs(e.touches[0].clientY - tStartY) > 16) {
+      tMoved = true;
+    }
+  }, { passive: true });
+
+  document.addEventListener('touchend', function(e) {
+    if (tMoved || !e.changedTouches || e.changedTouches.length !== 1) return;
+    if (e.touches && e.touches.length > 0) return;
+    var touch = e.changedTouches[0];
+    var now = Date.now();
+    var dist = Math.hypot(touch.clientX - tLastX, touch.clientY - tLastY);
+    if (tLastTime > 0 && now - tLastTime <= 360 && dist <= 32) {
+      tLastTime = 0;
+      emitTtsDoubleTap(e.target, touch.clientX, touch.clientY);
+    } else {
+      tLastTime = now;
+      tLastX = touch.clientX;
+      tLastY = touch.clientY;
+    }
+  }, { passive: true });
 })();
 </script>`
 }
@@ -478,7 +731,7 @@ const SAFE_STORAGE_SHIM_SCRIPT = `<script>
 })();
 </script>`
 
-function buildSandboxedSrcDoc({ html, customCss, frameId }) {
+function buildSandboxedSrcDoc({ html, customCss, frameId, theme = 'light' }) {
   const { html: processedHtml, hasMath } = renderMathSafelyOutsideCode(html)
   const katexLink = hasMath
     ? '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />'
@@ -494,6 +747,20 @@ function buildSandboxedSrcDoc({ html, customCss, frameId }) {
   // preserve its structure while injecting storage shim, base styles, custom CSS, and auto-resize script.
   if (/<html[\s>]/i.test(processedHtml) || /<body[\s>]/i.test(processedHtml)) {
     let doc = processedHtml
+    if (/<html\b/i.test(doc)) {
+      if (/data-theme\s*=/i.test(doc)) {
+        doc = doc.replace(/data-theme\s*=\s*["'][^"']*["']/i, `data-theme="${theme}"`)
+      } else {
+        doc = doc.replace(/<html([^>]*)>/i, `<html$1 data-theme="${theme}">`)
+      }
+    }
+    if (/<body\b/i.test(doc)) {
+      if (/data-theme\s*=/i.test(doc)) {
+        doc = doc.replace(/data-theme\s*=\s*["'][^"']*["']/i, `data-theme="${theme}"`)
+      } else {
+        doc = doc.replace(/<body([^>]*)>/i, `<body$1 data-theme="${theme}">`)
+      }
+    }
     const headInject = `${SAFE_STORAGE_SHIM_SCRIPT}\n<base target="_blank" />\n${katexLink}\n${baseStyleTag}`
     if (/<head[\s>]/i.test(doc)) {
       doc = doc.replace(/<head([^>]*)>/i, `<head$1>\n${headInject}`)
@@ -526,7 +793,7 @@ function buildSandboxedSrcDoc({ html, customCss, frameId }) {
   }
 
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="${theme}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -537,7 +804,7 @@ function buildSandboxedSrcDoc({ html, customCss, frameId }) {
   ${customStyleTag}
   ${ANTI_EXPAND_GUARD_STYLE}
 </head>
-<body>
+<body data-theme="${theme}">
   <div id="sw-post-root" class="sw-post-root">${processedHtml}</div>
   ${autoResizeScript}
 </body>
@@ -551,11 +818,45 @@ export default function UniversalPostRenderer({
   title = 'Post content',
   minHeight = 140,
   className = '',
+  theme: themeProp = '',
 }) {
   const reactId = useId()
   const frameId = `sw-frame-${reactId.replace(/[^a-zA-Z0-9_-]/g, '')}`
   const iframeRef = useRef(null)
   const [height, setHeight] = useState(minHeight)
+
+  const [activeTheme, setActiveTheme] = useState(() => {
+    if (themeProp) return themeProp
+    if (typeof document !== 'undefined') {
+      return document.documentElement.dataset.theme || 'light'
+    }
+    return 'light'
+  })
+
+  useEffect(() => {
+    if (themeProp) {
+      setActiveTheme(themeProp)
+      return
+    }
+    if (typeof document === 'undefined') return
+
+    const updateFromDom = () => {
+      const domTheme = document.documentElement.dataset.theme || 'light'
+      setActiveTheme(domTheme)
+    }
+    updateFromDom()
+
+    const observer = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        if (m.attributeName === 'data-theme') {
+          updateFromDom()
+          break
+        }
+      }
+    })
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => observer.disconnect()
+  }, [themeProp])
 
   const useIframe = useMemo(
     () => postNeedsUniversalFrame(html, customCss, interactiveTool),
@@ -568,9 +869,19 @@ export default function UniversalPostRenderer({
   )
 
   const srcDoc = useMemo(
-    () => (useIframe ? buildSandboxedSrcDoc({ html, customCss, frameId }) : ''),
-    [useIframe, html, customCss, frameId],
+    () => (useIframe ? buildSandboxedSrcDoc({ html, customCss, frameId, theme: activeTheme }) : ''),
+    [useIframe, html, customCss, frameId, activeTheme],
   )
+
+  useEffect(() => {
+    if (!useIframe) return
+    const iframeEl = iframeRef.current
+    if (iframeEl && iframeEl.contentWindow) {
+      try {
+        iframeEl.contentWindow.postMessage({ type: 'swadhyay-theme-sync', theme: activeTheme }, '*')
+      } catch (_) {}
+    }
+  }, [useIframe, activeTheme])
 
   useEffect(() => {
     if (!useIframe) return undefined
@@ -579,7 +890,23 @@ export default function UniversalPostRenderer({
 
     function handleMessage(event) {
       const data = event?.data
-      if (!data || data.type !== 'swadhyay-post-height' || data.frameId !== frameId) return
+      if (!data || data.frameId !== frameId) return
+      if (data.type === 'swadhyay-tts-double-tap') {
+        if (iframeRef.current) {
+          iframeRef.current.dispatchEvent(
+            new CustomEvent('swadhyay_tts_double_tap', {
+              bubbles: true,
+              detail: {
+                blockText: data.blockText || '',
+                clickedWord: data.clickedWord || '',
+                snippetText: data.snippetText || '',
+              },
+            }),
+          )
+        }
+        return
+      }
+      if (data.type !== 'swadhyay-post-height') return
       const nextHeight = Number(data.height)
       if (!Number.isFinite(nextHeight) || nextHeight <= 0) return
 
@@ -605,6 +932,12 @@ export default function UniversalPostRenderer({
     return () => window.removeEventListener('message', handleMessage)
   }, [useIframe, frameId, minHeight])
 
+  const handleIframeLoad = () => {
+    try {
+      iframeRef.current?.contentWindow?.postMessage({ type: 'swadhyay-theme-sync', theme: activeTheme }, '*')
+    } catch (_) {}
+  }
+
   if (!useIframe) {
     return (
       <div
@@ -620,6 +953,7 @@ export default function UniversalPostRenderer({
         ref={iframeRef}
         title={title}
         srcDoc={srcDoc}
+        onLoad={handleIframeLoad}
         sandbox="allow-scripts allow-forms allow-popups allow-modals"
         scrolling="no"
         style={{

@@ -8,6 +8,7 @@ import {
   onSnapshot,
   query,
   serverTimestamp,
+  setDoc,
   updateDoc,
   where,
   writeBatch,
@@ -15,7 +16,15 @@ import {
 import { db } from '../firebase.js'
 import { WORKER_API_URL } from '../config/constants.js'
 import { callWorkerApi } from './adminApi.js'
-import { slugify, toMillis } from '../utils/slugify.js'
+import { makeUniqueCollectionId, slugify, toMillis } from '../utils/slugify.js'
+import {
+  invalidateRtdbCache,
+  normalizeRtdbList,
+  readWithRtdbFallback,
+  subscribeRtdbNode,
+  toSafeRtdbKey,
+  writeRtdbNode,
+} from './rtdbHelper.js'
 
 function ensureDb() {
   if (!db) {
@@ -80,7 +89,19 @@ export function sortByCustomOrder(a, b) {
   if (orderA !== orderB) {
     return orderA - orderB
   }
-  return toMillis(b.updatedAt || b.createdAt) - toMillis(a.updatedAt || a.createdAt)
+  const tsB = Math.max(
+    toMillis(b.updatedAt),
+    toMillis(b.createdAt),
+    Number(b.updatedAtMs || 0),
+    Number(b.createdAtMs || 0),
+  )
+  const tsA = Math.max(
+    toMillis(a.updatedAt),
+    toMillis(a.createdAt),
+    Number(a.updatedAtMs || 0),
+    Number(a.createdAtMs || 0),
+  )
+  return tsB - tsA
 }
 
 /* ========================= NCERT MANAGER ========================= */
@@ -96,7 +117,11 @@ export async function listNcertItems() {
   ]
 }
 
-export async function listPublishedNcertItems() {
+const NCERT_RTDB_PATH = 'public_cache/published_ncert'
+const PYQ_RTDB_PATH = 'public_cache/published_pyq'
+const NOTES_RTDB_PATH = 'public_cache/published_notes'
+
+async function fetchPublishedNcertFromFirestore() {
   if (!db) return []
   const [cmsPublished, legacySnap] = await Promise.all([
     listPublishedDocs('ncert_content', sortByRecent),
@@ -106,6 +131,27 @@ export async function listPublishedNcertItems() {
     .map((d) => ({ id: d.id, ...d.data(), _collection: 'ncert_books', isLegacy: true }))
     .filter((item) => !item.status || item.status === 'published')
   return [...cmsPublished, ...legacyItems]
+}
+
+async function syncPublishedNcertToRtdb() {
+  const items = await fetchPublishedNcertFromFirestore()
+  await writeRtdbNode(NCERT_RTDB_PATH, { items, updatedAtMs: Date.now() })
+}
+
+export async function listPublishedNcertItems() {
+  return readWithRtdbFallback({
+    rtdbPath: NCERT_RTDB_PATH,
+    firestoreFetcher: fetchPublishedNcertFromFirestore,
+    normalizeRtdb: (raw) =>
+      Array.isArray(raw?.items)
+        ? raw.items
+        : raw?.items && typeof raw.items === 'object'
+          ? normalizeRtdbList(raw.items)
+          : Array.isArray(raw)
+            ? raw
+            : [],
+    toRtdbPayload: (items) => ({ items, updatedAtMs: Date.now() }),
+  })
 }
 
 export async function saveNcertItem({ id, targetCollection = 'ncert_content', data, user }) {
@@ -124,12 +170,16 @@ export async function saveNcertItem({ id, targetCollection = 'ncert_content', da
     status: data.status === 'published' ? 'published' : 'draft',
   }
   const safeCol = targetCollection === 'ncert_books' ? 'ncert_books' : 'ncert_content'
-  return saveCollectionDoc(safeCol, id, payload, user)
+  const res = await saveCollectionDoc(safeCol, id, payload, user)
+  void syncPublishedNcertToRtdb()
+  return res
 }
 
 export async function deleteNcertItem(id, targetCollection = 'ncert_content') {
   const safeCol = targetCollection === 'ncert_books' ? 'ncert_books' : 'ncert_content'
-  return removeCollectionDoc(safeCol, id)
+  const res = await removeCollectionDoc(safeCol, id)
+  void syncPublishedNcertToRtdb()
+  return res
 }
 
 /* ========================= CLOUDFLARE R2 NCRT SYNC ========================= */
@@ -176,7 +226,7 @@ export async function uploadNcrtToR2({
     }
 
     xhr.onload = () => {
-      let parsed = {}
+      let parsed
       try {
         parsed = JSON.parse(xhr.responseText || '{}')
       } catch {
@@ -278,8 +328,29 @@ export async function listPyqItems() {
   return listCollectionDocs('pyq', (a, b) => Number(b.year || 0) - Number(a.year || 0) || sortByRecent(a, b))
 }
 
-export async function listPublishedPyqItems() {
+async function fetchPublishedPyqFromFirestore() {
   return listPublishedDocs('pyq', (a, b) => Number(b.year || 0) - Number(a.year || 0) || sortByRecent(a, b))
+}
+
+async function syncPublishedPyqToRtdb() {
+  const items = await fetchPublishedPyqFromFirestore()
+  await writeRtdbNode(PYQ_RTDB_PATH, { items, updatedAtMs: Date.now() })
+}
+
+export async function listPublishedPyqItems() {
+  return readWithRtdbFallback({
+    rtdbPath: PYQ_RTDB_PATH,
+    firestoreFetcher: fetchPublishedPyqFromFirestore,
+    normalizeRtdb: (raw) =>
+      Array.isArray(raw?.items)
+        ? raw.items
+        : raw?.items && typeof raw.items === 'object'
+          ? normalizeRtdbList(raw.items)
+          : Array.isArray(raw)
+            ? raw
+            : [],
+    toRtdbPayload: (items) => ({ items, updatedAtMs: Date.now() }),
+  })
 }
 
 export async function savePyqItem({ id, data, user }) {
@@ -296,11 +367,15 @@ export async function savePyqItem({ id, data, user }) {
     notes: String(data.notes || '').trim(),
     status: data.status === 'published' ? 'published' : 'draft',
   }
-  return saveCollectionDoc('pyq', id, payload, user)
+  const res = await saveCollectionDoc('pyq', id, payload, user)
+  void syncPublishedPyqToRtdb()
+  return res
 }
 
 export async function deletePyqItem(id) {
-  return removeCollectionDoc('pyq', id)
+  const res = await removeCollectionDoc('pyq', id)
+  void syncPublishedPyqToRtdb()
+  return res
 }
 
 /* ========================= NOTES & STUDY MATERIALS ========================= */
@@ -309,7 +384,7 @@ export async function listNotes() {
   return listCollectionDocs('notes', sortByRecent)
 }
 
-export async function listPublishedNotes() {
+async function fetchPublishedNotesFromFirestore() {
   if (!db) return []
   try {
     const snap = await getDocs(collection(db, 'notes'))
@@ -320,6 +395,27 @@ export async function listPublishedNotes() {
   } catch {
     return []
   }
+}
+
+async function syncPublishedNotesToRtdb() {
+  const items = await fetchPublishedNotesFromFirestore()
+  await writeRtdbNode(NOTES_RTDB_PATH, { items, updatedAtMs: Date.now() })
+}
+
+export async function listPublishedNotes() {
+  return readWithRtdbFallback({
+    rtdbPath: NOTES_RTDB_PATH,
+    firestoreFetcher: fetchPublishedNotesFromFirestore,
+    normalizeRtdb: (raw) =>
+      Array.isArray(raw?.items)
+        ? raw.items
+        : raw?.items && typeof raw.items === 'object'
+          ? normalizeRtdbList(raw.items)
+          : Array.isArray(raw)
+            ? raw
+            : [],
+    toRtdbPayload: (items) => ({ items, updatedAtMs: Date.now() }),
+  })
 }
 
 export async function saveNote({ id, data, user }) {
@@ -335,90 +431,228 @@ export async function saveNote({ id, data, user }) {
     language: data.language || 'en',
     status: data.status === 'published' ? 'published' : 'draft',
   }
-  return saveCollectionDoc('notes', id, payload, user)
+  const res = await saveCollectionDoc('notes', id, payload, user)
+  void syncPublishedNotesToRtdb()
+  return res
 }
 
 export async function deleteNote(id) {
-  return removeCollectionDoc('notes', id)
+  const res = await removeCollectionDoc('notes', id)
+  void syncPublishedNotesToRtdb()
+  return res
 }
 
 /* ========================= QUIZ & QUESTION MANAGER ========================= */
 
-export async function listQuizzes() {
-  return listCollectionDocs('quizzes', sortByCustomOrder)
+function matchesQuizItemType(q, itemType) {
+  if (!itemType) return true
+  if (itemType === 'practice') return q?.itemType === 'practice'
+  if (itemType === 'ncert') return q?.itemType === 'ncert'
+  return q?.itemType !== 'practice' && q?.itemType !== 'ncert'
 }
 
-export function subscribeQuizzes(callback) {
+export async function listQuizzes(collectionName = 'quizzes', itemType = null) {
+  const items = await listCollectionDocs(collectionName, sortByCustomOrder)
+  return itemType ? items.filter((q) => matchesQuizItemType(q, itemType)) : items
+}
+
+export function subscribeQuizzes(callback, collectionName = 'quizzes', itemType = null) {
   if (!db) {
     callback([])
     return () => {}
   }
   return onSnapshot(
-    collection(db, 'quizzes'),
+    collection(db, collectionName),
     (snap) => {
       const items = snap.docs
         .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((q) => matchesQuizItemType(q, itemType))
         .sort(sortByCustomOrder)
       callback(items)
     },
     (err) => {
-      console.warn('Realtime admin quizzes sync error:', err)
+      console.warn(`Realtime admin ${collectionName} sync error:`, err)
     },
   )
 }
 
-export async function listPublishedQuizzes() {
+function isQuizVisibleOnWeb(q) {
+  if (!q) return false
+  if (q.status === 'draft' || q.active === false || q.status === 'trashed') return false
+  if (q.publishedAt) {
+    const ms = toMillis(q.publishedAt)
+    if (ms > Date.now()) return false
+  }
+  return true
+}
+
+function getPublishedQuizzesRtdbPath(collectionName = 'quizzes') {
+  return `public_cache/published_quizzes_${toSafeRtdbKey(collectionName || 'quizzes')}`
+}
+
+function stripQuestionsForListCache(quiz) {
+  if (!quiz || typeof quiz !== 'object') return quiz
+  const embeddedCount = Array.isArray(quiz.questions) ? quiz.questions.length : 0
+  const resolvedCount = Number(quiz.questionCount || quiz.questionsCount || embeddedCount || 0)
+  const { questions: _questions, ...rest } = quiz
+  return {
+    ...rest,
+    questionCount: resolvedCount,
+    questionsCount: resolvedCount,
+  }
+}
+
+async function fetchPublishedQuizzesFromFirestore(collectionName = 'quizzes') {
   if (!db) return []
   try {
-    const snap = await getDocs(collection(db, 'quizzes'))
+    const snap = await getDocs(collection(db, collectionName))
     return snap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .filter((q) => q.status !== 'draft' && q.active !== false && q.status !== 'trashed')
+      .map((d) => {
+        const data = d.data() || {}
+        return stripQuestionsForListCache({
+          id: d.id,
+          ...data,
+          createdAt: toMillis(data.createdAt) || data.createdAtMs || 0,
+          updatedAt: toMillis(data.updatedAt) || data.updatedAtMs || 0,
+          publishedAt: toMillis(data.publishedAt) || data.publishedAt || '',
+        })
+      })
+      .filter((q) => isQuizVisibleOnWeb(q))
       .sort(sortByCustomOrder)
   } catch (err) {
-    console.warn('Failed to load published quizzes:', err)
+    console.warn(`Failed to load published ${collectionName}:`, err)
     return []
   }
 }
 
-export function subscribePublishedQuizzes(callback) {
-  if (!db) {
-    callback([])
-    return () => {}
+function clearLocalQuizCaches() {
+  try {
+    if (typeof localStorage === 'undefined') return
+    localStorage.removeItem('swadhyay_cached_quizzes')
+    localStorage.removeItem('swadhyay_cached_practice_sets')
+    localStorage.removeItem('swadhyay_cached_ncert_quizzes')
+    localStorage.removeItem('swadhyay_public_sync_ts')
+  } catch {
+    // Ignore storage errors
   }
-  return onSnapshot(
-    collection(db, 'quizzes'),
-    (snap) => {
-      const items = snap.docs
-        .map((d) => ({ id: d.id, ...d.data() }))
-        .filter((q) => q.status !== 'draft' && q.active !== false && q.status !== 'trashed')
-        .sort(sortByCustomOrder)
-      callback(items)
-    },
-    (err) => {
-      console.warn('Realtime published quizzes sync error:', err)
-    },
+}
+
+export async function syncPublishedQuizzesToRtdb(collectionName = 'quizzes') {
+  clearLocalQuizCaches()
+  const items = await fetchPublishedQuizzesFromFirestore(collectionName)
+  const ok = await writeRtdbNode(getPublishedQuizzesRtdbPath(collectionName), {
+    items: items.map(stripQuestionsForListCache),
+    updatedAtMs: Date.now(),
+  })
+  if (!ok) {
+    console.warn(`[eduService] Failed to sync ${collectionName} cache to R2/RTDB (${items.length} items)`)
+  }
+  return { ok, count: items.length }
+}
+
+/**
+ * Invalidate local quiz caches synchronously and refresh public RTDB/R2 caches in the background
+ * so saving/updating a quiz returns immediately after Firestore confirms the write.
+ */
+function invalidateAndSyncQuizzes(collectionName = 'quizzes', quizId = '') {
+  clearLocalQuizCaches()
+  invalidateRtdbCache(getPublishedQuizzesRtdbPath(collectionName))
+  void syncPublishedQuizzesToRtdb(collectionName).catch((err) =>
+    console.warn('[eduService] syncPublishedQuizzesToRtdb failed:', err),
+  )
+  if (quizId) {
+    const qCachePath = `public_cache/quiz_questions/${toSafeRtdbKey(quizId)}`
+    invalidateRtdbCache(qCachePath)
+    void writeRtdbNode(qCachePath, null).catch((err) =>
+      console.warn('[eduService] quiz_questions cache invalidation failed:', err),
+    )
+  }
+}
+
+function normalizePublishedQuizzesRtdb(raw, itemType = null) {
+  if (!raw) return []
+  const items = Array.isArray(raw?.items)
+    ? raw.items
+    : raw?.items && typeof raw.items === 'object'
+      ? normalizeRtdbList(raw.items)
+      : Array.isArray(raw)
+        ? raw
+        : []
+  return items
+    .filter((q) => isQuizVisibleOnWeb(q) && matchesQuizItemType(q, itemType))
+    .sort(sortByCustomOrder)
+}
+
+export async function listPublishedQuizzes(collectionName = 'quizzes', itemType = null) {
+  return readWithRtdbFallback({
+    rtdbPath: getPublishedQuizzesRtdbPath(collectionName),
+    firestoreFetcher: () => fetchPublishedQuizzesFromFirestore(collectionName),
+    normalizeRtdb: (raw) => normalizePublishedQuizzesRtdb(raw, itemType),
+    toRtdbPayload: (items) => ({ items, updatedAtMs: Date.now() }),
+  }).then((items) =>
+    Array.isArray(items)
+      ? items.filter((q) => isQuizVisibleOnWeb(q) && matchesQuizItemType(q, itemType)).sort(sortByCustomOrder)
+      : [],
   )
 }
 
-export async function updateQuizzesOrder(orderedQuizzes) {
+export function subscribePublishedQuizzes(callback, collectionName = 'quizzes', itemType = null) {
+  return subscribeRtdbNode({
+    rtdbPath: getPublishedQuizzesRtdbPath(collectionName),
+    firestoreFetcher: () => fetchPublishedQuizzesFromFirestore(collectionName),
+    normalizeRtdb: (raw) => normalizePublishedQuizzesRtdb(raw, itemType),
+    toRtdbPayload: (items) => ({ items, updatedAtMs: Date.now() }),
+    onData: (items) =>
+      callback(
+        Array.isArray(items)
+          ? items.filter((q) => isQuizVisibleOnWeb(q) && matchesQuizItemType(q, itemType)).sort(sortByCustomOrder)
+          : [],
+      ),
+  })
+}
+
+export async function updateQuizzesOrder(orderedQuizzes, collectionName = 'quizzes') {
   const firestore = ensureDb()
   const batch = writeBatch(firestore)
   orderedQuizzes.forEach((quiz, index) => {
     if (quiz.id) {
-      const ref = doc(firestore, 'quizzes', quiz.id)
+      const ref = doc(firestore, collectionName, quiz.id)
       batch.update(ref, {
         order: index,
-        updatedAt: serverTimestamp(),
       })
     }
   })
   await batch.commit()
+  invalidateAndSyncQuizzes(collectionName)
 }
 
-export async function saveQuiz({ id, data, user }) {
+export async function saveQuiz({
+  id,
+  data,
+  user,
+  collectionName = 'quizzes',
+  previousQuestionCount,
+  previousSlug = '',
+}) {
   const active = Boolean(data.active)
-  const collectionId = String(data.collectionId || data.legacyCollectionName || '').trim()
+  const rawCollectionId = String(data.collectionId || data.legacyCollectionName || '').trim()
+  const baseCollectionId = rawCollectionId || slugify(data.title, 'quiz')
+  let collectionId = baseCollectionId
+  try {
+    const firestore = ensureDb()
+    const allSnap = await getDocs(collection(firestore, collectionName))
+    const usedIds = []
+    for (const d of allSnap.docs) {
+      if (id && d.id === id) continue
+      const docData = d.data() || {}
+      if (docData.collectionId) usedIds.push(docData.collectionId)
+      if (docData.legacyCollectionName) usedIds.push(docData.legacyCollectionName)
+    }
+    collectionId = makeUniqueCollectionId(baseCollectionId, usedIds, 'quiz')
+  } catch (err) {
+    console.warn('[eduService] Failed to verify unique collectionId:', err?.message || err)
+    collectionId = slugify(baseCollectionId, 'quiz')
+  }
   const questions = Array.isArray(data.questions)
     ? data.questions.map((q) => ({
         question: String(q.question || q.questionText || '').trim(),
@@ -441,6 +675,30 @@ export async function saveQuiz({ id, data, user }) {
       }))
     : undefined
 
+  let prevCount = Number.isFinite(Number(previousQuestionCount))
+    ? Number(previousQuestionCount)
+    : null
+  let resolvedPrevSlug = String(previousSlug || '').trim()
+
+  if (id && questions !== undefined && prevCount === null) {
+    try {
+      const firestore = ensureDb()
+      const existingSnap = await getDoc(doc(firestore, collectionName, id))
+      if (existingSnap.exists()) {
+        const existingData = existingSnap.data() || {}
+        prevCount =
+          Array.isArray(existingData.questions) && existingData.questions.length > 0
+            ? existingData.questions.length
+            : Number(existingData.questionCount || 0)
+        if (!resolvedPrevSlug) {
+          resolvedPrevSlug = String(existingData.slug || '').trim()
+        }
+      }
+    } catch {
+      prevCount = 0
+    }
+  }
+
   const payload = {
     title: String(data.title || '').trim() || 'Untitled Quiz',
     slug: slugify(data.slug || data.title, 'quiz'),
@@ -448,26 +706,91 @@ export async function saveQuiz({ id, data, user }) {
     description: String(data.description || '').trim(),
     subject: String(data.subject || '').trim(),
     category: String(data.category || '').trim(),
-    durationMinutes: Math.max(1, Number(data.durationMinutes || 15)),
+    durationMinutes: Math.max(1, Number(data.durationMinutes || 25)),
     marksPerQuestion: Math.max(0.25, Number(data.marksPerQuestion || 1)),
     negativeMarking: Math.max(0, Number(data.negativeMarking || 0)),
+    negativeMarkingType: String(data.negativeMarkingType || '').trim(),
     totalMarks: Math.max(0, Number(data.totalMarks || 0)),
     scheduledStart: data.scheduledStart || '',
     scheduledEnd: data.scheduledEnd || '',
+    publishedAt: data.publishedAt || '',
+    updatedAtMs: Date.now(),
+    ...(!id ? { createdAtMs: Date.now() } : {}),
     legacyCollectionName: collectionId,
+    itemType: data.itemType === 'practice' ? 'practice' : data.itemType === 'ncert' ? 'ncert' : 'quiz',
     active,
+    showOneLiner: data.showOneLiner !== false,
     status: active ? 'published' : data.status === 'published' ? 'published' : 'draft',
     order: data.order !== undefined && data.order !== null ? Number(data.order) : 0,
+    ...(data.unsolvedPdfUrl !== undefined ? { unsolvedPdfUrl: data.unsolvedPdfUrl || '' } : {}),
+    ...(data.solvedPdfUrl !== undefined ? { solvedPdfUrl: data.solvedPdfUrl || '' } : {}),
     ...(questions !== undefined ? { questions, questionCount: questions.length } : {}),
   }
-  return saveCollectionDoc('quizzes', id, payload, user)
+  const res = await saveCollectionDoc(collectionName, id, payload, user)
+  invalidateAndSyncQuizzes(collectionName, id || res?.id)
+
+  let scoreAdjustment = null
+  if (id && questions !== undefined && prevCount !== null && prevCount > questions.length && WORKER_API_URL) {
+    const removedQuestions = prevCount - questions.length
+    try {
+      scoreAdjustment = await callWorkerApi('/api/admin/quizzes/adjust-scores', {
+        method: 'POST',
+        body: {
+          quizIds: [id, payload.slug, resolvedPrevSlug].filter(Boolean),
+          removedQuestions,
+          newQuestionCount: questions.length,
+          newTotalMarks: payload.totalMarks,
+        },
+      })
+    } catch (err) {
+      console.warn('[eduService] Failed to adjust user scores after question removal:', err)
+    }
+  }
+
+  return { ...res, collectionId, ...(scoreAdjustment ? { scoreAdjustment } : {}) }
 }
 
-export async function deleteQuiz(id) {
-  return removeCollectionDoc('quizzes', id)
+export async function deleteQuiz(id, collectionName = 'quizzes') {
+  const res = await removeCollectionDoc(collectionName, id)
+  invalidateAndSyncQuizzes(collectionName, id)
+  return res
+}
+
+export async function updateQuizOneLinerVisibility(quizId, showOneLiner, collectionName = 'quizzes') {
+  if (!quizId) return
+  const firestore = ensureDb()
+  await updateDoc(doc(firestore, collectionName, quizId), {
+    showOneLiner: Boolean(showOneLiner),
+    updatedAt: serverTimestamp(),
+  })
+  invalidateAndSyncQuizzes(collectionName)
+}
+
+export async function updateQuizVisibility(quizId, isVisible, collectionName = 'quizzes') {
+  if (!quizId) return
+  const firestore = ensureDb()
+  const visible = Boolean(isVisible)
+  await updateDoc(doc(firestore, collectionName, quizId), {
+    active: visible,
+    status: visible ? 'published' : 'draft',
+    updatedAt: serverTimestamp(),
+  })
+  invalidateAndSyncQuizzes(collectionName)
 }
 
 export function normalizeQuestionRecord(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      questionText: '',
+      options: ['', '', '', ''],
+      correctOption: 0,
+      explanation: '',
+      imageUrl: '',
+      marks: null,
+      order: 0,
+    }
+  }
+
   const options = Array.isArray(raw.options) && raw.options.length > 0
     ? raw.options.map((o) => String(o ?? ''))
     : [raw.optA, raw.optB, raw.optC, raw.optD]
@@ -505,45 +828,95 @@ export function normalizeQuestionRecord(raw) {
   }
 }
 
-export async function listQuizQuestions(quizId, legacyCollectionName = '') {
+async function fetchQuizQuestionsFromFirestore(quizId, legacyCollectionName = '', quizCollection = 'quizzes') {
   const firestore = ensureDb()
   const results = []
 
+  // 1. Check embedded questions in {quizCollection}/{quizId} document first
   if (quizId) {
-    const q = query(collection(firestore, 'questions'), where('quizId', '==', quizId))
-    const snap = await getDocs(q)
-    for (const d of snap.docs) {
-      results.push(normalizeQuestionRecord({ id: d.id, ...d.data(), _collection: 'questions' }))
+    try {
+      const quizSnap = await getDoc(doc(firestore, quizCollection, quizId))
+      if (quizSnap.exists()) {
+        const quizData = quizSnap.data()
+        if (Array.isArray(quizData?.questions) && quizData.questions.length > 0) {
+          quizData.questions.forEach((item, idx) => {
+            if (!item) return
+            const rawId = item?.id && typeof item.id === 'string' ? item.id.trim() : ''
+            const isGeneric =
+              !rawId ||
+              rawId.startsWith('embedded_') ||
+              rawId.startsWith('inline_') ||
+              rawId === 'undefined' ||
+              rawId === 'null'
+            const stableId = isGeneric ? `${quizId}_q${idx}` : rawId
+            results.push(
+              normalizeQuestionRecord({
+                ...item,
+                id: stableId,
+                quizId,
+                order: item.order || idx + 1,
+                _collection: 'quizzes',
+              }),
+            )
+          })
+        }
+      }
+    } catch (err) {
+      console.warn('[eduService] Failed to load embedded quiz questions:', err?.message || err)
     }
   }
 
-  if (legacyCollectionName && results.length === 0) {
-    const legacySnap = await getDocs(collection(firestore, legacyCollectionName))
-    for (const d of legacySnap.docs) {
-      results.push(
-        normalizeQuestionRecord({ id: d.id, ...d.data(), _collection: legacyCollectionName }),
-      )
-    }
-  }
-
+  // 2. Check standalone 'questions' collection where quizId matches
   if (quizId && results.length === 0) {
-    const quizSnap = await getDoc(doc(firestore, 'quizzes', quizId))
-    const quizData = quizSnap.exists() ? quizSnap.data() : null
-    if (Array.isArray(quizData?.questions) && quizData.questions.length > 0) {
-      quizData.questions.forEach((item, idx) => {
+    try {
+      const q = query(collection(firestore, 'questions'), where('quizId', '==', quizId))
+      const snap = await getDocs(q)
+      for (const d of snap.docs) {
+        results.push(normalizeQuestionRecord({ ...d.data(), id: d.id, quizId, _collection: 'questions' }))
+      }
+    } catch (err) {
+      console.warn('[eduService] Failed to query questions collection:', err?.message || err)
+    }
+  }
+
+  // 3. Fallback to legacy collection if specified and valid
+  const trimmedLegacy = typeof legacyCollectionName === 'string' ? legacyCollectionName.trim() : ''
+  if (trimmedLegacy && results.length === 0 && !trimmedLegacy.includes('/')) {
+    try {
+      const legacySnap = await getDocs(collection(firestore, trimmedLegacy))
+      for (const d of legacySnap.docs) {
         results.push(
-          normalizeQuestionRecord({
-            id: `embedded_${idx}`,
-            ...item,
-            order: idx + 1,
-            _collection: 'quizzes',
-          }),
+          normalizeQuestionRecord({ ...d.data(), id: d.id, quizId, _collection: trimmedLegacy }),
         )
-      })
+      }
+    } catch (err) {
+      console.warn('[eduService] Failed to query legacy collection:', trimmedLegacy, err?.message || err)
     }
   }
 
   return results.sort((a, b) => Number(a.order ?? 0) - Number(b.order ?? 0))
+}
+
+export async function listQuizQuestions(quizId, legacyCollectionName = '', quizCollection = 'quizzes') {
+  if (!quizId) {
+    return fetchQuizQuestionsFromFirestore(quizId, legacyCollectionName, quizCollection)
+  }
+  const rtdbPath = `public_cache/quiz_questions/${toSafeRtdbKey(quizId)}`
+  return readWithRtdbFallback({
+    rtdbPath,
+    firestoreFetcher: () => fetchQuizQuestionsFromFirestore(quizId, legacyCollectionName, quizCollection),
+    normalizeRtdb: (raw) => {
+      const items = Array.isArray(raw?.items)
+        ? raw.items
+        : raw?.items && typeof raw.items === 'object'
+          ? normalizeRtdbList(raw.items)
+          : Array.isArray(raw)
+            ? raw
+            : []
+      return items.sort((a, b) => Number(a.order ?? 0) - Number(b.order ?? 0))
+    },
+    toRtdbPayload: (items) => ({ items, updatedAtMs: Date.now() }),
+  })
 }
 
 export async function saveQuizQuestion({ id, quizId, targetCollection = 'questions', data, user }) {
@@ -563,7 +936,19 @@ export async function saveQuizQuestion({ id, quizId, targetCollection = 'questio
     order: Number(data.order ?? 0),
     status: data.status === 'draft' ? 'draft' : 'published',
   }
-  return saveCollectionDoc(targetCollection || 'questions', id, payload, user)
+  const res = await saveCollectionDoc(targetCollection || 'questions', id, payload, user)
+  if (quizId) {
+    await writeRtdbNode(`public_cache/quiz_questions/${toSafeRtdbKey(quizId)}`, null).catch(() => {})
+    try {
+      const firestore = ensureDb()
+      await updateDoc(doc(firestore, 'quizzes', quizId), {
+        updatedAt: serverTimestamp(),
+      })
+    } catch {
+      // Ignore if quizId is a legacy collection name rather than a quizzes doc ID
+    }
+  }
+  return res
 }
 
 export async function deleteQuizQuestion(id, targetCollection = 'questions') {
@@ -572,14 +957,103 @@ export async function deleteQuizQuestion(id, targetCollection = 'questions') {
 
 /* ========================= QUIZ ATTEMPTS & ANALYTICS ========================= */
 
-export async function listQuizAttempts(quizId = '') {
+export async function listQuizAttempts(quizId = '', options = {}) {
+  const customCol = options.collection || options.collectionName || ''
+  const targetCol = customCol && customCol !== 'quiz_attempts' ? customCol : 'quiz_attempts'
+  const slug = options.slug || ''
+
+  // 1. Try Cloudflare D1 first (0 Firestore reads), regardless of legacy collectionId
+  if (WORKER_API_URL) {
+    try {
+      let data = null
+      if (quizId) {
+        const res = await fetch(
+          `${WORKER_API_URL}/api/public/attempts?quizId=${encodeURIComponent(quizId)}`,
+          { cache: 'no-store' },
+        )
+        if (res.ok) data = await res.json()
+        if ((!data?.items || data.items.length === 0) && slug && slug !== quizId) {
+          const slugRes = await fetch(
+            `${WORKER_API_URL}/api/public/attempts?quizId=${encodeURIComponent(slug)}`,
+            { cache: 'no-store' },
+          )
+          if (slugRes.ok) data = await slugRes.json()
+        }
+      } else {
+        data = await callWorkerApi('/api/admin/attempts')
+      }
+      if (data?.ok && Array.isArray(data.items) && data.items.length > 0) {
+          return data.items
+            .map((item) => ({ ...item, _col: 'quiz_attempts' }))
+            .sort((a, b) => {
+              const scoreA = Number(a.score ?? a.marksObtained ?? 0)
+              const scoreB = Number(b.score ?? b.marksObtained ?? 0)
+              if (scoreB !== scoreA) return scoreB - scoreA
+              const timeA = Number(a.timeTakenSec ?? a.timeTakenSeconds ?? 0)
+              const timeB = Number(b.timeTakenSec ?? b.timeTakenSeconds ?? 0)
+              if (timeA !== timeB) return timeA - timeB
+              const timeDateA = Number(a.createdAtMs || 0) || toMillis(a.createdAt || a.submittedAt || a.date)
+              const timeDateB = Number(b.createdAtMs || 0) || toMillis(b.createdAt || b.submittedAt || b.date)
+              return timeDateB - timeDateA
+            })
+      }
+    } catch {}
+  }
+
   const firestore = ensureDb()
-  const baseRef = collection(firestore, 'quiz_attempts')
-  const q = quizId ? query(baseRef, where('quizId', '==', quizId)) : baseRef
-  const snap = await getDocs(q)
-  return snap.docs
-    .map((d) => ({ id: d.id, ...d.data() }))
-    .sort((a, b) => toMillis(b.submittedAt || b.createdAt) - toMillis(a.submittedAt || a.createdAt))
+
+  const baseRef = collection(firestore, targetCol)
+  let q = quizId ? query(baseRef, where('quizId', '==', quizId)) : baseRef
+  let snap = await getDocs(q)
+  let docs = snap.docs.map((d) => ({ id: d.id, ...d.data(), _col: targetCol }))
+
+  // If no docs found and slug is different from quizId, query by slug
+  if (docs.length === 0 && slug && slug !== quizId) {
+    try {
+      const slugSnap = await getDocs(query(baseRef, where('quizId', '==', slug)))
+      docs = slugSnap.docs.map((d) => ({ id: d.id, ...d.data(), _col: targetCol }))
+    } catch {
+      // ignore
+    }
+  }
+
+  // Also if customCol was used and empty, fallback to 'quiz_attempts'
+  if (docs.length === 0 && targetCol !== 'quiz_attempts') {
+    try {
+      const fbSnap = await getDocs(query(collection(firestore, 'quiz_attempts'), where('quizId', '==', quizId)))
+      docs = fbSnap.docs.map((d) => ({ id: d.id, ...d.data(), _col: 'quiz_attempts' }))
+    } catch {
+      // ignore
+    }
+  }
+
+  // Sort as per leaderboard:
+  // 1. score desc
+  // 2. timeTakenSec asc
+  // 3. date / timestamp desc
+  return docs.sort((a, b) => {
+    const scoreA = Number(a.score ?? a.marksObtained ?? 0)
+    const scoreB = Number(b.score ?? b.marksObtained ?? 0)
+    if (scoreB !== scoreA) return scoreB - scoreA
+
+    const timeA = Number(a.timeTakenSec ?? a.timeTakenSeconds ?? 0)
+    const timeB = Number(b.timeTakenSec ?? b.timeTakenSeconds ?? 0)
+    if (timeA !== timeB) return timeA - timeB
+
+    const timeDateA = toMillis(a.createdAt || a.submittedAt || a.date)
+    const timeDateB = toMillis(b.createdAt || b.submittedAt || b.date)
+    return timeDateB - timeDateA
+  })
+}
+
+export async function updateQuizAttempt(id, payload, user, collectionName = 'quiz_attempts') {
+  const col = collectionName || 'quiz_attempts'
+  return saveCollectionDoc(col, id, payload, user)
+}
+
+export async function deleteQuizAttempt(id, collectionName = 'quiz_attempts') {
+  const col = collectionName || 'quiz_attempts'
+  return removeCollectionDoc(col, id)
 }
 
 export function computeQuizAnalytics(attempts, questions = []) {
@@ -589,6 +1063,7 @@ export function computeQuizAnalytics(attempts, questions = []) {
       highestScore: 0,
       lowestScore: 0,
       averageScore: 0,
+      averageDurationSec: 0,
       leaderboard: [],
       questionStats: [],
     }
@@ -599,6 +1074,13 @@ export function computeQuizAnalytics(attempts, questions = []) {
   const highestScore = Math.max(...numericScores)
   const lowestScore = Math.min(...numericScores)
   const averageScore = Math.round((sum / attempts.length) * 100) / 100
+
+  const durations = attempts
+    .map((a) => Number(a.timeTakenSec ?? a.timeTakenSeconds ?? a.durationSeconds ?? 0))
+    .filter((d) => d > 0)
+  const averageDurationSec = durations.length
+    ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length)
+    : 0
 
   const bestByUser = new Map()
   for (const att of attempts) {
@@ -636,10 +1118,12 @@ export function computeQuizAnalytics(attempts, questions = []) {
   })
 
   return {
-    totalParticipants: bestByUser.size,
+    totalParticipants: attempts.length,
+    uniqueUsers: bestByUser.size,
     highestScore,
     lowestScore,
     averageScore,
+    averageDurationSec,
     leaderboard,
     questionStats,
   }
@@ -677,4 +1161,309 @@ export async function submitQuizToWorker({
     throw new Error(data.error || `Quiz scoring Worker failed with status ${response.status}`)
   }
   return data
+}
+
+export const DEFAULT_QUIZ_FILTER_CHIPS = [
+  { id: 'all', labelHi: 'सभी', labelEn: 'All', tone: 'all', keywords: '' },
+  { id: 'history', labelHi: 'इतिहास', labelEn: 'History', tone: 'amber', keywords: 'history, इतिहास, hist' },
+  { id: 'geography', labelHi: 'भूगोल', labelEn: 'Geography', tone: 'teal', keywords: 'geography, भूगोल, geo' },
+  { id: 'gk', labelHi: 'सामान्य ज्ञान', labelEn: 'GK', tone: 'violet', keywords: 'gk, सामान्य ज्ञान, general knowledge, ज्ञान, gk pyq, gk-pyq' },
+]
+
+export const DEFAULT_PRACTICE_FILTER_CHIPS = [
+  { id: 'all', labelHi: 'सभी', labelEn: 'All', tone: 'all', keywords: '' },
+  { id: 'civics', labelHi: 'नागरिक शास्त्र', labelEn: 'Civics', tone: 'blue', keywords: 'civics, नागरिक शास्त्र, नागरिक' },
+  { id: 'history', labelHi: 'इतिहास', labelEn: 'History', tone: 'amber', keywords: 'history, इतिहास, hist' },
+  { id: 'geography', labelHi: 'भूगोल', labelEn: 'Geography', tone: 'teal', keywords: 'geography, भूगोल, geo' },
+  { id: 'gk', labelHi: 'करंट अफेयर्स', labelEn: 'Current Aff.', tone: 'violet', keywords: 'gk, सामान्य ज्ञान, general knowledge, ज्ञान, affairs, current affairs, समसामयिकी, करंट अफेयर्स' },
+]
+
+export const DEFAULT_QUIZ_SUB_CHIPS = {
+  history: [
+    { id: 'ancient', parentId: 'history', labelHi: 'प्राचीन', labelEn: 'Ancient', keywords: 'ancient, प्राचीन, prachin, indus, vedic, maurya, gupta' },
+    { id: 'medieval', parentId: 'history', labelHi: 'मध्यकालीन', labelEn: 'Medieval', keywords: 'medieval, मध्यकालीन, madhyakalin, mughal, sultanate' },
+    { id: 'modern', parentId: 'history', labelHi: 'आधुनिक', labelEn: 'Modern', keywords: 'modern, आधुनिक, adhunik, freedom, gandhi, revolt, 1857, independence' },
+    { id: 'history-pyqp', parentId: 'history', labelHi: 'PYQP', labelEn: 'PYQP', keywords: 'history-pyqp, history pyqp, इतिहास pyqp, pyq-quiz, pyq-history, pyqp-history' },
+  ],
+  geography: [
+    { id: 'physical-geo', parentId: 'geography', labelHi: 'भौतिक भूगोल', labelEn: 'Physical Geography', keywords: 'physical-geo, भौतिक भूगोल, physical geography, geomorphology, climatology, oceanography' },
+    { id: 'human-geo', parentId: 'geography', labelHi: 'मानव भूगोल', labelEn: 'Human Geography', keywords: 'human-geo, मानव भूगोल, human geography, population, settlement, economic geography' },
+    { id: 'india-geo', parentId: 'geography', labelHi: 'भारत', labelEn: 'India', keywords: 'india-geo, india, भारत, भारत का भूगोल, indian geography, bharat' },
+    { id: 'geography-pyqp', parentId: 'geography', labelHi: 'PYQP', labelEn: 'PYQP', keywords: 'geography-pyqp, geography pyqp, भूगोल pyqp, pyqp-geography, pyq-geography' },
+  ],
+  gk: [
+    { id: 'polity', parentId: 'gk', labelHi: 'राजनीति', labelEn: 'Polity', keywords: 'polity, राजनीति, भारतीय राजव्यवस्था, constitution, संविधान, politics' },
+    { id: 'economics', parentId: 'gk', labelHi: 'अर्थशास्त्र', labelEn: 'Economics', keywords: 'economics, अर्थशास्त्र, economy, अर्थव्यवस्था' },
+    { id: 'science', parentId: 'gk', labelHi: 'विज्ञान', labelEn: 'Science', keywords: 'science, विज्ञान, physics, chemistry, biology, भौतिक, रसायन, जीव' },
+    { id: 'computer', parentId: 'gk', labelHi: 'कंप्यूटर', labelEn: 'Computer', keywords: 'computer, कंप्यूटर, software, hardware, internet' },
+    { id: 'gk-pyqp', parentId: 'gk', labelHi: 'PYQP', labelEn: 'PYQP', keywords: 'gk-pyqp, gk pyqp, सामान्य ज्ञान pyqp, pyqp-gk, pyq-gk' },
+  ],
+}
+
+export const DEFAULT_NCERT_FILTER_CHIPS = [
+  { id: 'all', labelHi: 'सभी', labelEn: 'All', tone: 'all', keywords: '' },
+  {
+    id: 'geography',
+    labelHi: 'भूगोल',
+    labelEn: 'Geography',
+    tone: 'teal',
+    keywords: 'geography, भूगोल, geo, 11 भौतिक भूगोल, 11 भारत, 11 प्रयोगात्मक, 12 मानव भूगोल, 12 भारत, 12 प्रयोगात्मक',
+  },
+  {
+    id: 'history',
+    labelHi: 'इतिहास',
+    labelEn: 'History',
+    tone: 'amber',
+    keywords: 'history, इतिहास, hist, 12.1, 12.2, 12.3',
+  },
+]
+
+export const DEFAULT_NCERT_SUB_CHIPS = {
+  geography: [
+    { id: 'ncert-11-bhautik-bhugol', parentId: 'geography', labelHi: '11 भौतिक भूगोल', labelEn: '11 भौतिक भूगोल', keywords: 'ncert-11-bhautik-bhugol, 11 भौतिक भूगोल, भौतिक भूगोल, 11th physical' },
+    { id: 'ncert-11-bharat', parentId: 'geography', labelHi: '11 भारत', labelEn: '11 भारत', keywords: 'ncert-11-bharat, 11 भारत, 11th india' },
+    { id: 'ncert-11-prayogatmak', parentId: 'geography', labelHi: '11 प्रयोगात्मक', labelEn: '11 प्रयोगात्मक', keywords: 'ncert-11-prayogatmak, 11 प्रयोगात्मक, 11th practical' },
+    { id: 'ncert-12-manav-bhugol', parentId: 'geography', labelHi: '12 मानव भूगोल', labelEn: '12 मानव भूगोल', keywords: 'ncert-12-manav-bhugol, 12 मानव भूगोल, मानव भूगोल, 12th human' },
+    { id: 'ncert-12-bharat', parentId: 'geography', labelHi: '12 भारत', labelEn: '12 भारत', keywords: 'ncert-12-bharat, 12 भारत, 12th india' },
+    { id: 'ncert-12-prayogatmak', parentId: 'geography', labelHi: '12 प्रयोगात्मक', labelEn: '12 प्रयोगात्मक', keywords: 'ncert-12-prayogatmak, 12 प्रयोगात्मक, 12th practical' },
+  ],
+  history: [
+    { id: 'ncert-12-1', parentId: 'history', labelHi: '12.1', labelEn: '12.1', keywords: 'ncert-12-1, 12.1' },
+    { id: 'ncert-12-2', parentId: 'history', labelHi: '12.2', labelEn: '12.2', keywords: 'ncert-12-2, 12.2' },
+    { id: 'ncert-12-3', parentId: 'history', labelHi: '12.3', labelEn: '12.3', keywords: 'ncert-12-3, 12.3' },
+  ],
+}
+
+export function getQuizSubChips(filterId, chipsList = DEFAULT_QUIZ_FILTER_CHIPS, mode = 'quiz') {
+  if (!filterId || filterId === 'all') return []
+  const norm = String(filterId).toLowerCase().trim()
+  const subMap = mode === 'ncert' ? DEFAULT_NCERT_SUB_CHIPS : DEFAULT_QUIZ_SUB_CHIPS
+  if (subMap[norm]) return subMap[norm]
+  const chip = Array.isArray(chipsList) ? chipsList.find((c) => c && c.id === filterId) : null
+  if (chip) {
+    const en = String(chip.labelEn || '').toLowerCase().trim()
+    const hi = String(chip.labelHi || '').toLowerCase().trim()
+    if (en === 'history' || hi === 'इतिहास') return subMap.history || []
+    if (en === 'geography' || hi === 'भूगोल') return subMap.geography || []
+    if (mode !== 'ncert' && (en === 'gk' || en === 'gk pyq' || hi === 'सामान्य ज्ञान' || hi === 'gk pyq')) return subMap.gk || []
+  }
+  return []
+}
+
+const ALL_SUB_CHIPS = [
+  ...Object.values(DEFAULT_QUIZ_SUB_CHIPS).flat(),
+  ...Object.values(DEFAULT_NCERT_SUB_CHIPS).flat(),
+]
+
+function matchesSingleChipOrSub(combined, chipObj) {
+  if (!chipObj) return false
+  if (chipObj.id && combined.includes(String(chipObj.id).toLowerCase())) return true
+  if (chipObj.keywords && typeof chipObj.keywords === 'string' && chipObj.keywords.trim()) {
+    const kwList = chipObj.keywords.split(',').map((k) => k.trim().toLowerCase()).filter(Boolean)
+    if (kwList.some((kw) => combined.includes(kw))) return true
+  }
+  const labelHi = String(chipObj.labelHi || '').toLowerCase().trim()
+  const labelEn = String(chipObj.labelEn || '').toLowerCase().trim()
+  const isScopedPyqp = String(chipObj.id || '').endsWith('-pyqp')
+  if (!isScopedPyqp) {
+    if (labelHi && combined.includes(labelHi)) return true
+    if (labelEn && combined.includes(labelEn)) return true
+  }
+  return false
+}
+
+export function matchesQuizCategory(quiz, filterId, chipsList = DEFAULT_QUIZ_FILTER_CHIPS, mode = 'quiz') {
+  if (!quiz || typeof quiz !== 'object') return false
+  if (!filterId || filterId === 'all') return true
+  const target = String(filterId).toLowerCase().trim()
+  const cat = String(quiz.category || '').toLowerCase()
+  const subj = String(quiz.subject || '').toLowerCase()
+  const title = String(quiz.title || '').toLowerCase()
+  const desc = String(quiz.description || '').toLowerCase()
+  const catSubjCombined = `${cat} ${subj}`.trim()
+  const combined = `${cat} ${subj} ${title} ${desc}`
+
+  const subChip = ALL_SUB_CHIPS.find((s) => s.id === target)
+  if (subChip) {
+    if (subChip.parentId && !matchesQuizCategory(quiz, subChip.parentId, chipsList, mode)) {
+      return false
+    }
+    if (matchesSingleChipOrSub(combined, subChip)) return true
+    if (subChip.id.endsWith('-pyqp')) {
+      return combined.includes('pyqp')
+    }
+    return false
+  }
+
+  const chip = Array.isArray(chipsList) ? chipsList.find((c) => c && c.id === filterId) : null
+  if (chip && matchesSingleChipOrSub(combined, chip)) {
+    return true
+  }
+
+  // Only match child sub-chips against category/subject fields so generic words in titles
+  // (e.g. "भारत" in a Polity quiz) do not leak into another subject like Geography.
+  const childSubChips = getQuizSubChips(filterId, chipsList, mode)
+  if (catSubjCombined && childSubChips.some((sub) => matchesSingleChipOrSub(catSubjCombined, sub))) {
+    return true
+  }
+
+  if (target === 'history' || target === 'इतिहास') {
+    return combined.includes('hist') || combined.includes('इतिहास')
+  }
+  if (target === 'geography' || target === 'भूगोल') {
+    return combined.includes('geo') || combined.includes('भूगोल')
+  }
+  if (target === 'civics' || target === 'नागरिक शास्त्र') {
+    return combined.includes('civic') || combined.includes('नागरिक')
+  }
+  if (target === 'gk' || target === 'gk pyq' || target === 'gk-pyq' || target === 'सामान्य ज्ञान' || target === 'ज्ञान') {
+    return (
+      combined.includes('gk') ||
+      combined.includes('सामान्य') ||
+      combined.includes('ज्ञान') ||
+      combined.includes('general')
+    )
+  }
+  if (target === 'affairs' || target === 'current' || target === 'समसामयिकी') {
+    return (
+      combined.includes('affair') ||
+      combined.includes('समसामयिकी') ||
+      combined.includes('current')
+    )
+  }
+
+  return combined.includes(target)
+}
+
+function getDefaultFilterChipsForDoc(docId = 'quiz_filter_chips') {
+  if (docId === 'ncert_filter_chips') return DEFAULT_NCERT_FILTER_CHIPS
+  if (docId === 'practice_filter_chips') return DEFAULT_PRACTICE_FILTER_CHIPS
+  return DEFAULT_QUIZ_FILTER_CHIPS
+}
+
+function extractFilterChips(raw, docId = 'quiz_filter_chips') {
+  const list = Array.isArray(raw?.chips)
+    ? raw.chips
+    : raw?.chips && typeof raw.chips === 'object'
+      ? normalizeRtdbList(raw.chips)
+      : Array.isArray(raw)
+        ? raw
+        : []
+  if (list.length === 0) return getDefaultFilterChipsForDoc(docId)
+  if (docId === 'quiz_filter_chips') {
+    return list
+      .filter((c) => c && c.id !== 'affairs')
+      .map((c) => {
+        if (c.id === 'gk') {
+          const en = String(c.labelEn || '').trim().toLowerCase()
+          const hi = String(c.labelHi || '').trim().toLowerCase()
+          const isPyqLabel = en === 'gk pyq' || hi === 'gk pyq'
+          return {
+            ...c,
+            labelHi: isPyqLabel ? 'सामान्य ज्ञान' : (c.labelHi || 'सामान्य ज्ञान'),
+            labelEn: isPyqLabel ? 'GK' : (c.labelEn || 'GK'),
+            keywords: c.keywords || 'gk, सामान्य ज्ञान, general knowledge, ज्ञान, gk pyq, gk-pyq',
+          }
+        }
+        return c
+      })
+  }
+  if (docId === 'practice_filter_chips') {
+    const filtered = list
+      .filter((c) => c && c.id !== 'affairs')
+      .map((c) => {
+        if (c.id === 'gk') {
+          const en = String(c.labelEn || '').trim().toLowerCase()
+          const hi = String(c.labelHi || '').trim().toLowerCase()
+          const isLegacyGk = en === 'gk' || hi === 'सामान्य ज्ञान'
+          return {
+            ...c,
+            labelHi: isLegacyGk ? 'करंट अफेयर्स' : (c.labelHi || 'करंट अफेयर्स'),
+            labelEn: isLegacyGk ? 'Current Aff.' : (c.labelEn || 'Current Aff.'),
+            keywords:
+              c.keywords ||
+              'gk, सामान्य ज्ञान, general knowledge, ज्ञान, affairs, current affairs, समसामयिकी, करंट अफेयर्स',
+          }
+        }
+        return c
+      })
+    const ensureChip = (chipId, afterId) => {
+      if (filtered.some((c) => c && c.id === chipId)) return
+      const defaultChip = DEFAULT_PRACTICE_FILTER_CHIPS.find((c) => c.id === chipId)
+      if (!defaultChip) return
+      const afterIdx = afterId ? filtered.findIndex((c) => c && c.id === afterId) : -1
+      if (afterIdx >= 0) {
+        filtered.splice(afterIdx + 1, 0, defaultChip)
+      } else {
+        filtered.push(defaultChip)
+      }
+    }
+    ensureChip('civics', 'geography')
+    ensureChip('gk', 'civics')
+    return filtered
+  }
+  return list
+}
+
+async function fetchQuizFilterChipsFromFirestore(docId = 'quiz_filter_chips') {
+  const fallback = getDefaultFilterChipsForDoc(docId)
+  if (!db) return fallback
+  try {
+    const snap = await getDoc(doc(db, 'website_settings', docId))
+    if (snap.exists()) {
+      return extractFilterChips(snap.data(), docId)
+    }
+  } catch (err) {
+    console.warn('[eduService] fetchQuizFilterChipsFromFirestore error:', err)
+  }
+  return fallback
+}
+
+export async function getQuizFilterChips(docId = 'quiz_filter_chips') {
+  const safeDocId = toSafeRtdbKey(docId || 'quiz_filter_chips')
+  try {
+    return await readWithRtdbFallback({
+      rtdbPath: `settings/${safeDocId}`,
+      normalizeRtdb: (raw) => extractFilterChips(raw, safeDocId),
+      toRtdbPayload: (chips) => ({ chips, updatedAtMs: Date.now() }),
+      firestoreFetcher: () => fetchQuizFilterChipsFromFirestore(safeDocId),
+    })
+  } catch (err) {
+    console.warn('[eduService] getQuizFilterChips error:', err)
+    return getDefaultFilterChipsForDoc(safeDocId)
+  }
+}
+
+export function subscribeQuizFilterChips(onUpdate, docId = 'quiz_filter_chips') {
+  const safeDocId = toSafeRtdbKey(docId || 'quiz_filter_chips')
+  return subscribeRtdbNode({
+    rtdbPath: `settings/${safeDocId}`,
+    normalizeRtdb: (raw) => extractFilterChips(raw, safeDocId),
+    firestoreFetcher: () => fetchQuizFilterChipsFromFirestore(safeDocId),
+    toRtdbPayload: (chips) => ({ chips, updatedAtMs: Date.now() }),
+    onData: onUpdate,
+    onError: (err) => {
+      console.warn('[eduService] subscribeQuizFilterChips error:', err)
+      onUpdate(getDefaultFilterChipsForDoc(safeDocId))
+    },
+  })
+}
+
+export async function saveQuizFilterChips(chips, user, docId = 'quiz_filter_chips') {
+  const firestore = ensureDb()
+  const safeDocId = toSafeRtdbKey(docId || 'quiz_filter_chips')
+  const normalizedChips = Array.isArray(chips) ? chips : getDefaultFilterChipsForDoc(safeDocId)
+  const actor = user?.email || user?.displayName || 'admin'
+  const payload = {
+    chips: normalizedChips,
+    updatedAt: serverTimestamp(),
+    updatedBy: actor,
+  }
+  await setDoc(doc(firestore, 'website_settings', safeDocId), payload, { merge: true })
+  await writeRtdbNode(`settings/${safeDocId}`, {
+    chips: normalizedChips,
+    updatedAtMs: Date.now(),
+    updatedBy: actor,
+  })
+  return payload
 }

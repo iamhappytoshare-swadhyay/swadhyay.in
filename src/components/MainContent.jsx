@@ -1,62 +1,416 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Icon from './Icon.jsx'
-import QuizRunnerModal from './QuizRunnerModal.jsx'
+import ErrorBoundary from './ErrorBoundary.jsx'
 import PostCommentsSection from './PostCommentsSection.jsx'
 import UniversalPostRenderer from './UniversalPostRenderer.jsx'
 import NcertExplorer from './NcertExplorer.jsx'
+import ExamDatesPage from './ExamDatesPage.jsx'
+import InteractiveInfoCard from './InteractiveInfoCard.jsx'
+
+const QuizRunnerModal = lazy(() => import('./QuizRunnerModal.jsx'))
+const QuizLeaderboardModal = lazy(() => import('./QuizLeaderboardModal.jsx'))
+const DocumentViewerModal = lazy(() => import('./DocumentViewerModal.jsx'))
 import { useAuth } from '../context/AuthContext.jsx'
+import { PAUSE_GLOBAL_LEADERBOARD } from '../config/featureFlags.js'
 import { trackAnalyticsEvent } from '../services/analyticsService.js'
+import { getPublishedPostBySlugOrId } from '../services/cmsService.js'
 import {
+  BOOKMARK_CHANGED_EVENT,
+  claimStudentCode,
+  DOWNLOADS_CHANGED_EVENT,
+  getEffectiveBookmarks,
+  getEffectiveDownloads,
+  invalidateLeaderboardCache,
+  isStudentCodeTaken,
   listLeaderboardEntries,
   listUserQuizResults,
+  lookupStudentNameById,
+  lookupStudentRecordById,
+  readLocalGuestProfile,
   recordUserDownload,
+  resolveQuestionBookmarks,
+  saveGuestProfileByCode,
+  syncBookmarksForStudentCode,
+  syncDownloadsForStudentCode,
+  syncGuestProfileForStudentCode,
   toggleUserBookmark,
   updateStudentProfile,
 } from '../services/studentService.js'
-import { isStudentView } from '../routes.js'
-import { renderMathInHtml } from '../utils/renderMathHtml.js'
-import { formatDate } from '../utils/slugify.js'
+import {
+  DEFAULT_NCERT_FILTER_CHIPS,
+  DEFAULT_PRACTICE_FILTER_CHIPS,
+  DEFAULT_QUIZ_FILTER_CHIPS,
+  getQuizSubChips,
+  listQuizQuestions,
+  matchesQuizCategory,
+  subscribeQuizFilterChips,
+} from '../services/eduService.js'
+import { isStudentView, navigateToPath } from '../routes.js'
+import { toMillis } from '../utils/slugify.js'
+import { getOrCreateStudentCode, getStoredStudentCode, getStoredStudentName, saveStudentCode, saveStudentName } from '../utils/studentCode.js'
+import { formatExplanationText, renderMathInHtml } from '../utils/renderMathHtml.js'
+import { useArticleReader } from '../utils/useArticleReader.jsx'
+import { usePinchZoom } from '../utils/usePinchZoom.js'
+import { enterFullscreenHideBars } from '../utils/fullscreen.js'
+import { isAndroid, isIOS } from '../utils/browserDetection.js'
+import { formatDate, formatCategoryLabel } from '../utils/slugify.js'
 import {
   categoryIcon,
   categoryTone,
-  helpItems,
 } from '../data/catalog.js'
 
+function resolveBookmarkQuestion(item, publishedQuizzes = []) {
+  if (item.type !== 'question') return item
+
+  // If already has non-empty options array, return
+  if (Array.isArray(item.options) && item.options.length >= 2 && item.options.some((o) => o && String(o).trim())) {
+    return item
+  }
+
+  const rawQId = String(item.id || '').replace(/^q_/, '')
+  const titleText = String(item.title || item.questionText || '').trim().toLowerCase()
+  const itemQuizId = String(item.quizId || '').trim()
+
+  for (const quiz of publishedQuizzes) {
+    if (!Array.isArray(quiz.questions)) continue
+    if (itemQuizId && quiz.id && quiz.id !== itemQuizId) continue
+    const found = quiz.questions.find((q) => {
+      const qText = String(q.questionText || q.question || '').trim().toLowerCase()
+      if (titleText && qText === titleText) return true
+      if (rawQId && !rawQId.startsWith('embedded_') && !rawQId.startsWith('inline_') && String(q.id) === rawQId) {
+        return true
+      }
+      return false
+    })
+    if (found) {
+      return {
+        ...item,
+        questionText: found.questionText || found.question || item.title || '',
+        options: Array.isArray(found.options) ? found.options : [],
+        correctOption: Number(found.correctOption ?? 0),
+        explanation: found.explanation || item.explanation || '',
+        quizTitle: item.quizTitle || quiz.title || '',
+      }
+    }
+  }
+
+  return item
+}
+
+function isSectionSlugMatch(slug, view) {
+  const s = String(slug || '').trim().toLowerCase()
+  const v = String(view || '').trim().toLowerCase()
+  if (!s || !v) return false
+  if (s === v) return true
+  if ((v === 'kvs' || v === 'kvs-nvs') && (s === 'kvs-nvs' || s === 'kvs_nvs' || s === 'kvs' || s === 'nvs' || s === 'post-kvs-nvs')) return true
+  if (v === 'emrs' && (s === 'emrs' || s === 'emrs-portal' || s === 'emrs_portal')) return true
+  if (v === 'upessc' && (s === 'upessc' || s === 'upessc-desk')) return true
+  return false
+}
+
 function postMatchesCategory(post, category) {
-  if (!category) return false
-  const cats = Array.isArray(post.categories) ? post.categories : [post.category]
-  return cats.includes(category)
+  if (!post || !category) return false
+  const target = String(category).trim().toLowerCase()
+  const targetSlug = target.replace(/[\s_]+/g, '-')
+
+  // Check post slug directly
+  const postSlug = String(post.slug || post.id || '').trim().toLowerCase()
+  if (isSectionSlugMatch(postSlug, target)) return true
+
+  // Check all category strings & tags
+  const rawCats = [
+    ...(Array.isArray(post.categories) ? post.categories : []),
+    post.category,
+    ...(Array.isArray(post.tags) ? post.tags : []),
+  ].filter(Boolean)
+
+  const cats = rawCats.map((c) => String(c).trim().toLowerCase())
+
+  if (target === 'kvs' || target === 'kvs-nvs') {
+    return (
+      cats.some(
+        (c) =>
+          c === 'kvs' ||
+          c === 'nvs' ||
+          c === 'kvs-nvs' ||
+          c === 'kvs/nvs' ||
+          c === 'kvs & nvs' ||
+          c === 'केवीएस' ||
+          c === 'एनवीएस' ||
+          c === 'केवीएस-एनवीएस' ||
+          c.includes('kvs') ||
+          c.includes('nvs')
+      ) ||
+      String(post.title || '').toLowerCase().includes('kvs') ||
+      String(post.title || '').toLowerCase().includes('nvs')
+    )
+  }
+
+  if (target === 'emrs') {
+    return (
+      cats.some(
+        (c) =>
+          c === 'emrs' ||
+          c === 'ईएमआरएस' ||
+          c.includes('emrs')
+      ) ||
+      String(post.title || '').toLowerCase().includes('emrs')
+    )
+  }
+
+  if (target === 'upessc') {
+    return (
+      cats.some(
+        (c) =>
+          c === 'upessc' ||
+          c === 'यूपीईएसएससी' ||
+          c.includes('upessc')
+      ) ||
+      String(post.title || '').toLowerCase().includes('upessc')
+    )
+  }
+
+  return cats.some(
+    (c) =>
+      c === target ||
+      c === targetSlug ||
+      c === target.replace(/-/g, ' ') ||
+      c.replace(/[\s_]+/g, '-') === targetSlug
+  )
+}
+
+function isProtectedSection(_v) {
+  // General exam and subject sections are open to all students
+  return false
+}
+
+function isPostProtected(post) {
+  if (!post) return false
+  if (post.requiresAuth || post.requiresLogin) return true
+  if (post.visibility === 'private' || post.visibility === 'members' || post.access === 'members') return true
+  return false
+}
+
+function isPageProtected(page) {
+  if (!page) return false
+  if (page.requiresAuth || page.requiresLogin) return true
+  if (page.visibility === 'private' || page.visibility === 'members' || page.access === 'members') return true
+  return false
+}
+
+const POST_RAINBOW_THEMES = [
+  // 1. लाल (Red)
+  {
+    bg: 'linear-gradient(135deg, #ef4444 0%, #dc2626 50%, #b91c1c 100%)',
+    text: '#ffffff',
+    desc: 'rgba(255, 255, 255, 0.94)',
+    iconBg: 'rgba(255, 255, 255, 0.22)',
+    iconColor: '#ffffff',
+    iconBorder: 'rgba(255, 255, 255, 0.35)',
+    badgeBg: 'rgba(255, 255, 255, 0.22)',
+    badgeBorder: 'rgba(255, 255, 255, 0.35)',
+    divider: 'rgba(255, 255, 255, 0.20)',
+    btnBg: '#ffffff',
+    btnText: '#b91c1c',
+    border: 'rgba(255, 255, 255, 0.25)',
+    shadow: '0 6px 20px -3px rgba(220, 38, 38, 0.38)',
+  },
+  // 2. नारंगी (Orange)
+  {
+    bg: 'linear-gradient(135deg, #f97316 0%, #ea580c 50%, #c2410c 100%)',
+    text: '#ffffff',
+    desc: 'rgba(255, 255, 255, 0.94)',
+    iconBg: 'rgba(255, 255, 255, 0.22)',
+    iconColor: '#ffffff',
+    iconBorder: 'rgba(255, 255, 255, 0.35)',
+    badgeBg: 'rgba(255, 255, 255, 0.22)',
+    badgeBorder: 'rgba(255, 255, 255, 0.35)',
+    divider: 'rgba(255, 255, 255, 0.20)',
+    btnBg: '#ffffff',
+    btnText: '#c2410c',
+    border: 'rgba(255, 255, 255, 0.25)',
+    shadow: '0 6px 20px -3px rgba(234, 88, 12, 0.38)',
+  },
+  // 3. पीला (Yellow) - deep text contrast
+  {
+    bg: 'linear-gradient(135deg, #fde047 0%, #eab308 55%, #ca8a04 100%)',
+    text: '#1e1b4b',
+    desc: '#282452',
+    iconBg: 'rgba(30, 27, 75, 0.12)',
+    iconColor: '#1e1b4b',
+    iconBorder: 'rgba(30, 27, 75, 0.25)',
+    badgeBg: 'rgba(30, 27, 75, 0.12)',
+    badgeBorder: 'rgba(30, 27, 75, 0.25)',
+    divider: 'rgba(30, 27, 75, 0.18)',
+    btnBg: '#1e1b4b',
+    btnText: '#fef08a',
+    border: 'rgba(202, 138, 4, 0.40)',
+    shadow: '0 6px 20px -3px rgba(202, 138, 4, 0.38)',
+  },
+  // 4. हरा (Green)
+  {
+    bg: 'linear-gradient(135deg, #10b981 0%, #059669 50%, #047857 100%)',
+    text: '#ffffff',
+    desc: 'rgba(255, 255, 255, 0.94)',
+    iconBg: 'rgba(255, 255, 255, 0.22)',
+    iconColor: '#ffffff',
+    iconBorder: 'rgba(255, 255, 255, 0.35)',
+    badgeBg: 'rgba(255, 255, 255, 0.22)',
+    badgeBorder: 'rgba(255, 255, 255, 0.35)',
+    divider: 'rgba(255, 255, 255, 0.20)',
+    btnBg: '#ffffff',
+    btnText: '#047857',
+    border: 'rgba(255, 255, 255, 0.25)',
+    shadow: '0 6px 20px -3px rgba(5, 150, 105, 0.38)',
+  },
+  // 5. नीला (Blue)
+  {
+    bg: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 50%, #1d4ed8 100%)',
+    text: '#ffffff',
+    desc: 'rgba(255, 255, 255, 0.94)',
+    iconBg: 'rgba(255, 255, 255, 0.22)',
+    iconColor: '#ffffff',
+    iconBorder: 'rgba(255, 255, 255, 0.35)',
+    badgeBg: 'rgba(255, 255, 255, 0.22)',
+    badgeBorder: 'rgba(255, 255, 255, 0.35)',
+    divider: 'rgba(255, 255, 255, 0.20)',
+    btnBg: '#ffffff',
+    btnText: '#1d4ed8',
+    border: 'rgba(255, 255, 255, 0.25)',
+    shadow: '0 6px 20px -3px rgba(37, 99, 235, 0.38)',
+  },
+  // 6. जामुनी (Indigo)
+  {
+    bg: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 50%, #3730a3 100%)',
+    text: '#ffffff',
+    desc: 'rgba(255, 255, 255, 0.94)',
+    iconBg: 'rgba(255, 255, 255, 0.22)',
+    iconColor: '#ffffff',
+    iconBorder: 'rgba(255, 255, 255, 0.35)',
+    badgeBg: 'rgba(255, 255, 255, 0.22)',
+    badgeBorder: 'rgba(255, 255, 255, 0.35)',
+    divider: 'rgba(255, 255, 255, 0.20)',
+    btnBg: '#ffffff',
+    btnText: '#3730a3',
+    border: 'rgba(255, 255, 255, 0.25)',
+    shadow: '0 6px 20px -3px rgba(79, 70, 229, 0.38)',
+  },
+  // 7. बैंगनी (Violet)
+  {
+    bg: 'linear-gradient(135deg, #a855f7 0%, #8b5cf6 50%, #6d28d9 100%)',
+    text: '#ffffff',
+    desc: 'rgba(255, 255, 255, 0.94)',
+    iconBg: 'rgba(255, 255, 255, 0.22)',
+    iconColor: '#ffffff',
+    iconBorder: 'rgba(255, 255, 255, 0.35)',
+    badgeBg: 'rgba(255, 255, 255, 0.22)',
+    badgeBorder: 'rgba(255, 255, 255, 0.35)',
+    divider: 'rgba(255, 255, 255, 0.20)',
+    btnBg: '#ffffff',
+    btnText: '#6d28d9',
+    border: 'rgba(255, 255, 255, 0.25)',
+    shadow: '0 6px 20px -3px rgba(139, 92, 246, 0.38)',
+  },
+]
+
+function getPostExcerpt(post) {
+  if (post.shortDescription && post.shortDescription.trim()) {
+    return post.shortDescription.trim()
+  }
+  if (post.content) {
+    const text = post.content
+      .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+      .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (text) {
+      return text.length > 140 ? text.slice(0, 140) + '...' : text
+    }
+  }
+  return 'विस्तार से अध्ययन करने और संपूर्ण विवरण देखने के लिए यहाँ क्लिक करें...'
 }
 
 function PostCardsGrid({ posts, onOpenPath }) {
+  if (!posts?.length) return null
+
   return (
     <div className="post-card-grid">
-      {posts.map((post) => {
+      {posts.map((post, idx) => {
+        const theme = POST_RAINBOW_THEMES[idx % POST_RAINBOW_THEMES.length]
         const primaryCat = Array.isArray(post.categories) ? post.categories[0] : post.category
+        const iconName = categoryIcon[primaryCat] || post.icon || 'file'
+        const description = getPostExcerpt(post)
+
         return (
           <button
             key={post.id}
             type="button"
-            className="feature-card"
+            className="post-card-rainbow"
             onClick={() => onOpenPath(`/post/${post.slug}`)}
+            style={{
+              background: theme.bg,
+              color: theme.text,
+              borderColor: theme.border,
+              boxShadow: theme.shadow,
+            }}
           >
-            {post.featuredImage ? (
-              <img src={post.featuredImage} alt="" className="post-card-thumb" />
-            ) : (
-              <span className={`tone tone-${categoryTone[primaryCat] || 'navy'}`}>
-                <Icon name={categoryIcon[primaryCat] || 'file'} size={18} />
+            {/* Header: Icon then Title */}
+            <div className="post-card-rainbow-header">
+              <span
+                className="post-card-rainbow-icon"
+                style={{
+                  background: theme.iconBg,
+                  color: theme.iconColor,
+                  borderColor: theme.iconBorder,
+                }}
+              >
+                <Icon name={iconName} size={14} />
               </span>
-            )}
-            <span className="card-title">{post.title}</span>
-            {post.shortDescription ? (
-              <span className="card-text">{post.shortDescription}</span>
-            ) : null}
-            <span className="card-meta">
-              {primaryCat ? `${primaryCat}` : ''}
-              {post.showDate !== false
-                ? `${primaryCat ? ' · ' : ''}${formatDate(post.publishedAt || post.updatedAt)}`
-                : ''}
+              <span
+                className="post-card-rainbow-title"
+                style={{ color: theme.text }}
+              >
+                {post.title}
+              </span>
+            </div>
+
+            {/* Description space (strictly 2 lines) */}
+            <span
+              className="post-card-rainbow-desc"
+              style={{
+                color: theme.desc,
+                display: '-webkit-box',
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {description}
             </span>
+
+            {/* Footer row: Date only (Category label and 'पढ़ें' button removed) */}
+            {post.showDate !== false && (post.publishedAt || post.updatedAt) ? (
+              <div
+                className="post-card-rainbow-footer"
+                style={{ borderTopColor: theme.divider }}
+              >
+                <div className="post-card-rainbow-meta">
+                  <span
+                    className="post-card-rainbow-date"
+                    style={{ color: theme.desc }}
+                  >
+                    {formatDate(post.publishedAt || post.updatedAt)}
+                  </span>
+                </div>
+              </div>
+            ) : null}
           </button>
         )
       })}
@@ -65,39 +419,157 @@ function PostCardsGrid({ posts, onOpenPath }) {
 }
 
 const RAINBOW_COLORS = [
-  { bg: '#dc2626', text: '#ffffff', accent: '#dc2626' }, // 1. लाल
-  { bg: '#ea580c', text: '#ffffff', accent: '#ea580c' }, // 2. नारंगी
-  { bg: '#eab308', text: '#1e1b4b', accent: '#ca8a04' }, // 3. पीला (dark text for contrast)
-  { bg: '#16a34a', text: '#ffffff', accent: '#16a34a' }, // 4. हरा
-  { bg: '#2563eb', text: '#ffffff', accent: '#2563eb' }, // 5. नीला
-  { bg: '#4f46e5', text: '#ffffff', accent: '#4f46e5' }, // 6. जामुनी
-  { bg: '#7c3aed', text: '#ffffff', accent: '#7c3aed' }, // 7. बैंगनी
+  { bg: '#dc2626', text: '#ffffff', accent: '#dc2626', lightBg: '#fef2f2', lightText: '#b91c1c' }, // 1. लाल
+  { bg: '#ea580c', text: '#ffffff', accent: '#ea580c', lightBg: '#fff7ed', lightText: '#c2410c' }, // 2. नारंगी
+  { bg: '#eab308', text: '#1e1b4b', accent: '#ca8a04', lightBg: '#fefce8', lightText: '#a16207' }, // 3. पीला (dark text for contrast)
+  { bg: '#16a34a', text: '#ffffff', accent: '#16a34a', lightBg: '#f0fdf4', lightText: '#15803d' }, // 4. हरा
+  { bg: '#2563eb', text: '#ffffff', accent: '#2563eb', lightBg: '#eff6ff', lightText: '#1d4ed8' }, // 5. नीला
+  { bg: '#4f46e5', text: '#ffffff', accent: '#4f46e5', lightBg: '#eef2ff', lightText: '#4338ca' }, // 6. जामुनी
+  { bg: '#7c3aed', text: '#ffffff', accent: '#7c3aed', lightBg: '#f5f3ff', lightText: '#6d28d9' }, // 7. बैंगनी
 ]
 
-function QuizCardsGrid({ quizzes, onStartQuiz }) {
-  if (!quizzes?.length) return null
+export function getQuizShareUrl(quiz) {
+  if (!quiz) return window.location.href
+  const identifier = quiz.id || encodeURIComponent(quiz.slug || '')
+  const itemType = String(quiz.itemType || '').toLowerCase()
+  const routePrefix = itemType === 'practice' ? 'practice' : itemType === 'ncert' ? 'ncert' : 'quiz'
+  return `${window.location.origin}/${routePrefix}/${identifier}`
+}
+
+function getQuizAttemptCounts(quizResults = []) {
+  const byQuizId = new Map()
+  const byQuizTitle = new Map()
+  const seenKeys = new Set()
+
+  for (const r of Array.isArray(quizResults) ? quizResults : []) {
+    if (!r || typeof r !== 'object') continue
+    const qId = String(r.quizId || '').trim()
+    const qTitle = String(r.quizTitle || '').trim().toLowerCase()
+    const tsKey = r.date
+      ? String(r.date)
+      : String(Math.round(toMillis(r.submittedAt || r.createdAt) / 2000))
+    const dedupKey = `${qId || qTitle}::${tsKey}`
+    if (seenKeys.has(dedupKey)) continue
+    seenKeys.add(dedupKey)
+
+    if (qId) {
+      byQuizId.set(qId, (byQuizId.get(qId) || 0) + 1)
+    } else if (qTitle) {
+      byQuizTitle.set(qTitle, (byQuizTitle.get(qTitle) || 0) + 1)
+    }
+  }
+
+  return { byQuizId, byQuizTitle }
+}
+
+function getQuizBookmarkedQuestions(quiz, questionBookmarks = []) {
+  if (!quiz || !Array.isArray(questionBookmarks) || questionBookmarks.length === 0) return []
+  const targetId = String(quiz.id || '').trim()
+  const targetSlug = String(quiz.slug || '').trim()
+  const targetTitle = String(quiz.title || '').trim().toLowerCase()
+  return questionBookmarks.filter((b) => {
+    const bQuizId = String(b.quizId || '').trim()
+    if (bQuizId && targetId && bQuizId === targetId) return true
+    if (bQuizId && targetSlug && bQuizId === targetSlug) return true
+    const bQuizTitle = String(b.quizTitle || '').trim().toLowerCase()
+    if (!bQuizId && bQuizTitle && targetTitle && bQuizTitle === targetTitle) return true
+    return false
+  })
+}
+
+function QuizCardsGrid({
+  quizzes,
+  quizResults = [],
+  questionBookmarks = [],
+  onStartQuiz,
+  onStartBookmarkedQuiz,
+  onShareQuiz,
+  onViewLeaderboard,
+  showOneLiner = true,
+  isPracticePage = false,
+  siteSettings = null,
+}) {
+  const [pdfLoadingKey, setPdfLoadingKey] = useState('')
+
+  const handleDownloadPdf = async (quiz, solved) => {
+    if (!quiz || pdfLoadingKey) return
+    const key = `${quiz.id || quiz.title}_${solved ? 'solved' : 'unsolved'}`
+    setPdfLoadingKey(key)
+    try {
+      let questions =
+        Array.isArray(quiz.questions) && quiz.questions.length > 0 ? quiz.questions : []
+      if (questions.length === 0 && quiz.id) {
+        questions = await listQuizQuestions(
+          quiz.id,
+          quiz.collectionId || quiz.legacyCollectionName || '',
+          'quizzes',
+        )
+      }
+      const { downloadPracticeQuizPdf } = await import('../utils/practicePdfGenerator.js')
+      await downloadPracticeQuizPdf({
+        quiz,
+        questions,
+        solved,
+        siteSettings,
+      })
+    } catch (err) {
+      console.error('[PracticePDF] Failed to generate PDF:', err)
+      window.alert(err?.message || 'PDF डाउनलोड करने में त्रुटि हुई। कृपया पुनः प्रयास करें।')
+    } finally {
+      setPdfLoadingKey('')
+    }
+  }
+  const safeQuizzes = (Array.isArray(quizzes) ? quizzes : []).filter((q) => q && typeof q === 'object')
+  const attemptCounts = useMemo(() => getQuizAttemptCounts(quizResults), [quizResults])
+  if (!safeQuizzes.length) return null
   return (
     <div className="quiz-cards-grid-2col">
-      {quizzes.map((quiz, idx) => {
-        const rowIndex = Math.floor(idx / 2)
-        const color = RAINBOW_COLORS[rowIndex % RAINBOW_COLORS.length]
+      {safeQuizzes.map((quiz, idx) => {
+        const color = RAINBOW_COLORS[idx % RAINBOW_COLORS.length]
         const questionCount =
           quiz.totalQuestions ||
           quiz.questionsCount ||
           quiz.questionCount ||
           (Array.isArray(quiz.questions) ? quiz.questions.length : 30)
-        const durationMinutes = quiz.durationMinutes || quiz.duration || 20
+        const attemptCount =
+          (quiz.id && attemptCounts.byQuizId.get(String(quiz.id).trim())) ||
+          (quiz.slug && attemptCounts.byQuizId.get(String(quiz.slug).trim())) ||
+          (quiz.title && attemptCounts.byQuizTitle.get(String(quiz.title).trim().toLowerCase())) ||
+          0
+        const tickCount = attemptCount >= 2 ? 2 : attemptCount === 1 ? 1 : 0
+        const quizBookmarkedList = getQuizBookmarkedQuestions(quiz, questionBookmarks)
+        const quizBookmarkedCount = quizBookmarkedList.length
 
         return (
-          <div key={quiz.id} className="quiz-card-item">
-            {/* Card Title */}
-            <div className="quiz-card-title" title={quiz.title}>
-              {quiz.title}
-            </div>
-
-            {/* Bottom Row: Start Quiz Button + Stats */}
-            <div className="quiz-card-bottom-row">
-              {/* Start Quiz Button */}
+          <div key={quiz.id || idx} className="quiz-card-item">
+            {/* Line 1: Left = Title (+ attempt ticks), Right = Start Button */}
+            <div className="quiz-card-title quiz-card-line-1" title={quiz.title}>
+              <div className="quiz-card-title-main">
+                <span className="quiz-card-title-text">{quiz.title}</span>
+                {tickCount > 0 ? (
+                  <span
+                    className="quiz-attempt-check-box"
+                    title={`आपने यह क्विज़ ${attemptCount} बार सबमिट की है`}
+                    aria-label={`सबमिट की गई (${attemptCount} बार)`}
+                  >
+                    {Array.from({ length: tickCount }).map((_, tIdx) => (
+                      <svg
+                        key={tIdx}
+                        className="quiz-attempt-check-icon"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="3.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                    ))}
+                  </span>
+                ) : null}
+              </div>
               <button
                 type="button"
                 className="quiz-card-start-btn"
@@ -110,38 +582,197 @@ function QuizCardsGrid({ quizzes, onStartQuiz }) {
                 <svg className="quiz-play-icon" viewBox="0 0 24 24" fill="currentColor">
                   <polygon points="5 3 19 12 5 21 5 3" />
                 </svg>
-                <span>Start Quiz</span>
+                <span>Start</span>
+              </button>
+            </div>
+
+            {/* Line 2: Question Count, One Liner, Share */}
+            <div className="quiz-card-line-2">
+              <div
+                className="quiz-card-stat-pill"
+                style={{
+                  '--qc-btn-accent': color.bg,
+                  '--qc-btn-light-bg': color.lightBg,
+                  '--qc-btn-light-text': color.lightText,
+                }}
+              >
+                <span>कुल प्रश्न : {questionCount}</span>
+              </div>
+
+              {showOneLiner && quiz.showOneLiner !== false ? (
+                <button
+                  type="button"
+                  className="quiz-card-oneliner-btn"
+                  style={{
+                    '--qc-btn-accent': color.bg,
+                    '--qc-btn-light-bg': color.lightBg,
+                    '--qc-btn-light-text': color.lightText,
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onStartQuiz(quiz, { oneLiner: true })
+                  }}
+                  title="इस क्विज़ के प्रश्न व उत्तर 1 लाइनर फॉर्म में पढ़ें"
+                  aria-label="1 लाइनर"
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+                    <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+                  </svg>
+                  <span>1 लाइनर</span>
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                className="quiz-card-share-btn"
+                style={{
+                  '--qc-btn-accent': color.bg,
+                  '--qc-btn-light-bg': color.lightBg,
+                  '--qc-btn-light-text': color.lightText,
+                }}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (onShareQuiz) {
+                    onShareQuiz(quiz)
+                  }
+                }}
+                title="क्विज़ लिंक शेयर करें / कॉपी करें"
+                aria-label="क्विज़ लिंक शेयर करें"
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="18" cy="5" r="3" />
+                  <circle cx="6" cy="12" r="3" />
+                  <circle cx="18" cy="19" r="3" />
+                  <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                  <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+                </svg>
+                <span>शेयर</span>
+              </button>
+            </div>
+
+            {/* Line 3: Bookmarked Questions Quiz, Leaderboard */}
+            <div className="quiz-card-line-3">
+              <button
+                type="button"
+                className="quiz-card-bookmark-quiz-btn"
+                style={{
+                  '--qc-btn-accent': color.bg,
+                  '--qc-btn-light-bg': color.lightBg,
+                  '--qc-btn-light-text': color.lightText,
+                }}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (onStartBookmarkedQuiz) {
+                    onStartBookmarkedQuiz(quiz, quizBookmarkedList)
+                  }
+                }}
+                title="इस क्विज़ के बुकमार्क किए गए प्रश्नों की क्विज़ शुरू करें"
+                aria-label="बुकमार्क्ड प्रश्नों की क्विज"
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill={quizBookmarkedCount > 0 ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                </svg>
+                <span>
+                  बुकमार्क्ड प्रश्नों की क्विज{quizBookmarkedCount > 0 ? ` (${quizBookmarkedCount})` : ''}
+                </span>
               </button>
 
-              {/* Questions & Duration Info */}
-              <div className="quiz-card-stats">
-                {/* Question count */}
-                <div className="quiz-card-stat-line">
-                  <span
-                    className="quiz-card-qmark-badge"
-                    style={{
-                      border: `1.2px solid ${color.accent}`,
-                      color: color.accent,
-                    }}
-                  >
-                    ?
-                  </span>
-                  <span>{questionCount} प्रश्न</span>
-                </div>
-
-                {/* Duration */}
-                <div className="quiz-card-stat-line">
-                  <span className="quiz-card-clock-icon" style={{ color: color.accent }}>
-                    <svg width="100%" height="100%" viewBox="0 0 24 24" fill="none" stroke={color.accent} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                      <circle cx="12" cy="13" r="8" />
-                      <path d="M12 9v4l2 2" />
-                      <path d="M10 2h4" />
-                    </svg>
-                  </span>
-                  <span>{durationMinutes} मि.</span>
-                </div>
-              </div>
+              <button
+                type="button"
+                className="quiz-card-leaderboard-btn"
+                style={{
+                  '--qc-btn-accent': color.bg,
+                  '--qc-btn-light-bg': color.lightBg,
+                  '--qc-btn-light-text': color.lightText,
+                }}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (onViewLeaderboard) {
+                    onViewLeaderboard(quiz)
+                  }
+                }}
+                title="इस क्विज़ का लीडरबोर्ड देखें"
+                aria-label="इस क्विज़ का लीडरबोर्ड देखें"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M7 2h4l1 5H8L7 2Z" fill="#ef4444" />
+                  <path d="M17 2h-4l-1 5h4L17 2Z" fill="#2563eb" />
+                  <circle cx="12" cy="14" r="7" fill="#fbbf24" stroke="#d97706" strokeWidth="1.5" />
+                  <circle cx="12" cy="14" r="4.5" fill="#fde68a" />
+                  <path d="M12 10.8l.95 1.95 2.15.31-1.55 1.51.37 2.13L12 15.69l-1.92 1.01.37-2.13-1.55-1.51 2.15-.31L12 10.8Z" fill="#d97706" />
+                </svg>
+                <span>लीडरबोर्ड</span>
+              </button>
             </div>
+
+            {(() => {
+              if (!isPracticePage) return null
+              const itemType = String(quiz.itemType || '').toLowerCase()
+              const isPracticeItem = itemType === 'practice'
+              const isNcertItem = itemType === 'ncert'
+              const showUnsolvedPdfBtn = isPracticeItem
+                ? siteSettings?.showPracticeUnsolvedPdf !== false
+                : isNcertItem
+                  ? siteSettings?.showNcertUnsolvedPdf !== false
+                  : (siteSettings?.showQuizUnsolvedPdf ?? siteSettings?.showUnsolvedPdf) !== false
+              const showSolvedPdfBtn = isPracticeItem
+                ? siteSettings?.showPracticeSolvedPdf !== false
+                : isNcertItem
+                  ? siteSettings?.showNcertSolvedPdf !== false
+                  : (siteSettings?.showQuizSolvedPdf ?? siteSettings?.showSolvedPdf) !== false
+              if (!showUnsolvedPdfBtn && !showSolvedPdfBtn) return null
+              return (
+                <div className="quiz-card-pdf-row">
+                  {showUnsolvedPdfBtn ? (
+                    <button
+                      type="button"
+                      className="quiz-card-pdf-btn is-unsolved"
+                      disabled={Boolean(pdfLoadingKey)}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        handleDownloadPdf(quiz, false)
+                      }}
+                      title="बिना उत्तर वाली Practice PDF डाउनलोड करें"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                        <polyline points="7 10 12 15 17 10" />
+                        <line x1="12" y1="15" x2="12" y2="3" />
+                      </svg>
+                      <span>
+                        {pdfLoadingKey === `${quiz.id || quiz.title}_unsolved`
+                          ? 'Downloading file ...'
+                          : 'Download Unsolved PDF'}
+                      </span>
+                    </button>
+                  ) : null}
+                  {showSolvedPdfBtn ? (
+                    <button
+                      type="button"
+                      className="quiz-card-pdf-btn is-solved"
+                      disabled={Boolean(pdfLoadingKey)}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        handleDownloadPdf(quiz, true)
+                      }}
+                      title="उत्तर एवं व्याख्या सहित Solved PDF डाउनलोड करें"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                        <polyline points="14 2 14 8 20 8" />
+                        <polyline points="9 15 11 17 15 13" />
+                      </svg>
+                      <span>
+                        {pdfLoadingKey === `${quiz.id || quiz.title}_solved`
+                          ? 'Downloading file ...'
+                          : 'Solved PDF'}
+                      </span>
+                    </button>
+                  ) : null}
+                </div>
+              )
+            })()}
           </div>
         )
       })}
@@ -212,6 +843,7 @@ function SearchResults({
   publishedNcert = [],
   publishedPyq = [],
   onOpenPath,
+  showQuizOneLiner = true,
   onStartQuiz,
   onTrackDownload,
   onOpenFile,
@@ -224,6 +856,7 @@ function SearchResults({
   })
 
   const pageMatches = publishedPages.filter((page) => {
+    if (page.status !== 'published') return false
     const hay = `${page.title || ''} ${page.metaDescription || ''}`.toLowerCase()
     return hay.includes(needle)
   })
@@ -284,7 +917,7 @@ function SearchResults({
                   <span className="row-text">{post.shortDescription}</span>
                 ) : null}
                 <span className="row-meta">
-                  {post.category || 'Article'}
+                  {formatCategoryLabel(post.category) || 'Article'}
                   {post.showDate !== false
                     ? ` · ${formatDate(post.publishedAt || post.updatedAt)}`
                     : ''}
@@ -465,30 +1098,130 @@ function Home({
   publishedPosts,
   publishedNotes = [],
   publishedQuizzes = [],
-  profile,
+  publishedPracticeSets = [],
+  publishedNcertQuizzes = [],
+  siteSettings = null,
   quizResults = [],
+  contentLoading = false,
   onOpenPath,
+  showQuizOneLiner = true,
+  questionBookmarks = [],
   onStartQuiz,
+  onStartBookmarkedQuiz,
+  onShareQuiz,
+  onViewLeaderboard,
   onTrackDownload,
   onOpenFile,
 }) {
+  const [showAllPosts, setShowAllPosts] = useState(false)
+
   const orderedPosts = useMemo(() => {
     if (!publishedPosts.length) return []
-    return [...publishedPosts].sort((a, b) => {
+    const visiblePosts = publishedPosts.filter(
+      (p) => !p.hideFromDashboard && p.visibility !== 'hidden' && p.visibility !== 'unlisted',
+    )
+    return [...visiblePosts].sort((a, b) => {
       const aMatch = postMatchesCategory(a, category) ? 0 : 1
       const bMatch = postMatchesCategory(b, category) ? 0 : 1
       return aMatch - bMatch
     })
   }, [publishedPosts, category])
 
-  const hasAnyLiveContent =
-    orderedPosts.length > 0 || publishedQuizzes.length > 0 || publishedNotes.length > 0
+  const sortedLatestPosts = useMemo(() => {
+    if (!orderedPosts.length) return []
+    return [...orderedPosts].sort(
+      (a, b) =>
+        (toMillis(b.publishedAt) || toMillis(b.updatedAt) || toMillis(b.createdAt)) -
+        (toMillis(a.publishedAt) || toMillis(a.updatedAt) || toMillis(a.createdAt)),
+    )
+  }, [orderedPosts])
 
-  const totalRankScore = Math.round(
-    quizResults.reduce((sum, r) => sum + Number(r.score ?? r.marksObtained ?? 0), 0),
-  )
-  const solvedQuizCount = quizResults.length
-  const booksStudiedCount = Array.isArray(profile?.downloads) ? profile.downloads.length : 0
+  const combinedHomeQuizzes = useMemo(() => {
+    const merged = new Map()
+    ;[...publishedQuizzes, ...publishedPracticeSets, ...publishedNcertQuizzes].forEach((q) => {
+      if (!q) return
+      const key = q.id || q.slug || q.title
+      if (key && !merged.has(key)) merged.set(key, q)
+    })
+    const getQuizTs = (q) =>
+      Math.max(
+        toMillis(q?.publishedAt),
+        toMillis(q?.updatedAt),
+        toMillis(q?.createdAt),
+        Number(q?.updatedAtMs || 0),
+        Number(q?.createdAtMs || 0),
+      )
+    return Array.from(merged.values()).sort((a, b) => {
+      const tsDiff = getQuizTs(b) - getQuizTs(a)
+      if (tsDiff !== 0) return tsDiff
+      const orderA = a?.order !== undefined && a?.order !== null && a?.order !== '' ? Number(a.order) : 999999
+      const orderB = b?.order !== undefined && b?.order !== null && b?.order !== '' ? Number(b.order) : 999999
+      return orderA - orderB
+    })
+  }, [publishedQuizzes, publishedPracticeSets, publishedNcertQuizzes])
+
+  const hasAnyLiveContent =
+    orderedPosts.length > 0 ||
+    combinedHomeQuizzes.length > 0 ||
+    publishedNotes.length > 0
+
+  const recentUpdates = useMemo(() => {
+    const formatDateDot = (ms) => {
+      if (!ms) return ''
+      const d = new Date(ms)
+      if (Number.isNaN(d.getTime())) return ''
+      const dd = String(d.getDate()).padStart(2, '0')
+      const mm = String(d.getMonth() + 1).padStart(2, '0')
+      const yyyy = d.getFullYear()
+      return `${dd}.${mm}.${yyyy}`
+    }
+
+    const getLatestTs = (item) =>
+      Math.max(
+        toMillis(item?.publishedAt),
+        toMillis(item?.createdAt),
+        toMillis(item?.updatedAt),
+        Number(item?.createdAtMs || 0),
+        Number(item?.updatedAtMs || 0),
+      )
+
+    const postEntries = orderedPosts.map((p) => {
+      const ts = getLatestTs(p)
+      return {
+        id: `post-${p.id || p.slug || p.title}`,
+        type: 'post',
+        kindLabel: 'Post',
+        title: p.title || 'Latest Post',
+        dateStr: formatDateDot(ts),
+        ts,
+        item: p,
+      }
+    })
+
+    const mapQuizLikeEntry = (q, defaultKind) => {
+      const ts = getLatestTs(q)
+      const itemType = String(q?.itemType || '').toLowerCase()
+      const isPractice = itemType === 'practice' || defaultKind === 'Practice'
+      const isNcert = itemType === 'ncert' || defaultKind === 'NCERT'
+      return {
+        id: `${isPractice ? 'practice' : isNcert ? 'ncert' : 'quiz'}-${q.id || q.slug || q.title}`,
+        type: 'quiz',
+        kindLabel: isPractice ? 'Practice' : isNcert ? 'NCERT' : 'Quiz',
+        title: q.title || (isPractice ? 'Practice Set' : isNcert ? 'NCERT Quiz' : 'Practice Quiz'),
+        dateStr: formatDateDot(ts),
+        ts,
+        item: q,
+      }
+    }
+
+    const quizEntries = publishedQuizzes.map((q) => mapQuizLikeEntry(q, 'Quiz'))
+    const practiceEntries = publishedPracticeSets.map((q) => mapQuizLikeEntry(q, 'Practice'))
+    const ncertEntries = publishedNcertQuizzes.map((q) => mapQuizLikeEntry(q, 'NCERT'))
+
+    return [...postEntries, ...quizEntries, ...practiceEntries, ...ncertEntries]
+      .sort((a, b) => b.ts - a.ts)
+      .slice(0, 10)
+  }, [orderedPosts, publishedQuizzes, publishedPracticeSets, publishedNcertQuizzes])
 
   return (
     <>
@@ -497,45 +1230,97 @@ function Home({
           <h1>{t.welcome}</h1>
           <p className="tagline">{t.tagline}</p>
         </div>
-        <div className="home-user-metrics" aria-label="User Performance Summary">
-          <button
-            type="button"
-            className="metric-box metric-box--rank"
-            onClick={() => onOpenPath('/leaderboard')}
-          >
-            <span className="metric-title">All India Rank</span>
-            <strong className="metric-value">{totalRankScore}</strong>
-          </button>
-          <button
-            type="button"
-            className="metric-box metric-box--quiz"
-            onClick={() => onOpenPath('/progress')}
-          >
-            <span className="metric-title">Solved Quiz</span>
-            <strong className="metric-value">{solvedQuizCount}</strong>
-          </button>
-          <button
-            type="button"
-            className="metric-box metric-box--books"
-            onClick={() => onOpenPath('/downloads')}
-          >
-            <span className="metric-title">Books Studied</span>
-            <strong className="metric-value">{booksStudiedCount}</strong>
-          </button>
-        </div>
       </section>
 
-      {orderedPosts.length > 0 ? (
-        <section className="panel" aria-labelledby="latest-articles-heading">
-          <h2 id="latest-articles-heading">{t.latestArticlesTitle}</h2>
-          <PostCardsGrid posts={orderedPosts.slice(0, 6)} onOpenPath={onOpenPath} />
+      {recentUpdates.length > 0 ? (
+        <div className="new-update-ticker" role="region" aria-label="Recent Updates">
+          <div className="new-update-track">
+            <span className="new-update-inline-wrap">
+              <span className="new-update-label">Recent Update :</span>
+              {recentUpdates.map((upd, idx) => (
+                <span key={upd.id} className="new-update-item-group">
+                  {idx > 0 ? <span className="new-update-sep" aria-hidden="true">•</span> : null}
+                  <a
+                    href={
+                      upd.type === 'quiz'
+                        ? `/${String(upd.item?.itemType || '').toLowerCase() === 'practice' ? 'practice' : String(upd.item?.itemType || '').toLowerCase() === 'ncert' ? 'ncert' : 'quiz'}/${upd.item.slug || upd.item.id}`
+                        : `/post/${upd.item.slug || upd.item.id}`
+                    }
+                    className="new-update-link"
+                    onClick={(e) => {
+                      e.preventDefault()
+                      if (upd.type === 'quiz') {
+                        onStartQuiz(upd.item)
+                      } else {
+                        onOpenPath(`/post/${upd.item.slug || upd.item.id}`)
+                      }
+                    }}
+                  >
+                    <span className="new-update-kind">{upd.kindLabel} -</span>
+                    <span className="new-update-title">{upd.title}</span>
+                    {upd.dateStr ? (
+                      <span className="new-update-date">({upd.dateStr})</span>
+                    ) : null}
+                  </a>
+                </span>
+              ))}
+            </span>
+          </div>
+        </div>
+      ) : null}
+
+      {combinedHomeQuizzes.length > 0 ? (
+        <section className="panel" aria-labelledby="live-quizzes-heading">
+          <h2 id="live-quizzes-heading">Practice Quizzes</h2>
+          <QuizCardsGrid
+            quizzes={combinedHomeQuizzes.slice(0, 7)}
+            quizResults={quizResults}
+            questionBookmarks={questionBookmarks}
+            onStartQuiz={onStartQuiz}
+            onStartBookmarkedQuiz={onStartBookmarkedQuiz}
+            onShareQuiz={onShareQuiz}
+            onViewLeaderboard={onViewLeaderboard}
+            showOneLiner={showQuizOneLiner}
+          />
         </section>
       ) : null}
 
-      {publishedQuizzes.length > 0 ? (
-        <section className="panel" aria-labelledby="live-quizzes-heading">
-          <h2 id="live-quizzes-heading">Practice Quizzes</h2>
-          <QuizCardsGrid quizzes={publishedQuizzes.slice(0, 6)} onStartQuiz={onStartQuiz} />
+      {sortedLatestPosts.length > 0 ? (
+        <section className="panel" aria-labelledby="latest-articles-heading">
+          <h2 id="latest-articles-heading">{t.latestArticlesTitle}</h2>
+          <PostCardsGrid
+            posts={showAllPosts ? sortedLatestPosts : sortedLatestPosts.slice(0, 7)}
+            onOpenPath={onOpenPath}
+          />
+          {sortedLatestPosts.length > 7 ? (
+            <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="btn-show-all-posts"
+                onClick={() => setShowAllPosts((prev) => !prev)}
+                style={{
+                  padding: '8px 18px',
+                  borderRadius: 999,
+                  fontSize: '0.88rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  border: '1px solid rgba(255, 255, 255, 0.32)',
+                  background: showAllPosts
+                    ? 'linear-gradient(135deg, #0f766e 0%, #0284c7 100%)'
+                    : 'linear-gradient(135deg, #2563eb 0%, #7c3aed 55%, #db2777 100%)',
+                  color: '#ffffff',
+                  boxShadow: showAllPosts
+                    ? '0 4px 12px rgba(2, 132, 199, 0.34)'
+                    : '0 4px 14px rgba(124, 58, 237, 0.34)',
+                  letterSpacing: '0.01em',
+                }}
+              >
+                {showAllPosts
+                  ? 'कम पोस्ट दिखाएं'
+                  : `सभी पोस्ट दिखाएं (${sortedLatestPosts.length})`}
+              </button>
+            </div>
+          ) : null}
         </section>
       ) : null}
 
@@ -553,7 +1338,9 @@ function Home({
       {!hasAnyLiveContent ? (
         <section className="panel">
           <p className="empty">
-            अभी कोई पोस्ट, क्विज़ या नोट्स प्रकाशित नहीं हैं। एडमिन पैनल से नई सामग्री जोड़ें।
+            {contentLoading
+              ? 'सामग्री लोड हो रही है…'
+              : 'अभी कोई पोस्ट, क्विज़ या नोट्स प्रकाशित नहीं हैं। एडमिन पैनल से नई सामग्री जोड़ें।'}
           </p>
         </section>
       ) : null}
@@ -561,147 +1348,416 @@ function Home({
   )
 }
 
-const QUIZ_FILTER_CHIPS = [
-  { id: 'history', labelHi: 'इतिहास', labelEn: 'History' },
-  { id: 'geography', labelHi: 'भूगोल', labelEn: 'Geography' },
-  { id: 'affairs', labelHi: 'Current Aff.', labelEn: 'Current Aff.' },
-  { id: 'gk', labelHi: 'GK', labelEn: 'GK' },
-]
-
-function matchesQuizCategory(quiz, filterOrCategory) {
-  if (!filterOrCategory || filterOrCategory === 'all') return true
-  const target = String(filterOrCategory).toLowerCase().trim()
-  const cat = String(quiz.category || '').toLowerCase()
-  const subj = String(quiz.subject || '').toLowerCase()
-  const title = String(quiz.title || '').toLowerCase()
-  const desc = String(quiz.description || '').toLowerCase()
-  const combined = `${cat} ${subj} ${title} ${desc}`
-
-  if (target === 'history' || target === 'इतिहास') {
-    return combined.includes('hist') || combined.includes('इतिहास')
-  }
-  if (target === 'geography' || target === 'भूगोल') {
-    return combined.includes('geo') || combined.includes('भूगोल')
-  }
-  if (target === 'gk' || target === 'सामान्य ज्ञान' || target === 'ज्ञान') {
-    return (
-      combined.includes('gk') ||
-      combined.includes('सामान्य') ||
-      combined.includes('ज्ञान') ||
-      combined.includes('general')
-    )
-  }
-  if (target === 'affairs' || target === 'current' || target === 'समसामयिकी') {
-    return (
-      combined.includes('affair') ||
-      combined.includes('समसामयिकी') ||
-      combined.includes('current')
-    )
-  }
-  return (
-    cat === target ||
-    subj === target ||
-    cat.includes(target) ||
-    subj.includes(target) ||
-    title.includes(target)
-  )
-}
-
 function SectionPage({
   t,
+  theme = 'light',
   view,
   publishedPages = [],
-  publishedPosts,
+  publishedPosts = [],
   publishedNcert = [],
   publishedPyq = [],
   publishedNotes = [],
   publishedQuizzes = [],
+  publishedPracticeSets = [],
+  publishedNcertQuizzes = [],
+  siteSettings = null,
+  quizResults = [],
+  contentLoading = false,
   onOpenPath,
+  showQuizOneLiner = true,
+  questionBookmarks = [],
   onStartQuiz,
+  onStartBookmarkedQuiz,
+  onShareQuiz,
+  onViewLeaderboard,
   onTrackDownload,
   onOpenFile,
   onHome,
+  user,
+  onSignIn,
 }) {
-  const [selectedQuizCategory, setSelectedQuizCategory] = useState('history')
+  const [selectedQuizCategory, setSelectedQuizCategory] = useState(() => {
+    try {
+      const searchStr = typeof window !== 'undefined' ? window.location.search || '' : ''
+      const h = typeof window !== 'undefined' ? window.location.hash || '' : ''
+      const qIdx = h.indexOf('?')
+      const queryStr = searchStr || (qIdx !== -1 ? h.slice(qIdx) : '')
+      if (queryStr) {
+        const params = new URLSearchParams(queryStr)
+        const f = params.get('filter')
+        if (f) return f
+      }
+    } catch {}
+    return view === 'practice' ? 'civics' : view === 'ncert' ? 'geography' : 'history'
+  })
   const [selectedNcertClass, setSelectedNcertClass] = useState('all')
   const [ncertSearch, setNcertSearch] = useState('')
+  const [quizFilterChips, setQuizFilterChips] = useState(DEFAULT_QUIZ_FILTER_CHIPS)
+  const [selectedQuizSubCategory, setSelectedQuizSubCategory] = useState(() => {
+    try {
+      const searchStr = typeof window !== 'undefined' ? window.location.search || '' : ''
+      const h = typeof window !== 'undefined' ? window.location.hash || '' : ''
+      const qIdx = h.indexOf('?')
+      const queryStr = searchStr || (qIdx !== -1 ? h.slice(qIdx) : '')
+      if (queryStr) {
+        const params = new URLSearchParams(queryStr)
+        const f = params.get('filter')
+        if (f) return getQuizSubChips(f)[0]?.id || 'all'
+      }
+    } catch {}
+    const initCat = view === 'practice' ? 'civics' : view === 'ncert' ? 'geography' : 'history'
+    return getQuizSubChips(initCat)[0]?.id || 'all'
+  })
 
-  const cmsPage = publishedPages.find(
-    (p) => String(p.slug || '').toLowerCase() === String(view || '').toLowerCase(),
+  useEffect(() => {
+    if (view !== 'quiz' && view !== 'practice' && view !== 'ncert') return undefined
+    const defaultCat = view === 'ncert' ? 'geography' : view === 'practice' ? 'civics' : 'history'
+    const chipMode = view === 'ncert' ? 'ncert' : 'quiz'
+    const fallbackChips =
+      view === 'ncert'
+        ? DEFAULT_NCERT_FILTER_CHIPS
+        : view === 'practice'
+          ? DEFAULT_PRACTICE_FILTER_CHIPS
+          : DEFAULT_QUIZ_FILTER_CHIPS
+    function syncFilterFromRoute() {
+      try {
+        const searchStr = window.location.search || ''
+        const h = window.location.hash || ''
+        const qIdx = h.indexOf('?')
+        const queryStr = searchStr || (qIdx !== -1 ? h.slice(qIdx) : '')
+        if (queryStr) {
+          const params = new URLSearchParams(queryStr)
+          const f = params.get('filter')
+          if (f) {
+            setSelectedQuizCategory(f)
+            setSelectedQuizSubCategory(getQuizSubChips(f, fallbackChips, chipMode)[0]?.id || 'all')
+            return
+          }
+        }
+        setSelectedQuizCategory(defaultCat)
+        setSelectedQuizSubCategory(getQuizSubChips(defaultCat, fallbackChips, chipMode)[0]?.id || 'all')
+      } catch {}
+    }
+    syncFilterFromRoute()
+    window.addEventListener('popstate', syncFilterFromRoute)
+    window.addEventListener('swadhyay_route_change', syncFilterFromRoute)
+    window.addEventListener('hashchange', syncFilterFromRoute)
+    return () => {
+      window.removeEventListener('popstate', syncFilterFromRoute)
+      window.removeEventListener('swadhyay_route_change', syncFilterFromRoute)
+      window.removeEventListener('hashchange', syncFilterFromRoute)
+    }
+  }, [view])
+
+  const filterChipsDocId =
+    view === 'practice'
+      ? 'practice_filter_chips'
+      : view === 'ncert'
+        ? 'ncert_filter_chips'
+        : 'quiz_filter_chips'
+  useEffect(() => {
+    return subscribeQuizFilterChips((chips) => {
+      setQuizFilterChips(chips)
+    }, filterChipsDocId)
+  }, [filterChipsDocId])
+
+  // 1. Look for a published CMS Page matching this section (preferring interactiveCard / latest updated)
+  const cmsPageMatches = publishedPages.filter(
+    (p) => (isSectionSlugMatch(p.slug, view) || isSectionSlugMatch(p.id, view)) && p.status === 'published',
   )
+  const cmsPage =
+    cmsPageMatches.sort((a, b) => {
+      const cardDiff = (b.interactiveCard?.enabled ? 1 : 0) - (a.interactiveCard?.enabled ? 1 : 0)
+      if (cardDiff !== 0) return cardDiff
+      return toMillis(b.updatedAt || b.createdAt) - toMillis(a.updatedAt || a.createdAt)
+    })[0] || null
   const cmsPageHtml = useMemo(
     () => (cmsPage ? renderMathInHtml(cmsPage.content || '') : ''),
     [cmsPage],
   )
-  const matchingPosts = publishedPosts.filter((post) => postMatchesCategory(post, view))
-  const matchingNotes = publishedNotes.filter(
-    (n) => n.category === view || String(n.subject || '').toLowerCase() === view,
+
+
+  // 2. Look for live posts matching this section (excluding hidden from dashboard)
+  const visibleSectionPosts = publishedPosts.filter(
+    (p) => !p.hideFromDashboard && p.visibility !== 'hidden' && p.visibility !== 'unlisted',
   )
+  const liveMatchingPosts = visibleSectionPosts.filter((post) => postMatchesCategory(post, view))
+  const directSectionPost = visibleSectionPosts.find(
+    (p) => isSectionSlugMatch(p.slug, view) || isSectionSlugMatch(p.id, view),
+  )
+
+  const cmsPageHasBody = Boolean(
+    cmsPage &&
+      ((cmsPage.content && cmsPage.content.replace(/<[^>]+>/g, '').trim()) ||
+        cmsPage.interactiveCard?.enabled),
+  )
+
+  const matchingPosts = liveMatchingPosts
+  const rawFeaturedArticle = directSectionPost || (matchingPosts.length === 1 ? matchingPosts[0] : null)
+  const isDuplicateOfCmsPage = Boolean(
+    cmsPageHasBody &&
+      rawFeaturedArticle &&
+      (isSectionSlugMatch(rawFeaturedArticle.slug, view) ||
+        isSectionSlugMatch(rawFeaturedArticle.id, view) ||
+        String(rawFeaturedArticle.title || '').trim().toLowerCase() ===
+          String(cmsPage.title || '').trim().toLowerCase()),
+  )
+  const featuredArticle = isDuplicateOfCmsPage ? null : rawFeaturedArticle
+  const secondaryPosts = rawFeaturedArticle
+    ? matchingPosts.filter((p) => p.id !== rawFeaturedArticle.id && p.slug !== rawFeaturedArticle.slug)
+    : matchingPosts
+
+  const matchingNotes = publishedNotes.filter(
+    (n) => postMatchesCategory(n, view) || isSectionSlugMatch(n.category, view) || isSectionSlugMatch(n.examName, view),
+  )
+  const isQuizOrPracticeView = view === 'quiz' || view === 'practice' || view === 'ncert'
+  const quizFilterMode = view === 'ncert' ? 'ncert' : 'quiz'
+  const fallbackFilterChips =
+    view === 'ncert'
+      ? DEFAULT_NCERT_FILTER_CHIPS
+      : view === 'practice'
+        ? DEFAULT_PRACTICE_FILTER_CHIPS
+        : DEFAULT_QUIZ_FILTER_CHIPS
+  const activeSubChips =
+    view === 'quiz' || view === 'ncert'
+      ? getQuizSubChips(selectedQuizCategory, quizFilterChips, quizFilterMode)
+      : []
+  const activeQuizFilter =
+    (view === 'quiz' || view === 'ncert') && selectedQuizSubCategory !== 'all'
+      ? selectedQuizSubCategory
+      : selectedQuizCategory
+  const sourceQuizList =
+    view === 'practice'
+      ? selectedQuizCategory === 'affairs' || selectedQuizCategory === 'all'
+        ? [...publishedPracticeSets, ...publishedQuizzes].filter(
+            (q, idx, arr) =>
+              q && arr.findIndex((x) => x && (x.id || x.slug) === (q.id || q.slug)) === idx,
+          )
+        : selectedQuizCategory === 'gk'
+          ? [
+              ...publishedPracticeSets,
+              ...publishedQuizzes.filter((q) => matchesQuizCategory(q, 'affairs', quizFilterChips, quizFilterMode)),
+            ].filter(
+              (q, idx, arr) =>
+                q && arr.findIndex((x) => x && (x.id || x.slug) === (q.id || q.slug)) === idx,
+            )
+          : publishedPracticeSets
+      : view === 'ncert'
+        ? publishedNcertQuizzes
+        : publishedQuizzes
   const matchingQuizzes =
-    view === 'quiz'
-      ? publishedQuizzes.filter((q) => matchesQuizCategory(q, selectedQuizCategory))
-      : publishedQuizzes.filter((q) => matchesQuizCategory(q, view))
+    isQuizOrPracticeView
+      ? sourceQuizList.filter((q) =>
+          q && matchesQuizCategory(q, activeQuizFilter, quizFilterChips, quizFilterMode),
+        )
+      : publishedQuizzes.filter((q) => q && (matchesQuizCategory(q, view, quizFilterChips) || isSectionSlugMatch(q.category, view)))
+
+  const matchingPyq =
+    view === 'pyq'
+      ? publishedPyq
+      : publishedPyq.filter(
+          (item) => isSectionSlugMatch(item?.examName, view) || isSectionSlugMatch(item?.category, view),
+        )
 
   const hasContent =
     Boolean(cmsPage) ||
-    view === 'quiz' ||
+    Boolean(featuredArticle) ||
+    matchingPosts.length > 0 ||
+    isQuizOrPracticeView ||
     view === 'ncert' ||
-    (view === 'pyq' && publishedPyq.length > 0) ||
+    matchingPyq.length > 0 ||
     matchingQuizzes.length > 0 ||
-    matchingNotes.length > 0 ||
-    matchingPosts.length > 0
+    matchingNotes.length > 0
+
+  const featuredReader = useArticleReader({
+    title: featuredArticle?.title || '',
+    html: featuredArticle?.content || '',
+    contentKey: featuredArticle?.id || featuredArticle?.slug || view,
+  })
 
   return (
     <>
-      {view === 'quiz' ? (
-        <nav aria-label="Quiz Subject Categories" className="quiz-filter-chips-nav">
-          {QUIZ_FILTER_CHIPS.map((chip) => {
-            const active = selectedQuizCategory === chip.id
-            const label =
-              t.locale === 'hi' || t.lang === 'hi' || t.nav?.home === 'होम'
-                ? chip.labelHi
-                : chip.labelEn
-            return (
-              <button
-                key={chip.id}
-                type="button"
-                onClick={() => setSelectedQuizCategory(chip.id)}
-                aria-pressed={active}
-                className={`quiz-filter-chip-btn ${active ? 'is-active' : ''}`}
-              >
-                {label}
-              </button>
+      {isQuizOrPracticeView ? (
+        <>
+          <nav
+            aria-label="Quiz Subject Categories"
+            className="quiz-filter-chips-nav"
+            style={{
+              '--filter-chip-count': view === 'ncert' ? 2 : view === 'practice' ? 4 : 3,
+            }}
+          >
+            {(view === 'ncert'
+              ? ['geography', 'history']
+              : view === 'practice'
+                ? ['civics', 'history', 'geography', 'gk']
+                : ['history', 'geography', 'gk']
             )
-          })}
-        </nav>
+              .map(
+                (id) =>
+                  (Array.isArray(quizFilterChips) ? quizFilterChips : []).find((c) => c && c.id === id) ||
+                  fallbackFilterChips.find((c) => c.id === id),
+              )
+              .filter(Boolean)
+              .map((chip) => {
+                const active = selectedQuizCategory === chip.id
+                const isHindi = t.locale === 'hi' || t.lang === 'hi' || t.nav?.home === 'होम'
+                const label = isHindi
+                  ? (chip.labelHi || chip.labelEn || chip.id)
+                  : (chip.id === 'affairs' ? 'Current Aff.' : (chip.labelEn || chip.labelHi || chip.id))
+                return (
+                  <button
+                    key={chip.id || label}
+                    type="button"
+                    onClick={() => {
+                      const nextCat = selectedQuizCategory === chip.id ? 'all' : chip.id
+                      setSelectedQuizCategory(nextCat)
+                      if (view === 'quiz' || view === 'ncert') {
+                        const nextSubs = getQuizSubChips(nextCat, quizFilterChips, quizFilterMode)
+                        setSelectedQuizSubCategory(nextSubs[0]?.id || 'all')
+                      } else {
+                        setSelectedQuizSubCategory('all')
+                      }
+                    }}
+                    aria-pressed={active}
+                    className={`quiz-filter-chip-btn quiz-chip-theme-${chip.id} ${active ? 'is-active' : ''}`}
+                  >
+                    {label}
+                  </button>
+                )
+              })}
+          </nav>
+
+          {activeSubChips.length > 0 ? (
+            <nav
+              aria-label="Quiz Sub Categories"
+              className={`quiz-subchips-nav quiz-chip-theme-${selectedQuizCategory || 'history'}`}
+              style={{
+                '--subchip-count':
+                  view === 'ncert' && activeSubChips.length > 3 ? 3 : activeSubChips.length,
+              }}
+            >
+              {activeSubChips.map((sub) => {
+                const active = selectedQuizSubCategory === sub.id
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() =>
+                      setSelectedQuizSubCategory((prev) => (prev === sub.id ? 'all' : sub.id))
+                    }
+                    aria-pressed={active}
+                    className={`quiz-subchip-btn ${active ? 'is-active' : ''}`}
+                  >
+                    {sub.labelHi}
+                  </button>
+                )
+              })}
+            </nav>
+          ) : null}
+        </>
       ) : null}
 
-      {cmsPage && view !== 'ncert' && view !== 'quiz' ? (
+      {/* Section Header if no featured article banner */}
+      {!featuredArticle && view !== 'quiz' && view !== 'practice' && view !== 'ncert' ? (
+        <header className="page-head" style={{ marginBottom: 20 }}>
+          <h1 style={{ margin: '0 0 6px' }}>
+            {t.nav?.[view] || (view === 'kvs' ? 'KVS - NVS' : view === 'emrs' ? 'EMRS' : view.toUpperCase())}
+          </h1>
+          {t.subhead?.[view] ? (
+            <p className="lede" style={{ margin: 0, color: 'var(--text-muted)' }}>
+              {t.subhead[view]}
+            </p>
+          ) : null}
+        </header>
+      ) : null}
+
+      {/* Admin-authored CMS Page Content (shown at the top when present) */}
+      {cmsPage && cmsPage.interactiveCard?.enabled && view !== 'ncert' ? (
+        <InteractiveInfoCard title={cmsPage.title} card={cmsPage.interactiveCard} />
+      ) : null}
+      {cmsPage && cmsPage.content && cmsPage.content.replace(/<[^>]+>/g, '').trim() && view !== 'ncert' ? (
         <section className="panel article-panel" style={{ marginBottom: 18 }}>
           <div
             className="article-prose"
             dangerouslySetInnerHTML={{ __html: cmsPageHtml }}
           />
-          {cmsPage.allowComments === 'allow' ? (
-            <PostCommentsSection
-              post={{ id: `page_${cmsPage.id}`, title: cmsPage.title, slug: cmsPage.slug }}
-            />
-          ) : null}
         </section>
       ) : null}
 
-      {view === 'ncert' ? (
-        <NcertExplorer
-          onOpenFile={onOpenFile}
-          onTrackDownload={onTrackDownload}
-          onHome={onHome}
-        />
+      {/* Featured Main Article for Section */}
+      {featuredArticle ? (
+        <>
+          {featuredArticle.interactiveCard?.enabled ? (
+            <InteractiveInfoCard title={featuredArticle.title} card={featuredArticle.interactiveCard} />
+          ) : null}
+          <article
+            className={`panel article-panel article-${featuredReader.viewMode}-view`}
+            ref={featuredReader.articleRef}
+            onDoubleClick={featuredReader.handleDoubleClick}
+            style={{
+              marginBottom: 24,
+              paddingTop: 14,
+              ...(featuredReader.viewMode === 'mobile'
+                ? { '--post-mobile-zoom': featuredReader.mobileZoomScale }
+                : {}),
+            }}
+          >
+          <header className="article-head" style={{ marginTop: 0 }}>
+            <div className="article-head-top-row">
+              <h1 style={{ margin: '0 0 10px', fontSize: 'clamp(1.35rem, 2.3vw, 1.85rem)', lineHeight: 1.3, flex: 1, minWidth: 0 }}>
+                {featuredArticle.title}
+              </h1>
+              {featuredReader.headerActions}
+            </div>
+            <div
+              className="article-meta-row"
+              style={{
+                color: 'var(--text-muted)',
+                fontSize: '0.86rem',
+                display: 'flex',
+                gap: 8,
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                marginBottom: 14,
+              }}
+            >
+              <span className="cms-badge is-published">{featuredArticle.category || 'विशेष अध्ययन डेस्क'}</span>
+              <span>· {formatDate(featuredArticle.publishedAt || featuredArticle.updatedAt)}</span>
+              {featuredArticle.author ? <span>· {featuredArticle.author}</span> : null}
+            </div>
+          </header>
+          {featuredArticle.featuredImage ? (
+            <div className="article-cover" style={{ margin: '14px 0', textAlign: 'center' }}>
+              <img
+                src={featuredArticle.featuredImage}
+                alt={featuredArticle.title}
+                style={{ maxWidth: '100%', maxHeight: 420, borderRadius: 10, objectFit: 'cover' }}
+              />
+            </div>
+          ) : null}
+          <UniversalPostRenderer
+            html={featuredArticle.content || ''}
+            customCss={featuredArticle.customCss || ''}
+            interactiveTool={Boolean(featuredArticle.interactiveTool)}
+            title={featuredArticle.title || 'Post content'}
+            theme={theme}
+          />
+          {featuredArticle.commentsEnabled !== false &&
+          !(cmsPage && cmsPage.allowComments === 'allow') ? (
+            <PostCommentsSection post={featuredArticle} />
+          ) : null}
+          {featuredReader.floatingBar}
+          </article>
+        </>
       ) : null}
-      {view === 'pyq' && publishedPyq.length > 0 ? (
+
+      {/* NCERT view now uses the unified Quiz/Practice-style layout above */}
+
+      {matchingPyq.length > 0 ? (
         <section className="panel">
-          <h2>Previous Year Question Papers</h2>
+          <h2>Previous Year Question Papers ({matchingPyq.length})</h2>
           <div className="list">
-            {publishedPyq.map((item) => {
+            {matchingPyq.map((item) => {
               const href = item.questionPaperUrl || item.solutionUrl || item.answerKeyUrl || ''
               return (
                 <a
@@ -747,10 +1803,42 @@ function SectionPage({
           </div>
         </section>
       ) : null}
-      {view === 'quiz' ? (
+
+      {isQuizOrPracticeView ? (
         matchingQuizzes.length > 0 ? (
           <div style={{ marginBottom: 28 }}>
-            <QuizCardsGrid quizzes={matchingQuizzes} onStartQuiz={onStartQuiz} />
+            <QuizCardsGrid
+              quizzes={matchingQuizzes}
+              quizResults={quizResults}
+              questionBookmarks={questionBookmarks}
+              onStartQuiz={onStartQuiz}
+              onStartBookmarkedQuiz={onStartBookmarkedQuiz}
+              onShareQuiz={onShareQuiz}
+              onViewLeaderboard={onViewLeaderboard}
+              showOneLiner={
+                view === 'practice'
+                  ? siteSettings?.showPracticeOneLiner !== false
+                  : view === 'ncert'
+                    ? siteSettings?.showNcertOneLiner !== false
+                    : showQuizOneLiner
+              }
+              isPracticePage={view === 'quiz' || view === 'practice' || view === 'ncert'}
+              siteSettings={siteSettings}
+            />
+          </div>
+        ) : contentLoading ? (
+          <div
+            style={{
+              textAlign: 'center',
+              padding: '60px 20px',
+              background: 'var(--card-bg, #ffffff)',
+              borderRadius: 16,
+              border: '1px solid var(--border, #e2e8f0)',
+              color: 'var(--text-muted, #64748b)',
+            }}
+          >
+            <div className="skeleton-line" style={{ width: '40%', height: 24, margin: '0 auto 12px', borderRadius: 4 }} />
+            <p style={{ margin: 0, fontSize: '0.95rem' }}>क्विज़ लोड हो रही हैं...</p>
           </div>
         ) : (
           <div
@@ -763,17 +1851,31 @@ function SectionPage({
               color: 'var(--text-muted, #64748b)',
             }}
           >
-            <p style={{ margin: 0, fontSize: '1rem', fontWeight: 500 }}>
+            <p style={{ margin: '0 0 14px', fontSize: '1rem', fontWeight: 500 }}>
               इस श्रेणी में अभी कोई क्विज़ उपलब्ध नहीं है।
             </p>
+            {selectedQuizCategory !== 'all' ? (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  setSelectedQuizCategory('all')
+                  setSelectedQuizSubCategory('all')
+                }}
+                style={{ padding: '8px 20px', fontSize: '0.9rem', borderRadius: 8, cursor: 'pointer' }}
+              >
+                सभी उपलब्ध क्विज़ देखें ({publishedQuizzes.length})
+              </button>
+            ) : null}
           </div>
         )
       ) : matchingQuizzes.length > 0 ? (
         <section className="panel">
           <h2>Practice Quizzes ({matchingQuizzes.length})</h2>
-          <QuizCardsGrid quizzes={matchingQuizzes} onStartQuiz={onStartQuiz} />
+          <QuizCardsGrid quizzes={matchingQuizzes} quizResults={quizResults} questionBookmarks={questionBookmarks} onStartQuiz={onStartQuiz} onStartBookmarkedQuiz={onStartBookmarkedQuiz} onShareQuiz={onShareQuiz} onViewLeaderboard={onViewLeaderboard} showOneLiner={showQuizOneLiner} />
         </section>
       ) : null}
+
       {matchingNotes.length > 0 ? (
         <section className="panel">
           <h2>Study Notes</h2>
@@ -784,16 +1886,109 @@ function SectionPage({
           />
         </section>
       ) : null}
-      {matchingPosts.length > 0 ? (
+
+      {/* Related / Matching Articles */}
+      {secondaryPosts.length > 0 ? (
         <section className="panel">
-          <h2>{t.latestArticlesTitle}</h2>
-          <PostCardsGrid posts={matchingPosts} onOpenPath={onOpenPath} />
+          <h2>
+            {featuredArticle
+              ? `${t.latestArticlesTitle || 'संबंधित अध्ययन लेख'} (${secondaryPosts.length})`
+              : t.latestArticlesTitle}
+          </h2>
+          <PostCardsGrid posts={secondaryPosts} onOpenPath={onOpenPath} />
         </section>
       ) : null}
+
       {!hasContent ? (
-        <section className="panel">
-          <p className="empty">इस सेक्शन में अभी कोई सामग्री प्रकाशित नहीं है।</p>
-        </section>
+        view === 'kvs' ? (
+          <>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16, margin: '16px 0 24px' }}>
+              <div className="panel" style={{ padding: 20, borderRadius: 12 }}>
+                <h3 style={{ margin: '0 0 8px', fontSize: '1.05rem', color: 'var(--text-main)' }}>
+                  {t.kvs1Title || 'पाठ्यक्रम की झलक'}
+                </h3>
+                <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0, lineHeight: 1.5 }}>
+                  {t.kvs1Text || 'शिक्षण और गैर-शिक्षण विषय एक नज़र में।'}
+                </p>
+              </div>
+              <div className="panel" style={{ padding: 20, borderRadius: 12 }}>
+                <h3 style={{ margin: '0 0 8px', fontSize: '1.05rem', color: 'var(--text-main)' }}>
+                  {t.kvs2Title || 'विषय अभ्यास'}
+                </h3>
+                <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0, lineHeight: 1.5 }}>
+                  {t.kvs2Text || 'छोटे सेट, जिन्हें एक बैठक में पूरा किया जा सके।'}
+                </p>
+              </div>
+              <div className="panel" style={{ padding: 20, borderRadius: 12 }}>
+                <h3 style={{ margin: '0 0 8px', fontSize: '1.05rem', color: 'var(--text-main)' }}>
+                  {t.kvs3Title || 'नमूना प्रश्नपत्र'}
+                </h3>
+                <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0, lineHeight: 1.5 }}>
+                  {t.kvs3Text || 'वास्तविक परीक्षा की संरचना पर आधारित प्रश्नपत्र।'}
+                </p>
+              </div>
+            </div>
+            <div style={{ textAlign: 'center', margin: '16px 0 28px' }}>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => onOpenPath('/quiz')}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '11px 26px',
+                  fontSize: '0.95rem',
+                  fontWeight: 600,
+                  borderRadius: 8,
+                  cursor: 'pointer',
+                  background: '#16a34a',
+                  color: '#ffffff',
+                  border: 'none',
+                }}
+              >
+                <span>सभी उपलब्ध लाइव क्विज़ हल करें ({publishedQuizzes.length || 8} क्विज़)</span>
+                <span aria-hidden="true">→</span>
+              </button>
+            </div>
+          </>
+        ) : view === 'emrs' ? (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16, margin: '16px 0 24px' }}>
+            <div className="panel" style={{ padding: 20, borderRadius: 12 }}>
+              <h3 style={{ margin: '0 0 8px', fontSize: '1.05rem', color: 'var(--text-main)' }}>
+                {t.emrs1Title || 'सामान्य जानकारी'}
+              </h3>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0, lineHeight: 1.5 }}>
+                {t.emrs1Text || 'इतिहास, राजनीति और दैनिक विज्ञान के संक्षिप्त नोट्स।'}
+              </p>
+            </div>
+            <div className="panel" style={{ padding: 20, borderRadius: 12 }}>
+              <h3 style={{ margin: '0 0 8px', fontSize: '1.05rem', color: 'var(--text-main)' }}>
+                {t.emrs2Title || 'शिक्षण अभिरुचि'}
+              </h3>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0, lineHeight: 1.5 }}>
+                {t.emrs2Text || 'कक्षा की स्थितियाँ और हर उत्तर के पीछे का सिद्धांत।'}
+              </p>
+            </div>
+            <div className="panel" style={{ padding: 20, borderRadius: 12 }}>
+              <h3 style={{ margin: '0 0 8px', fontSize: '1.05rem', color: 'var(--text-main)' }}>
+                {t.emrs3Title || 'भाषा अभ्यास'}
+              </h3>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0, lineHeight: 1.5 }}>
+                {t.emrs3Text || 'भाषा खंड के लिए हिंदी और अंग्रेज़ी प्रयोग के अभ्यास।'}
+              </p>
+            </div>
+          </div>
+        ) : (
+          <section className="panel">
+            <p className="empty">इस सेक्शन में अभी कोई सामग्री प्रकाशित नहीं है।</p>
+          </section>
+        )
+      ) : null}
+      {cmsPage && cmsPage.allowComments === 'allow' && view !== 'ncert' ? (
+        <PostCommentsSection
+          post={{ id: `page_${cmsPage.id}`, title: cmsPage.title, slug: cmsPage.slug }}
+        />
       ) : null}
     </>
   )
@@ -802,15 +1997,73 @@ function SectionPage({
 function CategoryPage({
   t,
   slug,
-  publishedPosts,
+  dynamicCategories = [],
+  publishedPosts = [],
   onOpenPath,
+  showQuizOneLiner = true,
+  user,
+  onSignIn,
 }) {
-  const matchingPosts = publishedPosts.filter((post) => postMatchesCategory(post, slug))
+  const currentCategory = dynamicCategories?.find(
+    (c) => c.slug === slug || c.id === slug,
+  )
+  const customTargetUrl = (currentCategory?.targetUrl || currentCategory?.url || '').trim()
+
+  useEffect(() => {
+    if (!customTargetUrl) return
+    if (/^https?:\/\//i.test(customTargetUrl)) {
+      window.location.href = customTargetUrl
+    } else if (onOpenPath) {
+      onOpenPath(customTargetUrl)
+    } else {
+      navigateToPath(customTargetUrl)
+    }
+  }, [customTargetUrl, onOpenPath])
+
+  if (customTargetUrl) {
+    return (
+      <section className="panel" style={{ paddingTop: 24, textAlign: 'center' }}>
+        <p style={{ fontSize: '1rem', color: 'var(--text-muted)' }}>
+          यह श्रेणी एक कस्टम लिंक से जुड़ी है:
+        </p>
+        <p style={{ margin: '14px 0' }}>
+          <a
+            href={customTargetUrl}
+            target={/^https?:\/\//i.test(customTargetUrl) ? '_blank' : '_self'}
+            rel="noopener noreferrer"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '10px 20px',
+              background: '#b71c1c',
+              color: '#ffffff',
+              borderRadius: 8,
+              fontWeight: 600,
+              textDecoration: 'none',
+            }}
+          >
+            <span>🔗</span>
+            <span>{currentCategory?.name || 'लिंक पर जाएँ'}</span>
+          </a>
+        </p>
+      </section>
+    )
+  }
+
+
+  const matchingPosts = publishedPosts.filter(
+    (post) =>
+      !post.hideFromDashboard &&
+      post.visibility !== 'hidden' &&
+      post.visibility !== 'unlisted' &&
+      postMatchesCategory(post, slug),
+  )
 
   return (
     <section className="panel" style={{ paddingTop: 8 }}>
       {matchingPosts.length === 0 ? (
-        <p className="empty">{t.noCategoryPosts}</p>
+        <p className="empty">{t.noCategoryPosts || 'इस श्रेणी में अभी कोई सामग्री प्रकाशित नहीं है।'}</p>
       ) : (
         <PostCardsGrid posts={matchingPosts} onOpenPath={onOpenPath} />
       )}
@@ -818,18 +2071,92 @@ function CategoryPage({
   )
 }
 
+function resolveInternalPath(rawHref) {
+  if (!rawHref) return null
+  const href = String(rawHref).trim()
+  if (!href || href.startsWith('javascript:') || href.startsWith('mailto:') || href.startsWith('tel:')) {
+    return null
+  }
+  if (href.startsWith('#/')) {
+    return href.slice(1)
+  }
+  if (href.startsWith('#') && href.length > 1) {
+    return `/${href.slice(1).replace(/^\/+/, '')}`
+  }
+  if (href.startsWith('/')) {
+    return href
+  }
+  try {
+    const parsed = new URL(href, window.location.href)
+    if (parsed.origin === window.location.origin) {
+      if (parsed.hash) {
+        return parsed.hash.replace(/^#\/?/, '/')
+      }
+      return parsed.pathname || '/'
+    }
+  } catch {
+    /* not a valid URL */
+  }
+  return null
+}
+
 function PostDetailView({
   t,
   slug,
-  publishedPosts,
+  publishedPosts = [],
   publishedPages = [],
+  contentLoading = false,
   onHome,
   isBookmarked,
   onToggleBookmark,
   onOpenFile,
+  onOpenPath,
+  showQuizOneLiner = true,
+  user,
+  onSignIn,
+  theme,
 }) {
-  const post = publishedPosts.find((p) => p.slug === slug || p.id === slug)
-  const fallbackPage = !post && publishedPages ? publishedPages.find((p) => p.slug === slug || p.id === slug) : null
+  const [directPost, setDirectPost] = useState(null)
+  const [fetchingDirect, setFetchingDirect] = useState(false)
+
+  const post =
+    directPost ||
+    publishedPosts.find((p) => p.slug === slug || p.id === slug)
+  const fallbackPage = !post && publishedPages ? publishedPages.find((p) => (p.slug === slug || p.id === slug) && p.status === 'published') : null
+
+  const postReader = useArticleReader({
+    title: post?.title || '',
+    html: post?.content || '',
+    contentKey: post?.id || slug,
+  })
+
+  useEffect(() => {
+    if (!post && !fallbackPage && (slug === 'kvs-nvs' || slug === 'kvs' || slug === 'emrs' || slug === 'upessc')) {
+      const targetHash = slug === 'emrs' ? '/emrs' : slug === 'upessc' ? '/upessc' : '/kvs-nvs'
+      if (onOpenPath) {
+        onOpenPath(targetHash)
+      } else {
+        navigateToPath(targetHash, { replace: true })
+      }
+    }
+  }, [post, fallbackPage, slug, onOpenPath])
+
+  useEffect(() => {
+    if (post) return
+    let active = true
+    setFetchingDirect(true)
+    getPublishedPostBySlugOrId(slug)
+      .then((res) => {
+        if (active && res) setDirectPost(res)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setFetchingDirect(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [slug, post])
 
   useEffect(() => {
     if (!post?.id) return
@@ -841,18 +2168,40 @@ function PostDetailView({
     })
   }, [post?.id, post?.title, post?.slug, post?.category, post?.categories])
 
+  if (!post && !fallbackPage && (slug === 'kvs-nvs' || slug === 'kvs' || slug === 'emrs' || slug === 'upessc')) {
+    return null
+  }
+
+
   if (!post && fallbackPage) {
     return (
       <PageDetailView
         t={t}
         slug={slug}
         publishedPages={publishedPages}
+        contentLoading={contentLoading}
         onHome={onHome}
+        onOpenPath={onOpenPath}
+        user={user}
+        onSignIn={onSignIn}
       />
     )
   }
 
   if (!post) {
+    if (contentLoading || fetchingDirect) {
+      return (
+        <article className="panel article-panel" style={{ padding: '48px 24px', textAlign: 'center' }}>
+          <div className="skeleton-line" style={{ width: '50%', height: 26, margin: '0 auto 16px', borderRadius: 4 }} />
+          <div className="skeleton-line" style={{ width: '85%', height: 16, margin: '0 auto 10px', borderRadius: 4 }} />
+          <div className="skeleton-line" style={{ width: '70%', height: 16, margin: '0 auto 24px', borderRadius: 4 }} />
+          <p style={{ color: 'var(--text-muted, #64748b)', fontSize: '0.95rem' }}>
+            {t.loading || 'सामग्री लोड हो रही है…'}
+          </p>
+        </article>
+      )
+    }
+
     return (
       <header className="page-head">
         <h1>{t.notFoundTitle}</h1>
@@ -866,12 +2215,26 @@ function PostDetailView({
 
   const cats = Array.isArray(post.categories) ? post.categories : []
   const tags = Array.isArray(post.tags) ? post.tags : []
-  const saved = isBookmarked(post.id, 'post')
+  const saved = isBookmarked ? isBookmarked(post.id, 'post') : false
 
   return (
-    <article className="panel article-panel" style={{ paddingTop: 10 }}>
+    <article
+      className={`panel article-panel article-${postReader.viewMode}-view`}
+      ref={postReader.articleRef}
+      onDoubleClick={postReader.handleDoubleClick}
+      style={
+        postReader.viewMode === 'mobile'
+          ? { '--post-mobile-zoom': postReader.mobileZoomScale }
+          : undefined
+      }
+    >
       <header className="article-head" style={{ marginTop: 0 }}>
-        <h1 style={{ margin: '0 0 8px', fontSize: 'clamp(1.3rem, 2.3vw, 1.85rem)' }}>{post.title}</h1>
+        <div className="article-head-top-row">
+          <h1 style={{ margin: '0 0 8px', fontSize: 'clamp(1.3rem, 2.3vw, 1.85rem)', flex: 1, minWidth: 0 }}>
+            {post.title}
+          </h1>
+          {postReader.headerActions}
+        </div>
         {(post.showAuthor && post.author) || post.showDate !== false ? (
           <p className="article-meta">
             {post.showAuthor && post.author ? <span>{post.author}</span> : null}
@@ -884,7 +2247,7 @@ function PostDetailView({
           <div className="article-tags">
             {cats.map((c) => (
               <span key={c} className="index-pill">
-                {c}
+                {formatCategoryLabel(c)}
               </span>
             ))}
             {tags.map((tag) => (
@@ -902,16 +2265,27 @@ function PostDetailView({
         onClick={(e) => {
           const link = e.target.closest('a')
           if (!link) return
-          const href = link.getAttribute('href') || ''
-          const isPdfOrDownload = /\.pdf($|\?)/i.test(href) || link.hasAttribute('download')
+          const rawHref = link.getAttribute('href') || ''
+          const isPdfOrDownload = /\.pdf($|\?)/i.test(rawHref) || link.hasAttribute('download')
           if (isPdfOrDownload && onOpenFile) {
             onOpenFile(e, {
-              href,
+              href: rawHref,
               id: `post_link_${post.id}`,
               type: 'pdf',
               title: link.textContent?.trim() || post.title || 'PDF Document',
               category: cats[0] || post.category || 'general',
             })
+            return
+          }
+
+          if (link.target === '_blank' || e.ctrlKey || e.metaKey || e.shiftKey) {
+            return
+          }
+
+          const internalPath = resolveInternalPath(rawHref)
+          if (internalPath && onOpenPath) {
+            e.preventDefault()
+            onOpenPath(internalPath)
           }
         }}
       >
@@ -920,21 +2294,93 @@ function PostDetailView({
           customCss={post.customCss || ''}
           interactiveTool={Boolean(post.interactiveTool)}
           title={post.title || 'Post content'}
+          theme={theme}
         />
       </div>
+      <InteractiveInfoCard title={post.title} card={post.interactiveCard} />
       <PostCommentsSection post={post} />
+      {postReader.floatingBar}
     </article>
   )
 }
 
-function PageDetailView({ t, slug, publishedPages, onHome }) {
-  const page = publishedPages.find((p) => p.slug === slug || p.id === slug)
+function PageDetailView({
+  t,
+  slug,
+  publishedPages = [],
+  contentLoading = false,
+  onHome,
+  onOpenPath,
+  showQuizOneLiner = true,
+  user,
+  onSignIn,
+}) {
+  const normalizedSlug = String(slug || '').trim().toLowerCase()
+  const pageMatches = publishedPages.filter(
+    (p) =>
+      p &&
+      p.status === 'published' &&
+      (String(p.slug || '').trim().toLowerCase() === normalizedSlug ||
+        String(p.id || '').trim().toLowerCase() === normalizedSlug),
+  )
+  const page =
+    pageMatches.sort((a, b) => {
+      const cardDiff = (b.interactiveCard?.enabled ? 1 : 0) - (a.interactiveCard?.enabled ? 1 : 0)
+      if (cardDiff !== 0) return cardDiff
+      return toMillis(b.updatedAt || b.createdAt) - toMillis(a.updatedAt || a.createdAt)
+    })[0] || null
+
   const renderedHtml = useMemo(
     () => (page ? renderMathInHtml(page.content || '') : ''),
     [page],
   )
 
+  const pageReader = useArticleReader({
+    title: page?.title || '',
+    html: page?.content || '',
+    contentKey: page?.id || slug,
+  })
+
+  useEffect(() => {
+    if (!page?.id) return
+    trackAnalyticsEvent({
+      eventType: 'content_view',
+      targetId: page.id,
+      targetTitle: page.title || page.slug || '',
+      category: 'page',
+      uid: user?.uid || '',
+    })
+  }, [page?.id, page?.title, page?.slug, user?.uid])
+
+  useEffect(() => {
+    if (!page && (slug === 'kvs-nvs' || slug === 'kvs' || slug === 'emrs' || slug === 'upessc')) {
+      const targetHash = slug === 'emrs' ? '/emrs' : slug === 'upessc' ? '/upessc' : '/kvs-nvs'
+      if (onOpenPath) {
+        onOpenPath(targetHash)
+      } else {
+        navigateToPath(targetHash, { replace: true })
+      }
+    }
+  }, [page, slug, onOpenPath])
+
+  if (!page && (slug === 'kvs-nvs' || slug === 'kvs' || slug === 'emrs' || slug === 'upessc')) {
+    return null
+  }
+
+
   if (!page) {
+    if (contentLoading) {
+      return (
+        <article className="panel article-panel" style={{ padding: '48px 24px', textAlign: 'center' }}>
+          <div className="skeleton-line" style={{ width: '40%', height: 26, margin: '0 auto 16px', borderRadius: 4 }} />
+          <div className="skeleton-line" style={{ width: '80%', height: 16, margin: '0 auto 10px', borderRadius: 4 }} />
+          <p style={{ color: 'var(--text-muted, #64748b)', fontSize: '0.95rem' }}>
+            {t.loading || 'सामग्री लोड हो रही है…'}
+          </p>
+        </article>
+      )
+    }
+
     return (
       <header className="page-head">
         <h1>{t.notFoundTitle}</h1>
@@ -946,64 +2392,82 @@ function PageDetailView({ t, slug, publishedPages, onHome }) {
     )
   }
 
+  const hasPageHtml = Boolean(page.content && page.content.replace(/<[^>]+>/g, '').trim())
+
   return (
-    <article className="panel article-panel" style={{ paddingTop: 10 }}>
-      <header className="article-head" style={{ marginTop: 0 }}>
-        <h1 style={{ margin: '0 0 8px', fontSize: 'clamp(1.3rem, 2.3vw, 1.85rem)' }}>{page.title}</h1>
-      </header>
-      <div
-        className="article-prose"
-        dangerouslySetInnerHTML={{ __html: renderedHtml }}
-      />
+    <>
+      {page.interactiveCard?.enabled ? (
+        <InteractiveInfoCard title={page.title} card={page.interactiveCard} />
+      ) : null}
+      {(hasPageHtml || !page.interactiveCard?.enabled) ? (
+        <article
+          className={`panel article-panel article-${pageReader.viewMode}-view`}
+          ref={pageReader.articleRef}
+          onDoubleClick={pageReader.handleDoubleClick}
+          style={{
+            paddingTop: 10,
+            ...(pageReader.viewMode === 'mobile'
+              ? { '--post-mobile-zoom': pageReader.mobileZoomScale }
+              : {}),
+          }}
+        >
+          {!page.interactiveCard?.enabled ? (
+            <header className="article-head" style={{ marginTop: 0 }}>
+              <div className="article-head-top-row">
+                <h1 style={{ margin: '0 0 8px', fontSize: 'clamp(1.3rem, 2.3vw, 1.85rem)', flex: 1, minWidth: 0 }}>
+                  {page.title}
+                </h1>
+                {pageReader.headerActions}
+              </div>
+            </header>
+          ) : null}
+          {hasPageHtml ? (
+            <div
+              className="article-prose"
+              dangerouslySetInnerHTML={{ __html: renderedHtml }}
+              onClick={(e) => {
+                const link = e.target.closest('a')
+                if (!link) return
+                const rawHref = link.getAttribute('href') || ''
+                if (link.target === '_blank' || e.ctrlKey || e.metaKey || e.shiftKey) {
+                  return
+                }
+                const internalPath = resolveInternalPath(rawHref)
+                if (internalPath && onOpenPath) {
+                  e.preventDefault()
+                  onOpenPath(internalPath)
+                }
+              }}
+            />
+          ) : null}
+          {pageReader.floatingBar}
+        </article>
+      ) : null}
       {page.allowComments === 'allow' ? (
         <PostCommentsSection
           post={{ id: `page_${page.id}`, title: page.title, slug: page.slug }}
         />
       ) : null}
-    </article>
+    </>
   )
 }
 
-function SignInRequiredPanel({ message, onSignIn, title = 'लॉगिन आवश्यक है' }) {
-  return (
-    <section className="panel" style={{ textAlign: 'center', padding: '36px 20px' }}>
-      <div style={{ marginBottom: 14 }}>
-        <span
-          className="tone tone-amber"
-          style={{
-            width: 48,
-            height: 48,
-            borderRadius: '50%',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            margin: '0 auto',
-          }}
-        >
-          <Icon name="lock" size={24} />
-        </span>
-      </div>
-      <h2 style={{ fontSize: '1.25rem', margin: '0 0 8px' }}>{title}</h2>
-      <p className="lede" style={{ marginBottom: 18, maxWidth: 460, marginInline: 'auto' }}>
-        {message}
-      </p>
-      <button
-        type="button"
-        className="auth-btn"
-        style={{ height: 42, padding: '0 20px', fontSize: '0.94rem' }}
-        onClick={onSignIn}
-      >
-        <Icon name="login" size={17} />
-        <span>Google से लॉगिन करें</span>
-      </button>
-    </section>
-  )
-}
 
-function Profile({ t, user, profile, quizResults = [], onSignIn }) {
+function Profile({ t, user, profile, quizResults = [], onSignIn, onProfileUpdated }) {
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveMsg, setSaveMsg] = useState('')
+  const [studentCode, setStudentCode] = useState(() => getOrCreateStudentCode())
+  const [customCodeInput, setCustomCodeInput] = useState('')
+  const [customCodeBusy, setCustomCodeBusy] = useState(false)
+  const [customCodeStatus, setCustomCodeStatus] = useState(null)
+  const [showRestoreBox, setShowRestoreBox] = useState(false)
+  const [codeInput, setCodeInput] = useState('')
+  const [codeMsg, setCodeMsg] = useState('')
+  const [guestNameInput, setGuestNameInput] = useState(() => getStoredStudentName())
+  const [guestProfile, setGuestProfile] = useState(() => readLocalGuestProfile())
+  const [guestSaveBusy, setGuestSaveBusy] = useState(false)
+  const [guestSaveStatus, setGuestSaveStatus] = useState('')
   const [form, setForm] = useState(() => ({
     displayName: profile?.displayName || user?.displayName || '',
     studyClass: profile?.studyClass || '',
@@ -1012,12 +2476,384 @@ function Profile({ t, user, profile, quizResults = [], onSignIn }) {
     bio: profile?.bio || '',
   }))
 
+  useEffect(() => {
+    const syncIdentity = () => {
+      setStudentCode(getOrCreateStudentCode())
+      const storedName = getStoredStudentName()
+      if (storedName) setGuestNameInput(storedName)
+    }
+    window.addEventListener('swadhyay_student_code_changed', syncIdentity)
+    window.addEventListener('swadhyay_student_name_changed', syncIdentity)
+    return () => {
+      window.removeEventListener('swadhyay_student_code_changed', syncIdentity)
+      window.removeEventListener('swadhyay_student_name_changed', syncIdentity)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (user || codeInput.length !== 6) return undefined
+    let active = true
+    lookupStudentRecordById(codeInput)
+      .then(({ exists, name: foundName }) => {
+        if (!active) return
+        if (foundName) {
+          setGuestNameInput(foundName)
+          setCodeMsg(`इस Unique ID से जुड़ा नाम मिला: ${foundName}`)
+        } else if (exists) {
+          setCodeMsg('यह Unique ID डेटाबेस में मौजूद है (नाम अभी सेट नहीं है)')
+        } else {
+          setCodeMsg('इस Unique ID पर कोई पुराना रिकॉर्ड नहीं मिला (नई ID के रूप में उपयोग होगी)')
+        }
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [codeInput, user])
+
   if (!user) {
     return (
-      <SignInRequiredPanel
-        message="अपनी प्रोफ़ाइल देखने और अपडेट करने के लिए लॉगिन करें।"
-        onSignIn={onSignIn}
-      />
+      <section className="panel" style={{ maxWidth: 520, margin: '24px auto', padding: '32px 24px', borderRadius: 16 }}>
+        <h2 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: 8 }}>विद्यार्थी प्रोफ़ाइल (Student Profile)</h2>
+        <p style={{ color: 'var(--text-muted, #64748b)', fontSize: '0.9rem', lineHeight: 1.55, marginBottom: 18 }}>
+          इस समय आपकी Unique ID <strong>{studentCode}</strong> है, आप इसकी जगह अपनी इच्छा से 6 या 8 अंकों का कोई अन्य नंबर भी अंकित कर सकते हैं। इस आईडी की मदद से आप नए डिवाइस/ब्राउज़र पर स्वाध्याय की रैंक, बुकमार्क, प्रोग्रेस रिपोर्ट, डाउनलोड आदि को एक्सेस कर सकते हैं।
+        </p>
+
+        <div
+          style={{
+            marginBottom: 18,
+            padding: '12px 14px',
+            borderRadius: 10,
+            border: '1px solid var(--border, #cbd5e1)',
+            background: 'var(--bg-soft, rgba(37, 99, 235, 0.08))',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <div>
+              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted, #64748b)', fontWeight: 600 }}>
+                आपकी 6-अंकीय Unique ID
+              </div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 800, letterSpacing: '1.5px', marginTop: 2 }}>
+                {studentCode}
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  try {
+                    navigator.clipboard?.writeText(studentCode)
+                    setCodeMsg('Unique ID कॉपी हो गई!')
+                    setTimeout(() => setCodeMsg(''), 2000)
+                  } catch {}
+                }}
+              >
+                कॉपी करें
+              </button>
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  const next = !showRestoreBox
+                  setShowRestoreBox(next)
+                  setCodeMsg('')
+                  setCustomCodeStatus(null)
+                  if (next) {
+                    setCustomCodeInput('')
+                    setCodeInput('')
+                    setGuestNameInput('')
+                    setGuestProfile({ studyClass: '', targetExam: '', phone: '', bio: '' })
+                    setGuestSaveStatus('')
+                  }
+                }}
+              >
+                {showRestoreBox ? 'नई ID बनाएँ' : 'पुरानी ID वापस लाएँ'}
+              </button>
+            </div>
+          </div>
+          <p style={{ margin: '6px 0 10px', fontSize: '0.78rem', color: 'var(--text-muted, #64748b)' }}>
+            {showRestoreBox
+              ? 'अपनी पुरानी 6 या 8 अंकों की Unique ID डालकर अपना पुराना नाम, प्रोफ़ाइल, बुकमार्क और प्रोग्रेस वापस लाएँ।'
+              : 'इस Unique ID को संभाल कर रखें। आप अपनी इच्छा से कोई भी 6 या 8 अंकों की नई Unique ID भी सेट कर सकते हैं।'}
+          </p>
+
+          {!showRestoreBox ? (
+            <>
+              <form
+                style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}
+                onSubmit={async (e) => {
+              e.preventDefault()
+              const clean = customCodeInput.replace(/\D/g, '').slice(0, 8)
+              if (!/^(?:\d{6}|\d{8})$/.test(clean)) {
+                setCustomCodeStatus({
+                  type: 'error',
+                  text: 'कृपया ठीक 6 या 8 अंकों की Unique ID दर्ज करें।',
+                })
+                return
+              }
+              if (clean === studentCode) {
+                setCustomCodeStatus({
+                  type: 'success',
+                  text: `यह (${clean}) पहले से आपकी वर्तमान Unique ID है।`,
+                })
+                return
+              }
+              setCustomCodeBusy(true)
+              setCustomCodeStatus(null)
+              try {
+                const taken = await isStudentCodeTaken(clean)
+                if (taken) {
+                  setCustomCodeStatus({
+                    type: 'error',
+                    text: 'कृपया अन्य नंबर फीड करें, यह आईडी अन्य यूजर को पहले से ही आवंटित की जा चुकी है।',
+                  })
+                  return
+                }
+                const saved = saveStudentCode(clean)
+                if (saved) {
+                  await claimStudentCode(saved, guestNameInput)
+                  await Promise.all([
+                    syncBookmarksForStudentCode(saved, { clearIfEmpty: true }).catch(() => null),
+                    syncDownloadsForStudentCode(saved, { clearIfEmpty: true }).catch(() => null),
+                  ])
+                  setStudentCode(saved)
+                  setCustomCodeInput('')
+                  setCustomCodeStatus({
+                    type: 'success',
+                    text: `आपकी नई Unique ID ${saved} सफलतापूर्वक सेव हो गई है!`,
+                  })
+                  if (typeof onProfileUpdated === 'function') onProfileUpdated()
+                }
+              } catch {
+                setCustomCodeStatus({
+                  type: 'error',
+                  text: 'Unique ID जाँचने में समस्या आई। कृपया पुनः प्रयास करें।',
+                })
+              } finally {
+                setCustomCodeBusy(false)
+              }
+            }}
+          >
+            <input
+              type="text"
+              inputMode="numeric"
+              value={customCodeInput}
+              onChange={(e) => {
+                setCustomCodeInput(e.target.value.replace(/\D/g, '').slice(0, 8))
+                if (customCodeStatus) setCustomCodeStatus(null)
+              }}
+              placeholder="अपनी इच्छा से 6 या 8 अंकों का नंबर फीड करें"
+              maxLength={8}
+              disabled={customCodeBusy}
+              style={{
+                flex: 1,
+                minWidth: 210,
+                padding: '7px 10px',
+                borderRadius: 8,
+                border: '1px solid var(--border, #cbd5e1)',
+                background: 'var(--surface, #fff)',
+                color: 'var(--text, #0f172a)',
+                fontSize: '0.86rem',
+              }}
+            />
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={customCodeBusy}
+              style={{
+                padding: '7px 16px',
+                borderRadius: 8,
+                fontSize: '0.85rem',
+                fontWeight: 700,
+                cursor: customCodeBusy ? 'not-allowed' : 'pointer',
+              }}
+            >
+              {customCodeBusy ? 'जाँच हो रही है...' : 'सेव करें'}
+            </button>
+          </form>
+
+          {customCodeStatus ? (
+            <p
+              role="status"
+              style={{
+                margin: '6px 0 0',
+                fontSize: '0.82rem',
+                color: customCodeStatus.type === 'error' ? '#dc2626' : '#16a34a',
+                fontWeight: 600,
+              }}
+            >
+              {customCodeStatus.text}
+            </p>
+          ) : null}
+            </>
+          ) : (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={codeInput}
+                onChange={(e) => setCodeInput(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                placeholder="पुरानी 6 या 8 अंकों की Unique ID डालें"
+                maxLength={8}
+                style={{
+                  flex: 1,
+                  minWidth: 160,
+                  padding: '7px 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--border, #cbd5e1)',
+                  background: 'var(--surface, #fff)',
+                  color: 'var(--text, #0f172a)',
+                  fontSize: '0.86rem',
+                }}
+              />
+              <button
+                type="button"
+                className="text-button"
+                onClick={async () => {
+                  const saved = saveStudentCode(codeInput)
+                  if (saved) {
+                    setStudentCode(saved)
+                    setCodeInput('')
+                    const [foundName, restoredProfile] = await Promise.all([
+                      lookupStudentNameById(saved).catch(() => ''),
+                      syncGuestProfileForStudentCode(saved, { clearIfEmpty: true }).catch(() => null),
+                      syncBookmarksForStudentCode(saved, { clearIfEmpty: true }).catch(() => null),
+                      syncDownloadsForStudentCode(saved, { clearIfEmpty: true }).catch(() => null),
+                    ])
+                    if (restoredProfile) {
+                      setGuestProfile({
+                        studyClass: restoredProfile.studyClass || '',
+                        targetExam: restoredProfile.targetExam || '',
+                        phone: restoredProfile.phone || '',
+                        bio: restoredProfile.bio || '',
+                      })
+                      if (!foundName && restoredProfile.displayName) {
+                        saveStudentName(restoredProfile.displayName)
+                        setGuestNameInput(restoredProfile.displayName)
+                      }
+                    }
+                    if (foundName) {
+                      saveStudentName(foundName)
+                      setGuestNameInput(foundName)
+                      setCodeMsg(`Unique ID ${saved} लागू हो गई! जुड़ा नाम: ${foundName}`)
+                    } else {
+                      setCodeMsg(`Unique ID ${saved} लागू हो गई!`)
+                    }
+                    if (typeof onProfileUpdated === 'function') onProfileUpdated()
+                  } else {
+                    setCodeMsg('कृपया सही 6-अंकीय Unique ID डालें')
+                  }
+                }}
+              >
+                लागू करें
+              </button>
+            </div>
+          )}
+
+          {codeMsg ? (
+            <p style={{ margin: '6px 0 0', fontSize: '0.8rem', color: '#16a34a', fontWeight: 600 }}>
+              {codeMsg}
+            </p>
+          ) : null}
+        </div>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault()
+            const n = guestNameInput.trim()
+            if (!n) return
+            setGuestSaveBusy(true)
+            setGuestSaveStatus('')
+            try {
+              saveStudentName(n)
+              await saveGuestProfileByCode(studentCode, {
+                displayName: n,
+                ...guestProfile,
+              })
+              setGuestSaveStatus('प्रोफ़ाइल सफलतापूर्वक सेव हो गई!')
+              if (typeof onProfileUpdated === 'function') onProfileUpdated()
+            } finally {
+              setGuestSaveBusy(false)
+            }
+          }}
+          style={{ display: 'grid', gap: 14 }}
+        >
+          <label style={{ display: 'grid', gap: 5 }}>
+            <span style={{ fontSize: '0.88rem', fontWeight: 600 }}>आपका नाम (Your Name) *</span>
+            <input
+              name="name"
+              type="text"
+              value={guestNameInput}
+              onChange={(e) => setGuestNameInput(e.target.value)}
+              placeholder="उदा. राहुल शर्मा"
+              required
+              style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--surface, #fff)', color: 'var(--text, #0f172a)' }}
+            />
+          </label>
+
+          <label style={{ display: 'grid', gap: 5 }}>
+            <span style={{ fontSize: '0.88rem', fontWeight: 600 }}>Qualification</span>
+            <input
+              type="text"
+              value={guestProfile.studyClass}
+              onChange={(e) => setGuestProfile((p) => ({ ...p, studyClass: e.target.value }))}
+              placeholder="उदा. B.A. / M.A. / B.Ed. / PGT / Class 12"
+              style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--surface, #fff)', color: 'var(--text, #0f172a)' }}
+            />
+          </label>
+
+          <label style={{ display: 'grid', gap: 5 }}>
+            <span style={{ fontSize: '0.88rem', fontWeight: 600 }}>Target exam</span>
+            <input
+              type="text"
+              value={guestProfile.targetExam}
+              onChange={(e) => setGuestProfile((p) => ({ ...p, targetExam: e.target.value }))}
+              placeholder="उदा. KVS / EMRS / UPESSC / UPSC"
+              style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--surface, #fff)', color: 'var(--text, #0f172a)' }}
+            />
+          </label>
+
+          <label style={{ display: 'grid', gap: 5 }}>
+            <span style={{ fontSize: '0.88rem', fontWeight: 600 }}>फ़ोन नंबर (वैकल्पिक)</span>
+            <input
+              type="tel"
+              value={guestProfile.phone}
+              onChange={(e) => setGuestProfile((p) => ({ ...p, phone: e.target.value }))}
+              placeholder="मोबाइल नंबर (वैकल्पिक)"
+              style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--surface, #fff)', color: 'var(--text, #0f172a)' }}
+            />
+          </label>
+
+          <label style={{ display: 'grid', gap: 5 }}>
+            <span style={{ fontSize: '0.88rem', fontWeight: 600 }}>परिचय (Bio)</span>
+            <textarea
+              rows={3}
+              value={guestProfile.bio}
+              onChange={(e) => setGuestProfile((p) => ({ ...p, bio: e.target.value }))}
+              placeholder="अपने बारे में संक्षिप्त जानकारी..."
+              style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--surface, #fff)', color: 'var(--text, #0f172a)', resize: 'vertical' }}
+            />
+          </label>
+
+          {guestSaveStatus ? (
+            <p role="status" style={{ margin: 0, fontSize: '0.84rem', color: '#16a34a', fontWeight: 600 }}>
+              {guestSaveStatus}
+            </p>
+          ) : null}
+
+          <div>
+            <button
+              type="submit"
+              className="button is-primary"
+              disabled={guestSaveBusy}
+              style={{ padding: '9px 22px', borderRadius: 999, fontWeight: 700, cursor: guestSaveBusy ? 'not-allowed' : 'pointer' }}
+            >
+              {guestSaveBusy ? 'सेव हो रहा है...' : 'प्रोफ़ाइल सेव करें'}
+            </button>
+          </div>
+        </form>
+      </section>
     )
   }
 
@@ -1042,6 +2878,9 @@ function Profile({ t, user, profile, quizResults = [], onSignIn }) {
       await updateStudentProfile(user.uid, form)
       setSaveMsg('प्रोफ़ाइल सफलतापूर्वक अपडेट हो गई!')
       setEditing(false)
+      if (typeof onProfileUpdated === 'function') {
+        onProfileUpdated()
+      }
     } catch (err) {
       setSaveMsg(err?.message || 'प्रोफ़ाइल सेव करने में त्रुटि।')
     } finally {
@@ -1070,6 +2909,7 @@ function Profile({ t, user, profile, quizResults = [], onSignIn }) {
           <p className="lede">
             {user.email}
             {profile?.role ? ` · ${profile.role}` : ''}
+            {` · Unique ID: ${studentCode}`}
           </p>
         </div>
         <button
@@ -1110,7 +2950,7 @@ function Profile({ t, user, profile, quizResults = [], onSignIn }) {
             <span>{t.fieldClass}</span>
             <input
               type="text"
-              placeholder="उदा. Class 12 / B.A. / PGT"
+              placeholder="उदा. B.A. / M.A. / B.Ed. / PGT / Class 12"
               value={form.studyClass}
               onChange={(e) => setForm((f) => ({ ...f, studyClass: e.target.value }))}
               style={{ padding: 10, borderRadius: 8, border: '1px solid var(--border)' }}
@@ -1176,36 +3016,45 @@ function Profile({ t, user, profile, quizResults = [], onSignIn }) {
   )
 }
 
-function Leaderboard({ t, user, isAdmin, onSignIn }) {
-  const [entries, setEntries] = useState([])
-  const [loadedUid, setLoadedUid] = useState('')
+function Leaderboard({ t, user, profile, leaderboardList = [], onSignIn }) {
+  const [entries, setEntries] = useState(leaderboardList)
+  const [loading, setLoading] = useState(!PAUSE_GLOBAL_LEADERBOARD && leaderboardList.length === 0)
 
   useEffect(() => {
-    if (!user) return undefined
+    if (PAUSE_GLOBAL_LEADERBOARD) {
+      setEntries([])
+      setLoading(false)
+      return undefined
+    }
     let active = true
-    listLeaderboardEntries(user, isAdmin)
+    if (leaderboardList.length > 0) {
+      setEntries(leaderboardList)
+      setLoading(false)
+      return undefined
+    }
+    setLoading(true)
+    listLeaderboardEntries(user, profile)
       .then((list) => {
         if (active) setEntries(list)
       })
+      .catch(() => {
+        if (active) setEntries([])
+      })
       .finally(() => {
-        if (active) setLoadedUid(user.uid)
+        if (active) setLoading(false)
       })
     return () => {
       active = false
     }
-  }, [user, isAdmin])
+  }, [user, profile, leaderboardList])
 
-  const loading = Boolean(user) && loadedUid !== user.uid
-
-  if (!user) {
+  if (PAUSE_GLOBAL_LEADERBOARD) {
     return (
-      <SignInRequiredPanel
-        message="लीडरबोर्ड और अपना स्कोर देखने के लिए लॉगिन करें।"
-        onSignIn={onSignIn}
-      />
+      <p className="empty">
+        ऑल इंडिया रैंक (AIR) और लीडरबोर्ड अस्थायी रूप से रोके गए हैं। आप सामान्य रूप से क्विज़ हल कर सकते हैं।
+      </p>
     )
   }
-
   if (loading) return <p className="empty">डेटा लोड हो रहा है…</p>
   if (entries.length === 0) {
     return (
@@ -1216,35 +3065,96 @@ function Leaderboard({ t, user, isAdmin, onSignIn }) {
   }
 
   return (
-    <ol className="board">
-      {entries.map((entry, index) => (
-        <li
-          key={entry.uid}
-          className={entry.isCurrentUser ? 'board-row is-you' : 'board-row'}
-        >
-          <span className={`rank rank-${index + 1}`}>{index + 1}</span>
-          <span className="board-name">
-            {entry.name}
-            {entry.isCurrentUser ? <span className="you-badge">{t.you}</span> : null}
-          </span>
-          <span className="board-points">
-            {entry.points} {t.pointsSuffix} ({entry.attempts} quiz)
-          </span>
-        </li>
-      ))}
-    </ol>
+    <div className="leaderboard-table-card">
+      <div className="leaderboard-header-info">
+        <h2 className="leaderboard-heading">🏆 AIR : All India Rank Leaderboard</h2>
+        <p className="leaderboard-subheading">
+          सभी क्विज़ में सम्मिलित कुल स्कोर के आधार पर रैंकिंग
+        </p>
+      </div>
+
+      <div className="leaderboard-table-responsive">
+        <table className="leaderboard-table">
+          <thead>
+            <tr>
+              <th style={{ width: '44px', textAlign: 'center' }}>रैंक</th>
+              <th style={{ textAlign: 'left' }}>नाम</th>
+              <th style={{ width: '68px', textAlign: 'center' }}>स्कोर</th>
+            </tr>
+          </thead>
+          <tbody>
+            {entries.map((entry) => {
+              const rankBadges = {
+                1: '👑',
+                2: '🏆',
+                3: '💎',
+                4: '🥇',
+                5: '🥈',
+                6: '🥉',
+                7: '🌟',
+                8: '⭐',
+                9: '✨',
+                10: '★',
+              }
+              const medal = rankBadges[Number(entry.rank)] || ''
+              return (
+                <tr
+                  key={entry.uid || entry.name}
+                  className={entry.isCurrentUser ? 'leaderboard-row-me' : ''}
+                >
+                  <td style={{ textAlign: 'center' }}>
+                    <span
+                      className={`leaderboard-rank-badge ${
+                        entry.rank === 1
+                          ? 'leaderboard-rank-1'
+                          : entry.rank === 2
+                            ? 'leaderboard-rank-2'
+                            : entry.rank === 3
+                              ? 'leaderboard-rank-3'
+                              : ''
+                      }`}
+                    >
+                      {entry.rank}
+                    </span>
+                  </td>
+                  <td style={{ textAlign: 'left' }}>
+                    <div className="leaderboard-name-cell">
+                      {medal ? (
+                        <span className="leaderboard-name-medal" aria-hidden="true">
+                          {medal}
+                        </span>
+                      ) : null}
+                      <span className="leaderboard-name-text" style={{ fontWeight: entry.isCurrentUser ? '700' : '600' }}>
+                        {entry.name}
+                        {entry.isCurrentUser ? (
+                          <span className="you-badge" style={{ marginLeft: 6 }}>
+                            {t?.you || 'आप (You)'}
+                          </span>
+                        ) : null}
+                      </span>
+                    </div>
+                  </td>
+                  <td
+                    style={{
+                      textAlign: 'center',
+                      fontWeight: '700',
+                      color: 'var(--primary, #2563eb)',
+                      fontSize: '0.95rem',
+                    }}
+                  >
+                    {Math.trunc(Number(entry.score ?? 0))}
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
   )
 }
 
 function Progress({ t, user, quizResults = [], onSignIn }) {
-  if (!user) {
-    return (
-      <SignInRequiredPanel
-        message="अपनी क्विज़ प्रगति और प्रदर्शन देखने के लिए लॉगिन करें।"
-        onSignIn={onSignIn}
-      />
-    )
-  }
 
   if (quizResults.length === 0) {
     return (
@@ -1325,72 +3235,379 @@ function Progress({ t, user, quizResults = [], onSignIn }) {
   )
 }
 
-function Bookmarks({ user, profile, onOpenPath, onToggleBookmark, onSignIn }) {
-  if (!user) {
-    return (
-      <SignInRequiredPanel
-        message="अपने सहेजे गए बुकमार्क देखने के लिए लॉगिन करें।"
-        onSignIn={onSignIn}
-      />
-    )
-  }
+function Bookmarks({ user, profile, onOpenPath, onToggleBookmark, onSignIn, publishedQuizzes = [], activeTab = 'questions' }) {
+  const [showQuizModal, setShowQuizModal] = useState(false)
+  const [resolvedBookmarks, setResolvedBookmarks] = useState(null)
+  const [bookmarkVersion, setBookmarkVersion] = useState(0)
+  const { containerRef: bmkOneLinerRef, zoomScale: bmkOneLinerZoomScale } = usePinchZoom({
+    initialScale: 1,
+    enabled: activeTab === 'oneliner',
+    resetKey: activeTab,
+  })
 
-  const saved = Array.isArray(profile?.bookmarks) ? profile.bookmarks : []
-  if (saved.length === 0) {
+  useEffect(() => {
+    const refresh = () => setBookmarkVersion((v) => v + 1)
+    window.addEventListener(BOOKMARK_CHANGED_EVENT, refresh)
+    window.addEventListener('storage', refresh)
+    return () => {
+      window.removeEventListener(BOOKMARK_CHANGED_EVENT, refresh)
+      window.removeEventListener('storage', refresh)
+    }
+  }, [])
+
+  const saved = useMemo(() => {
+    void bookmarkVersion
+    return getEffectiveBookmarks(user?.uid, profile?.bookmarks)
+  }, [profile?.bookmarks, user?.uid, bookmarkVersion])
+
+  // Automatically resolve missing options from Firestore if bookmarks don't have them yet
+  useEffect(() => {
+    setResolvedBookmarks(null)
+    let active = true
+    const needsResolution = saved.some(
+      (b) => b.type === 'question' && (!Array.isArray(b.options) || b.options.length < 2 || !b.options.some(Boolean)),
+    )
+    if (needsResolution && user?.uid) {
+      resolveQuestionBookmarks(user.uid, saved).then((updated) => {
+        if (active && Array.isArray(updated)) {
+          setResolvedBookmarks(updated)
+        }
+      })
+    }
+    return () => {
+      active = false
+    }
+  }, [saved, user?.uid])
+
+  const activeBookmarks = resolvedBookmarks || saved
+
+  if (activeBookmarks.length === 0) {
     return (
       <p className="empty">
-        अभी कोई बुकमार्क सहेजा नहीं गया है। किसी भी पोस्ट को खोलकर &ldquo;Save Bookmark&rdquo; पर क्लिक करें।
+        अभी कोई बुकमार्क सहेजा नहीं गया है। किसी भी क्विज़ के प्रश्न पर &ldquo;Bookmark&rdquo; करके या पोस्ट को सेव करके यहाँ देखें।
       </p>
     )
   }
 
+  // Resolve question bookmarks with options and correct answers
+  const questionBookmarks = activeBookmarks
+    .filter((b) => b.type === 'question')
+    .map((b) => resolveBookmarkQuestion(b, publishedQuizzes))
+
+  const oneLinerBookmarks = activeBookmarks.filter((b) => b.type === 'oneliner')
+
+  const otherBookmarks = activeBookmarks.filter((b) => b.type !== 'question' && b.type !== 'oneliner')
+
   return (
-    <div className="list">
-      {saved.map((item) => (
-        <div key={`${item.type}-${item.id}`} className="row" style={{ justifyContent: 'space-between' }}>
+    <div className="bmk-page-container">
+      <div className="bmk-tab-bar" style={{ display: 'flex', gap: 10, marginBottom: 16 }}>
+        <button
+          type="button"
+          className={`btn-secondary bmk-tab-btn ${activeTab === 'questions' ? 'is-active' : ''}`}
+          style={activeTab === 'questions' ? { fontWeight: 700 } : undefined}
+          onClick={() => activeTab !== 'questions' && onOpenPath && onOpenPath('/bookmarks')}
+        >
+          बुकमार्क प्रश्न ({questionBookmarks.length})
+        </button>
+        <button
+          type="button"
+          className={`btn-secondary bmk-tab-btn ${activeTab === 'oneliner' ? 'is-active' : ''}`}
+          style={activeTab === 'oneliner' ? { fontWeight: 700 } : undefined}
+          onClick={() => activeTab !== 'oneliner' && onOpenPath && onOpenPath('/bookmarked-oneliner')}
+        >
+          Bookmarked 1 Liner ({oneLinerBookmarks.length})
+        </button>
+      </div>
+
+      {activeTab === 'oneliner' ? (
+        <div
+          className="bmk-questions-section bmk-oneliner-section"
+          ref={bmkOneLinerRef}
+        >
+          <h3 className="bmk-section-title">
+            Bookmarked 1 Liner ({oneLinerBookmarks.length})
+          </h3>
+          {oneLinerBookmarks.length === 0 ? (
+            <p className="empty">
+              अभी कोई 1-Liner या प्रश्न बुकमार्क नहीं किया गया है।
+            </p>
+          ) : (
+            <div
+              className="bmk-questions-list bmk-oneliner-list"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+                '--oneliner-zoom': bmkOneLinerZoomScale,
+              }}
+            >
+              {oneLinerBookmarks.map((q, idx) => (
+                <div
+                  key={`bmk-ol-${q.id || idx}`}
+                  className="bmk-question-card bmk-oneliner-card"
+                  style={{
+                    padding: '4px 0',
+                    margin: 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 2,
+                  }}
+                >
+                  <div
+                    className="bmk-q-text"
+                    style={{
+                      margin: 0,
+                      padding: 0,
+                      lineHeight: 1.35,
+                      whiteSpace: 'pre-line',
+                    }}
+                  >
+                    <span className="bmk-q-num" style={{ marginRight: 5 }}>
+                      {idx + 1}.
+                    </span>
+                    <span
+                      dangerouslySetInnerHTML={{
+                        __html: renderMathInHtml(
+                          formatExplanationText(q.questionText || q.title || ''),
+                        ),
+                      }}
+                    />
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'flex-end',
+                      alignItems: 'center',
+                      gap: 6,
+                      width: '100%',
+                      textAlign: 'right',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="bmk-q-remove-btn"
+                      onClick={() => onToggleBookmark && onToggleBookmark(q)}
+                      title="बुकमार्क हटाएँ"
+                      aria-label="बुकमार्क हटाएँ"
+                      style={{
+                        width: 18,
+                        height: 18,
+                        padding: 0,
+                        flexShrink: 0,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: '0.85rem',
+                        lineHeight: 1,
+                        borderRadius: '50%',
+                      }}
+                    >
+                      ×
+                    </button>
+                    {q.answer ? (
+                      <div
+                        className="bmk-q-answer"
+                        style={{
+                          margin: 0,
+                          padding: 0,
+                          fontWeight: 600,
+                          lineHeight: 1.35,
+                          color: 'var(--accent, #16a34a)',
+                        }}
+                      >
+                        {q.answer}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+      {/* 2. Top Button to Start Quiz of Bookmarked Questions */}
+      {questionBookmarks.length > 0 ? (
+        <div className="bmk-top-action-bar">
           <button
             type="button"
-            className="text-button"
-            style={{ flex: 1, textAlign: 'left', display: 'flex', alignItems: 'center', gap: 10 }}
-            onClick={() => {
-              if (item.path) onOpenPath(item.path)
-            }}
+            className="btn-primary bmk-start-quiz-btn"
+            onClick={() => setShowQuizModal(true)}
           >
-            <span className={`tone tone-${categoryTone[item.category] || 'navy'}`}>
-              <Icon name="bookmark" size={18} />
-            </span>
-            <span className="row-copy">
-              <span className="row-title">{item.title}</span>
-              <span className="row-meta">
-                {item.category || 'Post'} · {formatDate(item.savedAt)}
-              </span>
-            </span>
-          </button>
-          <button
-            type="button"
-            className="text-button"
-            aria-label="Remove bookmark"
-            onClick={() => onToggleBookmark(item)}
-          >
-            <Icon name="x" size={16} />
+            <Icon name="bookmark" size={18} />
+            <span>Start Quiz of Bookmarked Qsns ({questionBookmarks.length} प्रश्न)</span>
           </button>
         </div>
-      ))}
+      ) : null}
+
+      {/* 1. Bookmarked Questions List with full options and correct answer */}
+      {questionBookmarks.length > 0 && (
+        <div className="bmk-questions-section">
+          <h3 className="bmk-section-title">
+            बुकमार्क किए गए प्रश्न ({questionBookmarks.length})
+          </h3>
+          <div className="bmk-questions-list">
+            {questionBookmarks.map((q, idx) => {
+              const options = Array.isArray(q.options) ? q.options : []
+              const correctOpt = Number(q.correctOption ?? 0)
+
+              return (
+                <div key={`bmk-q-${q.id || idx}`} className="bmk-question-card">
+                  {/* Card Top Meta */}
+                  <div className="bmk-q-head">
+                    <div className="bmk-q-head-left">
+                      <span className="bmk-q-num">Q{idx + 1}.</span>
+                      {q.quizTitle ? (
+                        <span className="bmk-q-source-tag">{q.quizTitle}</span>
+                      ) : (
+                        <span className="bmk-q-source-tag">{formatCategoryLabel(q.category) || 'क्विज़ प्रश्न'}</span>
+                      )}
+                      {q.savedAt ? (
+                        <span className="bmk-q-date">· {formatDate(q.savedAt)}</span>
+                      ) : null}
+                    </div>
+
+                    <button
+                      type="button"
+                      className="bmk-remove-btn"
+                      title="बुकमार्क हटाएं"
+                      aria-label="Remove bookmark"
+                      onClick={() => onToggleBookmark(q)}
+                    >
+                      <Icon name="x" size={16} />
+                    </button>
+                  </div>
+
+                  {/* Question Text */}
+                  <h4 className="bmk-q-title">
+                    {q.questionText || q.title}
+                  </h4>
+
+                  {/* Options List with Highlighted Correct Answer */}
+                  {options.length > 0 ? (
+                    <div className="bmk-options-grid">
+                      {options.map((opt, optIdx) => {
+                        const isCorrect = optIdx === correctOpt
+                        const optLabel = ['A', 'B', 'C', 'D'][optIdx] || String(optIdx + 1)
+                        return (
+                          <div
+                            key={optIdx}
+                            className={`bmk-option-row ${isCorrect ? 'is-correct' : ''}`}
+                          >
+                            <span className="bmk-opt-badge">{optLabel}</span>
+                            <span className="bmk-opt-text">{opt}</span>
+                            {isCorrect ? (
+                              <span className="bmk-correct-tag">
+                                ✓ सही उत्तर
+                              </span>
+                            ) : null}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <div className="bmk-no-opts-hint">
+                      (विकल्प उपलब्ध नहीं)
+                    </div>
+                  )}
+
+                  {/* Explanation if present */}
+                  {q.explanation ? (
+                    <div className="bmk-explanation-card">
+                      <strong>व्याख्या:</strong> {q.explanation}
+                    </div>
+                  ) : null}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Other Saved Bookmarks (e.g. Posts, Articles) */}
+      {otherBookmarks.length > 0 && (
+        <div className="bmk-other-section" style={{ marginTop: questionBookmarks.length > 0 ? 24 : 0 }}>
+          {questionBookmarks.length > 0 ? (
+            <h3 className="bmk-section-title">अन्य सहेजे गए बुकमार्क ({otherBookmarks.length})</h3>
+          ) : null}
+          <div className="list">
+            {otherBookmarks.map((item) => (
+              <div key={`${item.type}-${item.id}`} className="row" style={{ justifyContent: 'space-between' }}>
+                <button
+                  type="button"
+                  className="text-button"
+                  style={{ flex: 1, textAlign: 'left', display: 'flex', alignItems: 'center', gap: 10 }}
+                  onClick={() => {
+                    if (item.path) onOpenPath(item.path)
+                  }}
+                >
+                  <span className={`tone tone-${categoryTone[item.category] || 'navy'}`}>
+                    <Icon name="bookmark" size={18} />
+                  </span>
+                  <span className="row-copy">
+                    <span className="row-title">{item.title}</span>
+                    <span className="row-meta">
+                      {formatCategoryLabel(item.category) || 'Post'} · {formatDate(item.savedAt)}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  aria-label="Remove bookmark"
+                  onClick={() => onToggleBookmark(item)}
+                >
+                  <Icon name="x" size={16} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Bookmarked Quiz Modal (Normal Quiz Interface) */}
+      {showQuizModal && questionBookmarks.length > 0 ? (
+        <ErrorBoundary>
+          <Suspense fallback={null}>
+            <QuizRunnerModal
+              quiz={{
+                id: 'bookmarked_all_quiz',
+                title: 'बुकमार्क्ड प्रश्नों की क्विज़',
+                isCustomInlineQuiz: true,
+                questions: questionBookmarks,
+                durationMinutes: Math.max(5, questionBookmarks.length),
+                showOneLiner: false,
+              }}
+              showOneLinerGlobal={false}
+              quizCollection="quizzes"
+              onClose={() => setShowQuizModal(false)}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      ) : null}
+        </>
+      )}
     </div>
   )
 }
 
-function Downloads({ user, profile, onSignIn }) {
-  if (!user) {
-    return (
-      <SignInRequiredPanel
-        message="अपने डाउनलोड किए गए नोट्स और PDFs देखने के लिए लॉगिन करें।"
-        onSignIn={onSignIn}
-      />
-    )
-  }
+function Downloads({ user, profile }) {
+  const [downloadVersion, setDownloadVersion] = useState(0)
 
-  const list = Array.isArray(profile?.downloads) ? profile.downloads : []
+  useEffect(() => {
+    const refresh = () => setDownloadVersion((v) => v + 1)
+    window.addEventListener(DOWNLOADS_CHANGED_EVENT, refresh)
+    window.addEventListener('storage', refresh)
+    return () => {
+      window.removeEventListener(DOWNLOADS_CHANGED_EVENT, refresh)
+      window.removeEventListener('storage', refresh)
+    }
+  }, [])
+
+  const list = useMemo(() => {
+    void downloadVersion
+    return getEffectiveDownloads(user?.uid, profile?.downloads)
+  }, [user?.uid, profile?.downloads, downloadVersion])
   if (list.length === 0) {
     return (
       <p className="empty">
@@ -1425,15 +3642,200 @@ function Downloads({ user, profile, onSignIn }) {
   )
 }
 
-function Help({ t }) {
+function Help() {
   return (
     <div className="faq">
-      {helpItems.map((item) => (
-        <article key={item.id}>
-          <h2>{t[item.q]}</h2>
-          <p>{t[item.a]}</p>
-        </article>
-      ))}
+      <article>
+        <h2>स्वाध्याय - Swadhyay.in वेबसाइट के बेहतर उपयोग हेतु सामान्य विवरण</h2>
+      </article>
+
+      <article>
+        <h2>1. क्विज़ टाइटल के आगे टिक (✓ / ✓✓) लगना (Quiz Completion Indicator)</h2>
+        <p>
+          जब आप किसी भी क्विज़ को हल करके सबमिट (Submit) करते हैं, तो उस क्विज़ कार्ड के टाइटल के ठीक आगे हरे रंग का टिक (✓) अपने-आप लग जाता है।
+        </p>
+        <ul style={{ margin: '8px 0 0', paddingLeft: 20, lineHeight: 1.65 }}>
+          <li>
+            <strong>1 बार सबमिट करने पर:</strong> टाइटल के आगे 1 हरा टिक (✓) दिखाई देता है।
+          </li>
+          <li>
+            <strong>2 या अधिक बार सबमिट करने पर:</strong> टाइटल के आगे 2 हरे टिक (✓✓) दिखाई देते हैं।
+          </li>
+          <li>
+            <strong>लाभ:</strong> बहुत सारी क्विज़ के बीच आपको अलग से याद नहीं रखना पड़ता कि आपने कौन-सी क्विज़ हल कर ली है और किसका दोहराव (Revision) करना बाकी है।
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2. क्विज़ प्रश्नों और 1-लाइनर (One-Liner) को बुकमार्क करना</h2>
+        <p>
+          अभ्यास के दौरान जो प्रश्न कठिन लगें या परीक्षा के लिए अत्यंत महत्वपूर्ण हों, उन्हें आप बाद में पढ़ने के लिए बुकमार्क कर सकते हैं-
+        </p>
+        <ul style={{ margin: '8px 0 0', paddingLeft: 20, lineHeight: 1.65 }}>
+          <li>
+            <strong>क्विज़ प्रश्न (MCQ) बुकमार्क करना:</strong>
+            <ul style={{ margin: '4px 0 6px', paddingLeft: 18 }}>
+              <li>क्विज़ हल करते समय या क्विज़ सबमिट करने के बाद रिव्यू करते समय किसी भी प्रश्न पर मौजूद Bookmark बटन पर क्लिक करें।</li>
+              <li>वह प्रश्न आपके बुकमार्क कलेक्शन में सेव हो जाएगा। दोबारा क्लिक करने पर बुकमार्क हट जाता है।</li>
+            </ul>
+          </li>
+          <li>
+            <strong>1-लाइनर (One-Liner) पढ़ना और बुकमार्क करना:</strong>
+            <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+              <li>हर क्विज़ कार्ड के ऊपर दाईं ओर &lsquo;1 लाइनर&rsquo; बटन होता है। इस पर क्लिक करने से उस क्विज़ के सभी प्रश्न और उनके सही उत्तर सीधे वन-लाइनर रूप में खुल जाते हैं।</li>
+              <li>किसी भी महत्वपूर्ण वन-लाइनर प्रश्न के आगे दिए गए बुकमार्क आइकन को दबाकर आप उसे सेव कर सकते हैं।</li>
+            </ul>
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>3. Student Dashboard (छात्र डैशबोर्ड) से क्विक रिवीजन (Quick Revision)</h2>
+        <p>
+          वेबसाइट के दाईं ओर Student Dashboard से आप अपने सेव किये गए प्रश्नों व वन लाइनर का क्विक रिवीजन कर सकते हैं-
+        </p>
+        <ul style={{ margin: '8px 0 0', paddingLeft: 20, lineHeight: 1.65 }}>
+          <li>
+            <strong>(A) बुकमार्क प्रश्न (Bookmarked Questions):</strong>
+            <ul style={{ margin: '4px 0 6px', paddingLeft: 18 }}>
+              <li>डैशबोर्ड में &lsquo;बुकमार्क प्रश्न&rsquo; पर क्लिक करें।</li>
+              <li>यहाँ आपके द्वारा सेव किए गए सभी MCQ प्रश्न उनके चारों विकल्पों, ✓ सही उत्तर के हरे हाइलाइट और व्याख्या (Explanation) के साथ एक सूची में दिखते हैं।</li>
+              <li>
+                <strong>बुकमार्क प्रश्नों की अलग क्विज़ (Custom Quiz):</strong> इस पेज पर सबसे ऊपर Start Quiz of Bookmarked Qsns बटन मिलता है। इस पर क्लिक करके आप अपने ही बुकमार्क किए गए प्रश्नों का एक कस्टम टेस्ट दे सकते हैं।
+              </li>
+            </ul>
+          </li>
+          <li>
+            <strong>(B) Bookmarked One Liner:</strong>
+            <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+              <li>डैशबोर्ड में &lsquo;Bookmarked 1 Liner&rsquo; पर क्लिक करें।</li>
+              <li>यहाँ आपके द्वारा सेव किए गए सभी वन-लाइनर प्रश्न और उनके उत्तर एक कॉम्पैक्ट लिस्ट में दिखते हैं — परीक्षा से ठीक पहले कम समय में क्विक रिवीजन के लिए यह सबसे उपयोगी है।</li>
+              <li>जिस प्रश्न का रिवीजन पूरा हो जाए, उसके पास बने × बटन से आप उसे बुकमार्क लिस्ट से हटा भी सकते हैं।</li>
+            </ul>
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>4. क्विज़ में कन्फेटी (Confetti) और ध्वनि (Sound) की सुविधा</h2>
+        <p>
+          क्विज़ हल करते समय अभ्यास को अधिक रोचक, इंटरैक्टिव और उत्साहवर्धक बनाने के लिए हर प्रश्न के उत्तर पर तुरंत विज़ुअल और ऑडियो फीडबैक मिलता है—
+        </p>
+        <ul style={{ margin: '8px 0 0', paddingLeft: 20, lineHeight: 1.65 }}>
+          <li>
+            <strong>उपयोगिता (Benefits):</strong>
+            <ul style={{ margin: '4px 0 6px', paddingLeft: 18 }}>
+              <li>
+                <strong>सही उत्तर पर:</strong> सुखद ध्वनि के साथ रंग-बिरंगा कन्फेटी (Confetti) एनिमेशन दिखता है, जिससे आत्मविश्वास बढ़ता है और रिवीजन बोरिंग नहीं लगता।
+              </li>
+              <li>
+                <strong>गलत उत्तर पर:</strong> हल्की अलर्ट ध्वनि बजती है, जिससे बिना अतिरिक्त ध्यान भटकाए तुरंत सही-गलत का पता चल जाता है।
+              </li>
+            </ul>
+          </li>
+          <li>
+            <strong>कैसे बंद या चालू करें (How to Turn Off / On):</strong>
+            <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+              <li>
+                क्विज़ प्लेयर (सामान्य क्विज़ व बुकमार्क क्विज़ दोनों) में सबसे ऊपर दाईं ओर टाइमर/थीम आइकन के पास <strong>स्पीकर (🔊 / 🔇)</strong> बटन दिया गया है।
+              </li>
+              <li>
+                इस बटन पर क्लिक करते ही क्विज़ की <strong>ध्वनि (Sound) और कन्फेटी (Confetti) दोनों तुरंत बंद (Mute)</strong> हो जाते हैं। दोबारा क्लिक करने पर यह फिर से चालू हो जाता है और आपकी पसंद अपने-आप सेव रहती है।
+              </li>
+            </ul>
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>5. टेक्स्ट-टू-वॉइस (Text-to-Voice / ऑडियो रीडर) की सुविधा</h2>
+        <p>
+          अब आप <strong>1-लाइनर (One-Liner)</strong> प्रश्नों तथा वेबसाइट के <strong>लेखों / पोस्ट</strong> को पढ़ने के साथ-साथ प्राकृतिक हिंदी आवाज़ में सुन भी सकते हैं—
+        </p>
+        <ul style={{ margin: '8px 0 0', paddingLeft: 20, lineHeight: 1.65 }}>
+          <li>
+            <strong>उपयोगिता (Benefits):</strong>
+            <ul style={{ margin: '4px 0 6px', paddingLeft: 18 }}>
+              <li>लगातार स्क्रीन देखने से आँखों को आराम मिलता है और आप यात्रा या अन्य काम करते समय हेडफोन लगाकर रिवीजन कर सकते हैं।</li>
+              <li>सुनते समय वर्तमान लाइन/प्रश्न अपने-आप हाइलाइट होता रहता है और नीचे दिए फ्लोटिंग प्लेयर से आप Play/Pause या आगे-पीछे (Previous/Next) जा सकते हैं।</li>
+              <li>
+                <strong>डबल-क्लिक से सीधे पढ़ना (Double-Click to Read):</strong> किसी भी लेख/पोस्ट के किसी विशेष पैराग्राफ या 1-लाइनर प्रश्न पर <strong>डबल-क्लिक (Double-Click / Double-Tap)</strong> करने से ऑडियो रीडर तुरंत उसी पैराग्राफ या प्रश्न से बोलना शुरू कर देता है।
+              </li>
+            </ul>
+          </li>
+          <li>
+            <strong>सेटिंग्स से स्पीड (Speed) और वॉइस मॉडल (Voice Model) बदलना:</strong>
+            <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+              <li>ऑडियो प्लेयर बार में दिए गए <strong>सेटिंग्स (⚙️)</strong> बटन पर क्लिक करने पर <strong>&lsquo;आवाज़ व स्पीड सेटिंग्स&rsquo;</strong> पैनल खुलता है।</li>
+              <li>
+                <strong>वॉइस स्पीड:</strong> स्लाइडर से आप बोलने की गति <strong>0.60x से 1.50x</strong> तक अपनी सुविधा अनुसार सेट कर सकते हैं, या सीधे <strong>0.75x, सामान्य (1.0x), 1.25x, 1.45x</strong> प्रीसेट चुन सकते हैं।
+              </li>
+              <li>
+                <strong>वॉइस मॉडल (आवाज़ चुनें):</strong> आपको 4 प्राकृतिक न्यूरल आवाज़ों के विकल्प मिलते हैं — <strong>स्वरा (महिला 1)</strong>, <strong>एम्मा (महिला 2)</strong>, <strong>मधुर (पुरुष 1)</strong> और <strong>ब्रायन (पुरुष 2)</strong>।
+              </li>
+              <li>
+                <strong>टेस्ट बटन:</strong> सेटिंग्स कार्ड में ही ऊपर दिए गए <strong>&lsquo;टेस्ट&rsquo;</strong> बटन से आप चुनी हुई आवाज़ व स्पीड को तुरंत सुनकर जाँच सकते हैं। आपकी चुनी हुई सेटिंग अपने-आप सेव हो जाती है।
+              </li>
+            </ul>
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>6. अन्य महत्वपूर्ण विवरण जो हर यूजर को पता होने चाहिए</h2>
+        <ul style={{ margin: '6px 0 0', paddingLeft: 20, lineHeight: 1.65 }}>
+          <li>
+            <strong>आपकी Unique ID (My Profile):</strong>
+            <ul style={{ margin: '4px 0 6px', paddingLeft: 18 }}>
+              <li>वेबसाइट बिना ईमेल-पासवर्ड के भी आपको एक 8-अंकीय Unique ID देती है (पुराने यूजर्स की 6-अंकीय ID भी मान्य है)।</li>
+              <li>
+                <strong>अपनी पसंद की ID:</strong> आप चाहें तो प्रोफ़ाइल सेक्शन में अपनी पसंद का कोई भी 6 या 8 अंकों का नंबर सेट कर सकते हैं (बशर्ते वह किसी अन्य यूजर के पास न हो)।
+              </li>
+              <li>
+                <strong>दूसरे डिवाइस पर डेटा वापस लाना:</strong> अपनी Unique ID को कॉपी करके संभाल कर रखें। नए मोबाइल या ब्राउज़र पर &lsquo;पुरानी ID वापस लाएँ&rsquo; विकल्प में यह Unique ID डालते ही आपका नाम, प्रोफ़ाइल, बुकमार्क, डाउनलोड और प्रोग्रेस, स्कोर, लीडरबोर्ड में स्थित आदि वापस आ जाएगी।
+              </li>
+            </ul>
+          </li>
+          <li>
+            <strong>लीडरबोर्ड और All India Rank (AIR):</strong>
+            <ul style={{ margin: '4px 0 6px', paddingLeft: 18 }}>
+              <li>ऊपर हेडर में Leaderboard बटन के साथ आपकी वर्तमान AIR दिखाई देती है।</li>
+              <li>इसके अलावा हर क्विज़ कार्ड के नीचे भी &lsquo;लीडरबोर्ड&rsquo; बटन है, जहाँ आप देख सकते हैं कि उस विशेष क्विज़ में अन्य छात्रों ने कितने अंक और कितने समय में प्राप्त किए हैं।</li>
+            </ul>
+          </li>
+          <li>
+            <strong>क्विज़ प्लेयर की स्मार्ट सुविधाएँ:</strong>
+            <ul style={{ margin: '4px 0 6px', paddingLeft: 18 }}>
+              <li>
+                <strong>प्रश्न पैलेट (Question Palette):</strong> क्विज़ के दौरान किसी भी प्रश्न नंबर पर सीधे जाने के लिए।
+              </li>
+              <li>
+                <strong>ऑटो-सबमिट टाइमर:</strong> समय समाप्त होने पर क्विज़ अपने-आप सबमिट हो जाती है।
+              </li>
+              <li>
+                <strong>त्रुटि रिपोर्ट (Report):</strong> यदि किसी प्रश्न या उसके उत्तर में कोई त्रुटि दिखे, तो आप वहीं से Report कर सकते हैं।
+              </li>
+              <li>
+                <strong>शेयर बटन:</strong> हर क्विज़ कार्ड पर Share बटन है, जिससे आप किसी भी क्विज़ का डायरेक्ट लिंक कॉपी करके दोस्तों या ग्रुप में भेज सकते हैं।
+              </li>
+            </ul>
+          </li>
+          <li>
+            <strong>भाषा (Hindi / English) और Dark Mode:</strong>
+            <ul style={{ margin: '4px 0 6px', paddingLeft: 18 }}>
+              <li>ऊपर हेडर में हिं / E बटन से आप वेबसाइट की भाषा हिंदी या अंग्रेज़ी में बदल सकते हैं। (भाषा परिवर्तन की सुविधा अभी विशेष रूप से केवल क्विज प्रश्नों में सक्रिय है)</li>
+              <li>रात में या कम रोशनी में बिना आँखों पर ज़ोर डाले पढ़ने के लिए हेडर में मौजूद सूरज/चाँद (Light / Dark Mode) आइकन का उपयोग करें।</li>
+            </ul>
+          </li>
+          <li>
+            <strong>सहायता और संपर्क (Talk to us):</strong>
+            <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+              <li>किसी भी सुझाव, समस्या या प्रश्न के लिए Student Dashboard में सबसे नीचे &lsquo;Talk to us&rsquo; पर क्लिक करें। यहाँ से आप सीधे Message to Admin भेज सकते हैं या WhatsApp / Telegram पर जुड़ सकते हैं।</li>
+            </ul>
+          </li>
+        </ul>
+      </article>
     </div>
   )
 }
@@ -1445,10 +3847,14 @@ function StudentView({
   profile,
   isAdmin,
   quizResults,
+  leaderboardList = [],
   onOpenPath,
+  showQuizOneLiner = true,
   onToggleBookmark,
   onSignIn,
   onOpenFile,
+  publishedQuizzes = [],
+  onProfileUpdated,
 }) {
   return (
     <>
@@ -1459,21 +3865,31 @@ function StudentView({
           profile={profile}
           quizResults={quizResults}
           onSignIn={onSignIn}
+          onProfileUpdated={onProfileUpdated}
         />
       ) : null}
       {view === 'leaderboard' ? (
-        <Leaderboard t={t} user={user} isAdmin={isAdmin} onSignIn={onSignIn} />
+        <Leaderboard
+          t={t}
+          user={user}
+          profile={profile}
+          isAdmin={isAdmin}
+          leaderboardList={leaderboardList}
+          onSignIn={onSignIn}
+        />
       ) : null}
       {view === 'progress' ? (
         <Progress t={t} user={user} quizResults={quizResults} onSignIn={onSignIn} />
       ) : null}
-      {view === 'bookmarks' ? (
+      {view === 'bookmarks' || view === 'bookmarked-oneliner' ? (
         <Bookmarks
           user={user}
           profile={profile}
           onOpenPath={onOpenPath}
           onToggleBookmark={onToggleBookmark}
           onSignIn={onSignIn}
+          publishedQuizzes={publishedQuizzes}
+          activeTab={view === 'bookmarked-oneliner' ? 'oneliner' : 'questions'}
         />
       ) : null}
       {view === 'downloads' ? (
@@ -1486,6 +3902,7 @@ function StudentView({
 
 function renderBody({
   t,
+  theme = 'light',
   view,
   routeSlug,
   category,
@@ -1496,19 +3913,31 @@ function renderBody({
   publishedPyq,
   publishedNotes,
   publishedQuizzes,
+  publishedPracticeSets = [],
+  publishedNcertQuizzes = [],
+  siteSettings = null,
+  contentLoading = false,
   query,
   user,
   profile,
   isAdmin,
   quizResults,
+  leaderboardList = [],
+  allIndiaRank = 0,
   isBookmarked,
   onToggleBookmark,
   onTrackDownload,
   onOpenFile,
   onSignIn,
   onOpenPath,
+  showQuizOneLiner = true,
+  questionBookmarks = [],
   onHome,
   onStartQuiz,
+  onStartBookmarkedQuiz,
+  onShareQuiz,
+  onViewLeaderboard,
+  onProfileUpdated,
 }) {
   if (query.trim().length > 0) {
     return (
@@ -1535,10 +3964,15 @@ function renderBody({
         slug={routeSlug}
         publishedPosts={publishedPosts}
         publishedPages={publishedPages}
+        contentLoading={contentLoading}
         onHome={onHome}
         isBookmarked={isBookmarked}
         onToggleBookmark={onToggleBookmark}
         onOpenFile={onOpenFile}
+        onOpenPath={onOpenPath}
+        user={user}
+        onSignIn={onSignIn}
+        theme={theme}
       />
     )
   }
@@ -1548,7 +3982,11 @@ function renderBody({
         t={t}
         slug={routeSlug}
         publishedPages={publishedPages}
+        contentLoading={contentLoading}
         onHome={onHome}
+        onOpenPath={onOpenPath}
+        user={user}
+        onSignIn={onSignIn}
       />
     )
   }
@@ -1561,17 +3999,31 @@ function renderBody({
         publishedPosts={publishedPosts}
         onOpenPath={onOpenPath}
         onHome={onHome}
+        user={user}
+        onSignIn={onSignIn}
       />
     )
   }
   if (view === 'notfound') {
-    const rawSlug = (window.location.hash || '')
+    if (contentLoading) {
+      return (
+        <article className="panel article-panel" style={{ padding: '48px 24px', textAlign: 'center' }}>
+          <div className="skeleton-line" style={{ width: '50%', height: 26, margin: '0 auto 16px', borderRadius: 4 }} />
+          <div className="skeleton-line" style={{ width: '85%', height: 16, margin: '0 auto 10px', borderRadius: 4 }} />
+          <p style={{ color: 'var(--text-muted, #64748b)', fontSize: '0.95rem' }}>
+            {t.loading || 'सामग्री लोड हो रही है…'}
+          </p>
+        </article>
+      )
+    }
+    const rawSlug = (window.location.pathname || window.location.hash || '')
       .replace(/^#\/?/, '')
+      .replace(/^\/+/, '')
       .split('?')[0]
       .replace(/\/+$/, '')
     const fallbackPage = rawSlug
       ? publishedPages.find(
-          (p) => String(p.slug || '').toLowerCase() === rawSlug.toLowerCase(),
+          (p) => String(p.slug || '').toLowerCase() === rawSlug.toLowerCase() && p.status === 'published',
         )
       : null
     if (fallbackPage) {
@@ -1580,7 +4032,63 @@ function renderBody({
           t={t}
           slug={fallbackPage.slug}
           publishedPages={publishedPages}
+          contentLoading={contentLoading}
           onHome={onHome}
+          onOpenPath={onOpenPath}
+          user={user}
+          onSignIn={onSignIn}
+        />
+      )
+    }
+    const fallbackPost = rawSlug
+      ? publishedPosts.find(
+          (p) =>
+            String(p.slug || p.id || '').toLowerCase() === rawSlug.toLowerCase() &&
+            p.status !== 'draft',
+        )
+      : null
+    if (fallbackPost) {
+      return (
+        <PostDetailView
+          t={t}
+          slug={fallbackPost.slug || fallbackPost.id}
+          publishedPosts={publishedPosts}
+          publishedPages={publishedPages}
+          contentLoading={contentLoading}
+          onHome={onHome}
+          isBookmarked={isBookmarked}
+          onToggleBookmark={onToggleBookmark}
+          onOpenFile={onOpenFile}
+          onOpenPath={onOpenPath}
+          user={user}
+          onSignIn={onSignIn}
+          theme={theme}
+        />
+      )
+    }
+    if (rawSlug === 'kvs' || rawSlug === 'kvs-nvs' || rawSlug === 'emrs' || rawSlug === 'upessc') {
+      const targetView = (rawSlug === 'kvs' || rawSlug === 'kvs-nvs') ? 'kvs' : rawSlug
+      return (
+        <SectionPage
+          t={t}
+          theme={theme}
+          view={targetView}
+          publishedPages={publishedPages}
+          publishedPosts={publishedPosts}
+          publishedNcert={publishedNcert}
+          publishedPyq={publishedPyq}
+          publishedNotes={publishedNotes}
+          publishedQuizzes={publishedQuizzes}
+          contentLoading={contentLoading}
+          onOpenPath={onOpenPath}
+          onStartQuiz={onStartQuiz}
+          onShareQuiz={onShareQuiz}
+          onViewLeaderboard={onViewLeaderboard}
+          onTrackDownload={onTrackDownload}
+          onOpenFile={onOpenFile}
+          onHome={onHome}
+          user={user}
+          onSignIn={onSignIn}
         />
       )
     }
@@ -1594,6 +4102,9 @@ function renderBody({
       </header>
     )
   }
+  if (view === 'timer' || (view === 'page' && String(routeSlug || '').toLowerCase() === 'timer')) {
+    return <ExamDatesPage />
+  }
   if (isStudentView(view)) {
     return (
       <StudentView
@@ -1603,10 +4114,13 @@ function renderBody({
         profile={profile}
         isAdmin={isAdmin}
         quizResults={quizResults}
+        leaderboardList={leaderboardList}
         onOpenPath={onOpenPath}
         onToggleBookmark={onToggleBookmark}
         onSignIn={onSignIn}
         onOpenFile={onOpenFile}
+        publishedQuizzes={publishedQuizzes}
+        onProfileUpdated={onProfileUpdated}
       />
     )
   }
@@ -1618,18 +4132,26 @@ function renderBody({
         publishedPosts={publishedPosts}
         publishedNotes={publishedNotes}
         publishedQuizzes={publishedQuizzes}
-        profile={profile}
+        publishedPracticeSets={publishedPracticeSets}
+        publishedNcertQuizzes={publishedNcertQuizzes}
         quizResults={quizResults}
+        contentLoading={contentLoading}
         onOpenPath={onOpenPath}
+        questionBookmarks={questionBookmarks}
         onStartQuiz={onStartQuiz}
+        onStartBookmarkedQuiz={onStartBookmarkedQuiz}
+        onShareQuiz={onShareQuiz}
+        onViewLeaderboard={onViewLeaderboard}
         onTrackDownload={onTrackDownload}
         onOpenFile={onOpenFile}
+        showQuizOneLiner={showQuizOneLiner}
       />
     )
   }
   return (
     <SectionPage
       t={t}
+      theme={theme}
       view={view}
       publishedPages={publishedPages}
       publishedPosts={publishedPosts}
@@ -1637,11 +4159,23 @@ function renderBody({
       publishedPyq={publishedPyq}
       publishedNotes={publishedNotes}
       publishedQuizzes={publishedQuizzes}
+      publishedPracticeSets={publishedPracticeSets}
+      publishedNcertQuizzes={publishedNcertQuizzes}
+      siteSettings={siteSettings}
+      quizResults={quizResults}
+      contentLoading={contentLoading}
       onOpenPath={onOpenPath}
+      questionBookmarks={questionBookmarks}
       onStartQuiz={onStartQuiz}
+      onStartBookmarkedQuiz={onStartBookmarkedQuiz}
+      onShareQuiz={onShareQuiz}
+      onViewLeaderboard={onViewLeaderboard}
       onTrackDownload={onTrackDownload}
       onOpenFile={onOpenFile}
       onHome={onHome}
+      user={user}
+      onSignIn={onSignIn}
+      showQuizOneLiner={showQuizOneLiner}
     />
   )
 }
@@ -1649,51 +4183,127 @@ function renderBody({
 export default function MainContent(props) {
   const { user, profile, isAdmin, signInWithGoogle, requireAuth } = useAuth()
   const [activeQuiz, setActiveQuiz] = useState(null)
+  const [activeQuizOneLiner, setActiveQuizOneLiner] = useState(false)
+  const [leaderboardQuiz, setLeaderboardQuiz] = useState(null)
+  const [activeDocument, setActiveDocument] = useState(null)
   const [quizResults, setQuizResults] = useState([])
-
-  const refreshQuizResults = useCallback(async () => {
-    if (!user?.uid) return
-    const list = await listUserQuizResults(user.uid).catch(() => [])
-    setQuizResults(list)
-  }, [user])
+  const [leaderboardList, setLeaderboardList] = useState([])
+  const [activeStudentCode, setActiveStudentCode] = useState(() => getStoredStudentCode())
 
   useEffect(() => {
-    if (!user?.uid) return undefined
+    const handleCodeChanged = () => {
+      setActiveStudentCode(getStoredStudentCode())
+    }
+    window.addEventListener('swadhyay_student_code_changed', handleCodeChanged)
+    return () => window.removeEventListener('swadhyay_student_code_changed', handleCodeChanged)
+  }, [])
+
+  const refreshLeaderboard = useCallback(async (force = false) => {
+    if (PAUSE_GLOBAL_LEADERBOARD) return
+    if (force) invalidateLeaderboardCache()
+    const list = await listLeaderboardEntries(user, profile, force).catch(() => [])
+    setLeaderboardList(list)
+  }, [user, profile])
+
+  const refreshQuizResults = useCallback(async () => {
+    const code = getStoredStudentCode()
+    if (!user?.uid && !code) {
+      setQuizResults([])
+    } else {
+      const list = await listUserQuizResults(user?.uid || '', code).catch(() => [])
+      setQuizResults(list)
+    }
+    if (!PAUSE_GLOBAL_LEADERBOARD) {
+      refreshLeaderboard(true)
+    }
+  }, [user, refreshLeaderboard])
+
+  useEffect(() => {
+    const handleQuizDone = () => {
+      void refreshQuizResults()
+    }
+    window.addEventListener('swadhyay_quiz_completed', handleQuizDone)
+    return () => window.removeEventListener('swadhyay_quiz_completed', handleQuizDone)
+  }, [refreshQuizResults])
+
+  useEffect(() => {
+    if (PAUSE_GLOBAL_LEADERBOARD) {
+      setLeaderboardList([])
+      return undefined
+    }
     let active = true
-    listUserQuizResults(user.uid)
+    listLeaderboardEntries(user, profile)
+      .then((list) => {
+        if (active) setLeaderboardList(list)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [user, profile, quizResults, activeStudentCode])
+
+  const allIndiaRank = useMemo(() => {
+    if (PAUSE_GLOBAL_LEADERBOARD) return '—'
+    const me = leaderboardList.find((e) => e.isCurrentUser)
+    if (me && me.rank) return me.rank
+    if (user && quizResults.length > 0) return 1
+    return 0
+  }, [user, leaderboardList, quizResults])
+
+  useEffect(() => {
+    if (!user?.uid && !activeStudentCode) return undefined
+    let active = true
+    listUserQuizResults(user?.uid || '', activeStudentCode)
       .then((list) => {
         if (active) setQuizResults(list)
       })
       .catch(() => {
         if (active) setQuizResults([])
       })
+    if (!user?.uid && activeStudentCode) {
+      syncBookmarksForStudentCode(activeStudentCode).catch(() => {})
+      syncDownloadsForStudentCode(activeStudentCode).catch(() => {})
+    }
     return () => {
       active = false
     }
-  }, [user])
+  }, [user, activeStudentCode])
 
-  const visibleQuizResults = user?.uid ? quizResults : []
+  const visibleQuizResults = quizResults
+
+  const [bookmarkVersion, setBookmarkVersion] = useState(0)
+
+  useEffect(() => {
+    const refresh = () => setBookmarkVersion((v) => v + 1)
+    window.addEventListener(BOOKMARK_CHANGED_EVENT, refresh)
+    window.addEventListener('storage', refresh)
+    return () => {
+      window.removeEventListener(BOOKMARK_CHANGED_EVENT, refresh)
+      window.removeEventListener('storage', refresh)
+    }
+  }, [])
 
   const isBookmarked = useCallback(
     (id, type = 'post') => {
-      const list = Array.isArray(profile?.bookmarks) ? profile.bookmarks : []
+      void bookmarkVersion
+      const list = getEffectiveBookmarks(user?.uid, profile?.bookmarks)
       return list.some((b) => b.id === id && b.type === type)
     },
-    [profile],
+    [profile?.bookmarks, user?.uid, bookmarkVersion],
   )
+
+  const questionBookmarks = useMemo(() => {
+    void bookmarkVersion
+    const list = getEffectiveBookmarks(user?.uid, profile?.bookmarks)
+    return list.filter((b) => b && b.type === 'question')
+  }, [profile?.bookmarks, user?.uid, bookmarkVersion])
 
   const handleToggleBookmark = useCallback(
     async (item) => {
-      if (!user?.uid) {
-        requireAuth(() => toggleUserBookmark(user?.uid, profile?.bookmarks || [], item), {
-          type: 'bookmark',
-          itemName: item.title,
-        })
-        return
-      }
-      await toggleUserBookmark(user.uid, profile?.bookmarks || [], item)
+      const current = getEffectiveBookmarks(user?.uid, profile?.bookmarks)
+      await toggleUserBookmark(user?.uid || '', current, item)
     },
-    [user, profile, requireAuth],
+    [user?.uid, profile?.bookmarks],
   )
 
   const handleTrackDownload = useCallback(
@@ -1705,59 +4315,244 @@ export default function MainContent(props) {
         category: item.category,
         uid: user?.uid || '',
       })
-      if (user?.uid) {
-        recordUserDownload(user.uid, profile?.downloads || [], item)
-      }
+      recordUserDownload(user?.uid || '', profile?.downloads || [], item)
     },
     [user, profile],
   )
 
-  const handleStartQuiz = useCallback(
-    (quiz) => {
-      if (!quiz) return
-      if (!user) {
-        requireAuth(() => setActiveQuiz(quiz), {
-          type: 'quiz',
-          itemType: 'quiz',
-          itemName: quiz.title,
-        })
+  const [toastMsg, setToastMsg] = useState('')
+  const toastTimerRef = useRef(null)
+
+  const showToast = useCallback((msg) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    setToastMsg(msg)
+    toastTimerRef.current = setTimeout(() => {
+      setToastMsg('')
+    }, 2400)
+  }, [])
+
+  const handleStartBookmarkedQuiz = useCallback(
+    async (quiz, matchedBookmarks = []) => {
+      if (!Array.isArray(matchedBookmarks) || matchedBookmarks.length === 0) {
+        showToast('इस क्विज़ में अभी कोई बुकमार्क प्रश्न नहीं है।')
         return
       }
+      let resolvedList = matchedBookmarks
+      const needsResolution = matchedBookmarks.some(
+        (b) => !Array.isArray(b.options) || b.options.length === 0,
+      )
+      if (needsResolution && user?.uid) {
+        try {
+          const updated = await resolveQuestionBookmarks(user.uid, matchedBookmarks)
+          if (Array.isArray(updated) && updated.length > 0) {
+            resolvedList = updated
+          }
+        } catch {}
+      }
+      dismissedQuizRef.current = ''
+      setActiveQuizOneLiner(false)
+      setActiveQuiz({
+        ...quiz,
+        id: `bookmarked_${quiz?.id || 'quiz'}`,
+        title: `${quiz?.title ? `${quiz.title} — ` : ''}बुकमार्क्ड प्रश्नों की क्विज़`,
+        isCustomInlineQuiz: true,
+        questions: resolvedList,
+        durationMinutes: Math.max(5, resolvedList.length),
+        showOneLiner: false,
+      })
+    },
+    [showToast, user?.uid],
+  )
+
+  const handleShareQuiz = useCallback(
+    async (quiz) => {
+      if (!quiz) return
+      const url = getQuizShareUrl(quiz)
+      const itemType = String(quiz.itemType || '').toLowerCase()
+      const isPractice = itemType === 'practice'
+      const isNcert = itemType === 'ncert'
+      const shareTitle =
+        String(quiz.title || '').trim() ||
+        (isPractice ? 'प्रैक्टिस सेट' : isNcert ? 'NCERT क्विज़' : 'क्विज़')
+      const shareText = shareTitle
+      const fullShareMessage = `${shareText}\n${url}`
+      const shareData = {
+        title: shareTitle,
+        text: fullShareMessage,
+      }
+
+      const isMobileDevice = isAndroid() || isIOS()
+      if (
+        isMobileDevice &&
+        typeof navigator !== 'undefined' &&
+        navigator.share &&
+        (!navigator.canShare || navigator.canShare(shareData))
+      ) {
+        try {
+          await navigator.share(shareData)
+          return
+        } catch (err) {
+          if (err.name === 'AbortError') return
+        }
+      }
+
+      const copiedMsg = isPractice
+        ? '📋 प्रैक्टिस सेट संदेश व लिंक कॉपी हो गया!'
+        : isNcert
+          ? '📋 NCERT क्विज़ संदेश व लिंक कॉपी हो गया!'
+          : '📋 क्विज़ संदेश व लिंक कॉपी हो गया!'
+
+      try {
+        await navigator.clipboard.writeText(fullShareMessage)
+        showToast(copiedMsg)
+      } catch {
+        const ta = document.createElement('textarea')
+        ta.value = fullShareMessage
+        ta.style.position = 'fixed'
+        ta.style.opacity = '0'
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        document.body.removeChild(ta)
+        showToast(copiedMsg)
+      }
+    },
+    [showToast],
+  )
+
+  const dismissedQuizRef = useRef('')
+
+  const handleStartQuiz = useCallback(
+    (quiz, options = {}) => {
+      if (!quiz) return
+      const isOneLiner = Boolean(options?.oneLiner)
+      if (isOneLiner) {
+        enterFullscreenHideBars()
+      }
+      dismissedQuizRef.current = ''
+      setActiveQuizOneLiner(isOneLiner)
       setActiveQuiz(quiz)
     },
-    [user, requireAuth],
+    [],
   )
+
+  const handleCloseQuiz = useCallback(() => {
+    const closingQuiz = activeQuiz
+    if (closingQuiz) {
+      dismissedQuizRef.current = String(closingQuiz.id || closingQuiz.slug || '').toLowerCase()
+    }
+    setActiveQuiz(null)
+    setActiveQuizOneLiner(false)
+    if (props.routeSlug) {
+      const closingType = String(closingQuiz?.itemType || '').toLowerCase()
+      const isPractice = props.view === 'practice' || closingType === 'practice'
+      const isNcert = props.view === 'ncert' || closingType === 'ncert'
+      const fallbackPath = isPractice ? '/practice' : isNcert ? '/ncert' : '/quiz'
+      if (props.onOpenPath) {
+        props.onOpenPath(fallbackPath)
+      } else {
+        navigateToPath(fallbackPath)
+      }
+    }
+  }, [activeQuiz, props.routeSlug, props.view, props.onOpenPath])
+
+  // Deep-link auto launcher: if user arrives at /#/quiz/:slug, /#/practice/:slug or /#/ncert/:slug, auto open that set
+  useEffect(() => {
+    if ((props.view !== 'quiz' && props.view !== 'practice' && props.view !== 'ncert') || !props.routeSlug) return
+    const quizzesList = Array.isArray(props.publishedQuizzes) ? props.publishedQuizzes : []
+    const practiceList = Array.isArray(props.publishedPracticeSets) ? props.publishedPracticeSets : []
+    const ncertList = Array.isArray(props.publishedNcertQuizzes) ? props.publishedNcertQuizzes : []
+    if (!quizzesList.length && !practiceList.length && !ncertList.length) return
+
+    const targetSlug = decodeURIComponent(props.routeSlug).trim()
+    const targetSlugLower = targetSlug.toLowerCase()
+
+    // If user explicitly closed/dismissed this quiz, do not auto re-launch it
+    if (
+      dismissedQuizRef.current &&
+      (dismissedQuizRef.current === targetSlug || dismissedQuizRef.current === targetSlugLower)
+    ) {
+      return
+    }
+
+    const matchesSlug = (q) =>
+      q &&
+      (q.id === targetSlug ||
+        String(q.id || '').toLowerCase() === targetSlugLower ||
+        String(q.slug || '').toLowerCase() === targetSlugLower)
+
+    const primaryList =
+      props.view === 'practice'
+        ? practiceList
+        : props.view === 'ncert'
+          ? ncertList
+          : quizzesList
+    const secondaryList =
+      props.view === 'practice'
+        ? [...quizzesList, ...ncertList]
+        : props.view === 'ncert'
+          ? [...quizzesList, ...practiceList]
+          : [...practiceList, ...ncertList]
+    const foundInPrimary = primaryList.find(matchesSlug)
+    const foundInSecondary = foundInPrimary ? null : secondaryList.find(matchesSlug)
+
+    // If a practice/ncert set was opened via an old /#/quiz/:id link, switch route to /practice/:id or /ncert/:id
+    if (props.view === 'quiz' && foundInSecondary) {
+      const secType = String(foundInSecondary.itemType || '').toLowerCase()
+      const targetPrefix = secType === 'ncert' ? 'ncert' : 'practice'
+      const targetPath = `/${targetPrefix}/${encodeURIComponent(targetSlug)}`
+      if (props.onOpenPath) {
+        props.onOpenPath(targetPath)
+      } else {
+        navigateToPath(targetPath, { replace: true })
+      }
+      return
+    }
+
+    const foundQuiz = foundInPrimary || foundInSecondary
+    if (foundQuiz) {
+      if (!activeQuiz || activeQuiz.id !== foundQuiz.id) {
+        setActiveQuiz(foundQuiz)
+      }
+    }
+  }, [
+    props.view,
+    props.routeSlug,
+    props.publishedQuizzes,
+    props.publishedPracticeSets,
+    props.publishedNcertQuizzes,
+    props.onOpenPath,
+    activeQuiz,
+  ])
 
   const handleOpenFile = useCallback(
     (e, item) => {
       if (!item?.href) return
-      if (!user) {
-        if (e && typeof e.preventDefault === 'function') {
-          e.preventDefault()
-        }
-        requireAuth(
-          () => {
-            window.open(item.href, '_blank', 'noopener,noreferrer')
-            handleTrackDownload(item)
-          },
-          {
-            type: 'file',
-            itemType: item.type || 'file',
-            itemName: item.title,
-          },
-        )
-        return
+      if (e && typeof e.preventDefault === 'function') {
+        e.preventDefault()
       }
+      setActiveDocument(item)
       handleTrackDownload(item)
     },
-    [user, requireAuth, handleTrackDownload],
+    [handleTrackDownload],
   )
 
-  const handlePromptSignIn = useCallback(() => {
-    requireAuth(null, {
-      isWelcome: false,
-    })
-  }, [requireAuth])
+  const handlePromptSignIn = useCallback(async () => {
+    try {
+      const current =
+        window.location.pathname && window.location.pathname !== '/'
+          ? `${window.location.pathname}${window.location.search || ''}`
+          : window.location.hash
+            ? window.location.hash.replace(/^#/, '')
+            : '/home'
+      if (current && current !== '/' && current !== '/home') {
+        sessionStorage.setItem('swadhyay_return_url', current)
+      }
+    } catch {}
+    if (signInWithGoogle) {
+      await signInWithGoogle()
+    }
+  }, [signInWithGoogle])
 
   return (
     <main className="main" id="content">
@@ -1767,25 +4562,72 @@ export default function MainContent(props) {
         profile,
         isAdmin,
         quizResults: visibleQuizResults,
+        leaderboardList,
+        allIndiaRank,
         isBookmarked,
+        questionBookmarks,
         onToggleBookmark: handleToggleBookmark,
         onTrackDownload: handleTrackDownload,
         onOpenFile: handleOpenFile,
         onSignIn: handlePromptSignIn,
         onStartQuiz: handleStartQuiz,
+        onStartBookmarkedQuiz: handleStartBookmarkedQuiz,
+        onShareQuiz: handleShareQuiz,
+        onViewLeaderboard: (quiz) => setLeaderboardQuiz(quiz),
+        onProfileUpdated: refreshLeaderboard,
       })}
       {activeQuiz ? (
-        <QuizRunnerModal
-          quiz={activeQuiz}
-          siteTheme={props.theme}
-          siteLang={props.lang}
-          onThemeChange={props.onTheme}
-          onLangChange={props.onLang}
-          onClose={() => setActiveQuiz(null)}
-          onAttemptSaved={() => {
-            refreshQuizResults()
-          }}
-        />
+        <ErrorBoundary>
+          <Suspense fallback={null}>
+            <QuizRunnerModal
+              quiz={activeQuiz}
+              initialOneLiner={activeQuizOneLiner}
+              showOneLinerGlobal={
+                String(activeQuiz?.itemType || '').toLowerCase() === 'practice' || props.view === 'practice'
+                  ? props.siteSettings?.showPracticeOneLiner !== false
+                  : String(activeQuiz?.itemType || '').toLowerCase() === 'ncert' || props.view === 'ncert'
+                    ? props.siteSettings?.showNcertOneLiner !== false
+                    : props.showQuizOneLiner !== false
+              }
+              quizCollection="quizzes"
+              siteTheme={props.theme}
+              siteLang={props.lang}
+              onThemeChange={props.onTheme}
+              onLangChange={props.onLang}
+              onClose={handleCloseQuiz}
+              onShare={() => handleShareQuiz(activeQuiz)}
+              onAttemptSaved={() => {
+                refreshQuizResults()
+              }}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      ) : null}
+      {activeDocument ? (
+        <Suspense fallback={null}>
+          <DocumentViewerModal
+            document={activeDocument}
+            theme={props.theme}
+            onClose={() => setActiveDocument(null)}
+            onTrackDownload={handleTrackDownload}
+          />
+        </Suspense>
+      ) : null}
+      {leaderboardQuiz ? (
+        <ErrorBoundary>
+          <Suspense fallback={null}>
+            <QuizLeaderboardModal
+              quiz={leaderboardQuiz}
+              onClose={() => setLeaderboardQuiz(null)}
+              onStartQuiz={handleStartQuiz}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      ) : null}
+      {toastMsg ? (
+        <div className="share-floating-toast" role="status" aria-live="polite">
+          {toastMsg}
+        </div>
       ) : null}
     </main>
   )

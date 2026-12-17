@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { adminConfirm } from './adminDialog.jsx'
 import {
   History,
   Lock,
@@ -130,9 +131,10 @@ export default function PermissionsManager() {
     const target = studentCandidates.find((u) => u.id === selectedCandidateUid)
     if (!target) return
     if (
-      !window.confirm(
+      !(await adminConfirm(
         `Grant ${ROLE_LABELS[candidateRole]} access to ${target.displayName || target.email}?`,
-      )
+        { danger: false },
+      ))
     ) {
       return
     }
@@ -164,9 +166,10 @@ export default function PermissionsManager() {
     if (adminUser.email?.toLowerCase() === SUPER_ADMIN_EMAIL) return
     if (nextRole === adminUser.role) return
     if (
-      !window.confirm(
+      !(await adminConfirm(
         `Change role for ${adminUser.displayName || adminUser.email} from ${ROLE_LABELS[adminUser.role]} to ${ROLE_LABELS[nextRole]}?`,
-      )
+        { danger: false },
+      ))
     ) {
       return
     }
@@ -193,9 +196,9 @@ export default function PermissionsManager() {
     if (adminUser.email?.toLowerCase() === SUPER_ADMIN_EMAIL) return
     const nextStatus = adminUser.accountStatus === 'inactive' ? 'active' : 'inactive'
     if (
-      !window.confirm(
+      !(await adminConfirm(
         `${nextStatus === 'inactive' ? 'Deactivate' : 'Activate'} admin account for ${adminUser.email}?`,
-      )
+      ))
     ) {
       return
     }
@@ -221,9 +224,9 @@ export default function PermissionsManager() {
   async function handleRevoke(adminUser) {
     if (adminUser.email?.toLowerCase() === SUPER_ADMIN_EMAIL) return
     if (
-      !window.confirm(
+      !(await adminConfirm(
         `Revoke all admin access for ${adminUser.displayName || adminUser.email} and revert to Student?`,
-      )
+      ))
     ) {
       return
     }

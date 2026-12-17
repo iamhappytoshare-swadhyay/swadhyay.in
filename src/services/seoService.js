@@ -1,6 +1,10 @@
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore'
 import { db } from '../firebase.js'
 import { logActivity } from './auditService.js'
+import { readWithRtdbFallback, writeRtdbNode } from './rtdbHelper.js'
+
+const SEO_GLOBAL_RTDB_PATH = 'settings/seo_global'
+const SEO_ROBOTS_RTDB_PATH = 'settings/seo_robots'
 
 export const DEFAULT_GLOBAL_SEO = {
   siteTitle: 'Swadhyay — NCERT, PYQ, Notes & Quizzes',
@@ -18,7 +22,7 @@ export const DEFAULT_GLOBAL_SEO = {
 export const DEFAULT_ROBOTS_TXT = [
   'User-agent: *',
   'Allow: /',
-  'Disallow: /#/admin',
+  'Disallow: /admin',
   '',
   'Sitemap: https://swadhyay.in/sitemap.xml',
 ].join('\n')
@@ -39,11 +43,17 @@ export function validateRobotsTxt(content) {
 }
 
 export async function getGlobalSeoSettings() {
-  if (!db) return { ...DEFAULT_GLOBAL_SEO }
   try {
-    const snap = await getDoc(doc(db, 'seo_settings', 'global'))
-    if (!snap.exists()) return { ...DEFAULT_GLOBAL_SEO }
-    return { ...DEFAULT_GLOBAL_SEO, ...snap.data() }
+    return await readWithRtdbFallback({
+      rtdbPath: SEO_GLOBAL_RTDB_PATH,
+      normalizeRtdb: (data) => ({ ...DEFAULT_GLOBAL_SEO, ...(data || {}) }),
+      firestoreFetcher: async () => {
+        if (!db) return { ...DEFAULT_GLOBAL_SEO }
+        const snap = await getDoc(doc(db, 'seo_settings', 'global'))
+        if (!snap.exists()) return { ...DEFAULT_GLOBAL_SEO }
+        return { ...DEFAULT_GLOBAL_SEO, ...snap.data() }
+      },
+    })
   } catch {
     return { ...DEFAULT_GLOBAL_SEO }
   }
@@ -58,6 +68,12 @@ export async function saveGlobalSeoSettings(settings, user) {
     updatedAt: serverTimestamp(),
   }
   await setDoc(doc(db, 'seo_settings', 'global'), payload, { merge: true })
+  await writeRtdbNode(SEO_GLOBAL_RTDB_PATH, {
+    ...DEFAULT_GLOBAL_SEO,
+    ...settings,
+    updatedBy: user?.email || 'Admin',
+    updatedAtMs: Date.now(),
+  })
   await logActivity({
     user,
     role: user?.role || 'admin',
@@ -70,11 +86,18 @@ export async function saveGlobalSeoSettings(settings, user) {
 }
 
 export async function getRobotsTxtSettings() {
-  if (!db) return DEFAULT_ROBOTS_TXT
   try {
-    const snap = await getDoc(doc(db, 'seo_settings', 'robots'))
-    if (!snap.exists()) return DEFAULT_ROBOTS_TXT
-    return snap.data()?.content || DEFAULT_ROBOTS_TXT
+    return await readWithRtdbFallback({
+      rtdbPath: SEO_ROBOTS_RTDB_PATH,
+      normalizeRtdb: (data) => data?.content || DEFAULT_ROBOTS_TXT,
+      toRtdbPayload: (content) => ({ content: String(content || DEFAULT_ROBOTS_TXT), updatedAtMs: Date.now() }),
+      firestoreFetcher: async () => {
+        if (!db) return DEFAULT_ROBOTS_TXT
+        const snap = await getDoc(doc(db, 'seo_settings', 'robots'))
+        if (!snap.exists()) return DEFAULT_ROBOTS_TXT
+        return snap.data()?.content || DEFAULT_ROBOTS_TXT
+      },
+    })
   } catch {
     return DEFAULT_ROBOTS_TXT
   }
@@ -91,6 +114,11 @@ export async function saveRobotsTxtSettings(content, user) {
     },
     { merge: true },
   )
+  await writeRtdbNode(SEO_ROBOTS_RTDB_PATH, {
+    content: String(content || ''),
+    updatedBy: user?.email || 'Admin',
+    updatedAtMs: Date.now(),
+  })
   await logActivity({
     user,
     role: user?.role || 'admin',

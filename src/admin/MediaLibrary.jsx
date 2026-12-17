@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { adminConfirm } from './adminDialog.jsx'
 import {
   Check,
   Copy,
@@ -256,7 +257,7 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
   }
 
   async function handleDelete(item) {
-    if (!window.confirm(`Delete "${item.name}" from Cloudflare R2 and Firestore?`)) return
+    if (!(await adminConfirm(`Delete "${item.name}" from Cloudflare R2 and Firestore?`))) return
     setStatusMessage('')
     setErrorReferences([])
     try {

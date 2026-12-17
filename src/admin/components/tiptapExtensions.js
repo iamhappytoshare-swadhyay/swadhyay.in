@@ -1,4 +1,49 @@
-import { Mark, Node, mergeAttributes } from '@tiptap/core'
+import { Extension, Mark, Node, mergeAttributes } from '@tiptap/core'
+
+export const LineHeight = Extension.create({
+  name: 'lineHeight',
+
+  addOptions() {
+    return {
+      types: ['paragraph', 'heading', 'listItem', 'blockquote'],
+    }
+  },
+
+  addGlobalAttributes() {
+    return [
+      {
+        types: this.options.types,
+        attributes: {
+          lineHeight: {
+            default: null,
+            parseHTML: (element) => element.style.lineHeight || null,
+            renderHTML: (attributes) =>
+              attributes.lineHeight ? { style: `line-height: ${attributes.lineHeight}` } : {},
+          },
+        },
+      },
+    ]
+  },
+
+  addCommands() {
+    return {
+      setLineHeight:
+        (lineHeight) =>
+        ({ commands }) => {
+          const val = lineHeight || null
+          return this.options.types
+            .map((type) => commands.updateAttributes(type, { lineHeight: val }))
+            .some(Boolean)
+        },
+      unsetLineHeight:
+        () =>
+        ({ commands }) =>
+          this.options.types
+            .map((type) => commands.resetAttributes(type, 'lineHeight'))
+            .some(Boolean),
+    }
+  },
+})
 
 export const StyledText = Mark.create({
   name: 'styledText',

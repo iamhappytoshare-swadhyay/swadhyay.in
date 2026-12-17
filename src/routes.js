@@ -15,6 +15,7 @@ export const STUDENT_ITEMS = [
   { id: 'leaderboard', path: '/leaderboard', icon: 'trophy', tone: 'amber' },
   { id: 'progress', path: '/progress', icon: 'chart', tone: 'teal' },
   { id: 'bookmarks', path: '/bookmarks', icon: 'bookmark', tone: 'violet' },
+  { id: 'bookmarked-oneliner', path: '/bookmarked-oneliner', icon: 'bookmark', tone: 'teal' },
   { id: 'downloads', path: '/downloads', icon: 'download', tone: 'blue' },
   { id: 'help', path: '/help', icon: 'help', tone: 'navy' },
 ]
@@ -22,21 +23,94 @@ export const STUDENT_ITEMS = [
 export const CATEGORY_ITEMS = [
   { id: 'history', icon: 'landmark', tone: 'amber' },
   { id: 'geography', icon: 'globe', tone: 'teal' },
+  { id: 'civics', icon: 'book', tone: 'blue' },
   { id: 'gk', icon: 'bulb', tone: 'violet' },
-  { id: 'affairs', icon: 'news', tone: 'blue' },
 ]
 
 const PATH_TO_VIEW = {
   '/': 'home',
+  '/index.html': 'home',
   '/home': 'home',
+  '/quizzes': 'quiz',
+  '/civics': 'civics',
+  '/gk': 'gk',
+  '/affairs': 'affairs',
+  '/current-affairs': 'affairs',
+  '/kvs': 'kvs',
+  '/kvs-nvs': 'kvs',
+  '/post/kvs': 'kvs',
+  '/post/kvs-nvs': 'kvs',
+  '/page/kvs': 'kvs',
+  '/page/kvs-nvs': 'kvs',
+  '/emrs': 'emrs',
+  '/post/emrs': 'emrs',
+  '/page/emrs': 'emrs',
+  '/upessc': 'upessc',
+  '/post/upessc': 'upessc',
+  '/page/upessc': 'upessc',
+  '/timer': 'timer',
+  '/page/timer': 'timer',
+  '/exam-dates': 'timer',
+  '/exam-update': 'timer',
+  '/exam-updates': 'timer',
+  '/page/exam-update': 'timer',
+  '/page/exam-updates': 'timer',
+  '/practice': 'practice',
+  '/page/practice': 'practice',
+  '/ncert': 'ncert',
+  '/page/ncert': 'ncert',
 }
 
 for (const item of [...NAV_ITEMS, ...STUDENT_ITEMS]) {
   PATH_TO_VIEW[item.path] = item.id
 }
 
+export function normalizeRoutePath(rawPath = '/home') {
+  let clean = String(rawPath || '').trim()
+  if (!clean) return '/home'
+  if (clean.startsWith('/#/')) clean = clean.slice(2)
+  else if (clean.startsWith('#/')) clean = clean.slice(1)
+  else if (clean.startsWith('#')) clean = clean.slice(1)
+  if (!clean.startsWith('/')) clean = `/${clean}`
+  return clean
+}
+
+export function navigateToPath(nextPath, { replace = false } = {}) {
+  if (typeof window === 'undefined') return
+  const normalized = normalizeRoutePath(nextPath)
+  const [pathOnly, queryPart] = normalized.split('?')
+  const targetUrl = queryPart !== undefined ? `${pathOnly}?${queryPart}` : pathOnly
+  const currentUrl = `${window.location.pathname || '/'}${window.location.search || ''}`
+  if (currentUrl !== targetUrl || window.location.hash) {
+    try {
+      if (replace) {
+        window.history.replaceState(null, '', targetUrl)
+      } else {
+        window.history.pushState(null, '', targetUrl)
+      }
+    } catch {
+      window.location.assign(targetUrl)
+      return
+    }
+  }
+  window.dispatchEvent(new CustomEvent('swadhyay_route_change', { detail: { path: targetUrl } }))
+}
+
 function extractHashPath() {
-  const raw = (window.location.hash || '').replace(/^#/, '')
+  if (typeof window === 'undefined') return '/home'
+  const rawHash = window.location.hash || ''
+  if (rawHash.startsWith('#/')) {
+    const hashBody = rawHash.slice(1)
+    const [hashPath, hashQuery] = hashBody.split('?')
+    const cleanPath = hashPath.startsWith('/') ? hashPath : `/${hashPath}`
+    const mergedQuery = hashQuery ? `?${hashQuery}` : window.location.search || ''
+    try {
+      window.history.replaceState(null, '', `${cleanPath}${mergedQuery}`)
+    } catch {}
+  }
+
+  let raw = (window.location.pathname || '/').trim()
+  if (raw === '/' || raw === '/index.html') raw = '/home'
   let path
   try {
     path = decodeURIComponent(raw.split('?')[0] || '/home')
@@ -44,21 +118,100 @@ function extractHashPath() {
     path = '/home'
   }
   if (!path.startsWith('/')) path = `/${path}`
+  const lowerPath = path.toLowerCase()
+  if (
+    lowerPath === '/kvs' ||
+    lowerPath === '/kvs_nvs' ||
+    lowerPath === '/2026/09/kvs-nvs-tier-2-score-ranking.html' ||
+    lowerPath === '/page/kvs' ||
+    lowerPath === '/page/kvs-nvs' ||
+    lowerPath === '/page/kvs_nvs' ||
+    lowerPath === '/post/kvs' ||
+    lowerPath === '/post/kvs-nvs' ||
+    lowerPath === '/post/kvs_nvs'
+  ) {
+    if (window.location.pathname !== '/kvs-nvs') {
+      try {
+        window.history.replaceState(null, '', '/kvs-nvs' + (window.location.search || ''))
+      } catch {}
+    }
+    return '/kvs-nvs'
+  }
+  if (lowerPath === '/page/emrs' || lowerPath === '/post/emrs') {
+    if (window.location.pathname !== '/emrs') {
+      try {
+        window.history.replaceState(null, '', '/emrs' + (window.location.search || ''))
+      } catch {}
+    }
+    return '/emrs'
+  }
+  if (lowerPath === '/page/upessc' || lowerPath === '/post/upessc') {
+    if (window.location.pathname !== '/upessc') {
+      try {
+        window.history.replaceState(null, '', '/upessc' + (window.location.search || ''))
+      } catch {}
+    }
+    return '/upessc'
+  }
   return path
 }
 
 export function readHash() {
   const path = extractHashPath()
-  if (path === '/admin' || path.startsWith('/admin/')) return 'admin'
-  if (path.startsWith('/post/')) return 'post'
-  if (path.startsWith('/page/')) return 'page'
-  if (path.startsWith('/category/')) return 'category'
-  return PATH_TO_VIEW[path] || 'notfound'
+  const lowerPath = path.toLowerCase()
+  if (lowerPath === '/admin' || lowerPath.startsWith('/admin/')) return 'admin'
+
+  // Special exam routes support aliases and direct paths
+  if (
+    lowerPath === '/kvs' ||
+    lowerPath === '/kvs-nvs' ||
+    lowerPath === '/kvs_nvs' ||
+    lowerPath === '/post/kvs' ||
+    lowerPath === '/post/kvs-nvs' ||
+    lowerPath === '/post/kvs_nvs' ||
+    lowerPath === '/page/kvs' ||
+    lowerPath === '/page/kvs-nvs' ||
+    lowerPath === '/page/kvs_nvs'
+  ) {
+    return 'kvs'
+  }
+  if (lowerPath === '/emrs' || lowerPath === '/post/emrs' || lowerPath === '/page/emrs') {
+    return 'emrs'
+  }
+  if (lowerPath === '/upessc' || lowerPath === '/post/upessc' || lowerPath === '/page/upessc') {
+    return 'upessc'
+  }
+  if (
+    lowerPath === '/timer' ||
+    lowerPath === '/page/timer' ||
+    lowerPath === '/exam-dates' ||
+    lowerPath === '/exam-update' ||
+    lowerPath === '/exam-updates' ||
+    lowerPath === '/page/exam-update' ||
+    lowerPath === '/page/exam-updates'
+  ) {
+    return 'timer'
+  }
+
+  if (lowerPath === '/practice' || lowerPath === '/practice/' || lowerPath === '/page/practice') {
+    return 'practice'
+  }
+  if (lowerPath.startsWith('/practice/') && path.length > 10) return 'practice'
+  if (lowerPath === '/ncert' || lowerPath === '/ncert/' || lowerPath === '/page/ncert') {
+    return 'ncert'
+  }
+  if (lowerPath.startsWith('/ncert/') && path.length > 7) return 'ncert'
+  if (lowerPath.startsWith('/post/')) return 'post'
+  if (lowerPath.startsWith('/page/')) return 'page'
+  if (lowerPath.startsWith('/category/')) return 'category'
+  if (lowerPath.startsWith('/quiz/') && path.length > 6) return 'quiz'
+  const normalizedLower = lowerPath.length > 1 ? lowerPath.replace(/\/+$/, '') : lowerPath
+  return PATH_TO_VIEW[normalizedLower] || 'notfound'
 }
 
 export function readDynamicSlug() {
   const path = extractHashPath()
-  for (const prefix of ['/post/', '/page/', '/category/']) {
+  for (const prefix of ['/post/', '/page/', '/category/', '/quiz/', '/practice/', '/ncert/']) {
     if (path.startsWith(prefix)) {
       return path.slice(prefix.length).split('/')[0] || ''
     }
@@ -87,5 +240,5 @@ export function isStudentView(view) {
 export function pathForCategory(id) {
   if (id === 'history') return '/history'
   if (id === 'geography') return '/geography'
-  return '/home'
+  return `/category/${id}`
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { adminConfirm } from './adminDialog.jsx'
 import {
   BookOpen,
   Cloud,
@@ -364,7 +365,7 @@ export default function NcertManager() {
     const msg = hasR2
       ? `Delete NCERT resource "${item.title}"? \n(Also delete the linked file from Cloudflare R2 ncrt bucket?)`
       : `Delete NCERT resource "${item.title}"?`
-    if (!window.confirm(msg)) return
+    if (!(await adminConfirm(msg))) return
 
     setSaving(true)
     try {

@@ -3,6 +3,7 @@ import { Edit3, ExternalLink, NotebookPen, Plus, RefreshCw, Save, Trash2 } from 
 import { useAuth } from '../context/AuthContext.jsx'
 import { deleteNote, listNotes, saveNote } from '../services/eduService.js'
 import MediaUrlField from './components/MediaUrlField.jsx'
+import { adminConfirm } from './adminDialog.jsx'
 
 const EMPTY_FORM = {
   title: '',
@@ -114,7 +115,7 @@ export default function NotesManager() {
   }
 
   async function handleDelete(item) {
-    if (!window.confirm(`Delete study note "${item.title}"?`)) return
+    if (!(await adminConfirm(`Delete study note "${item.title}"?`))) return
     setSaving(true)
     try {
       await deleteNote(item.id)

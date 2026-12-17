@@ -1,0 +1,18 @@
+# Swadhyay (Swadhyay.in)
+
+> Swadhyay.in is an Indian competitive & teaching exam preparation platform offering KVS-NVS, EMRS, and UPESSC score trackers & live rank analysis, bilingual (Hindi & English) online quizzes, 1-liner revision with natural Hindi Text-to-Speech (TTS), NCERT notes, previous year question papers (PYQ), and a Student Dashboard with All India Rank.
+
+## Core Tools & Sections
+- [Home](https://swadhyay.in/home): Main portal with latest quizzes, study posts, and exam updates.
+- [KVS-NVS Tier-2 Score Tracker & Live Analysis](https://swadhyay.in/kvs-nvs): Subject-wise and category-wise score analysis, rank estimation, and live filtered score list for PRT, TGT, and PGT posts.
+- [EMRS Score Tracker & Study Portal](https://swadhyay.in/emrs): EMRS score tracker, cutoff insights, notes, and practice quizzes.
+- [UPESSC Exam Tracker & Study Portal](https://swadhyay.in/upessc): UPESSC score tracker, cutoff data, notes, and quizzes.
+- [Online Quizzes](https://swadhyay.in/quiz): Bilingual (Hindi/English) MCQ tests with instant feedback, explanations, and per-quiz leaderboards.
+- [Practice Sets](https://swadhyay.in/practice): Topic-wise and exam-wise practice sets and 1-liner revision with Hindi TTS audio reader.
+- [NCERT Notes & Quizzes](https://swadhyay.in/ncert): Chapter-wise NCERT PDFs, notes, and practice quizzes.
+- [Previous Year Question Papers (PYQ)](https://swadhyay.in/pyq): Solved previous year papers and online mock tests.
+- [Exam Dates & Countdown](https://swadhyay.in/timer): Upcoming teaching and competitive exam dates and live countdowns.
+- [Help & User Guide](https://swadhyay.in/help): Complete guide on bookmarks, 6-digit Unique ID sync, sound/confetti toggle, and Hindi Text-to-Voice settings.
+
+## Sitemap
+- [XML Sitemap](https://swadhyay.in/sitemap.xml)

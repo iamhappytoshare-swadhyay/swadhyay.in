@@ -42,7 +42,7 @@ import {
 } from 'lucide-react'
 import { renderLatexPreview, renderMathInHtml } from '../../utils/renderMathHtml.js'
 import MediaLibrary from '../MediaLibrary.jsx'
-import { JumpBreak, StyledText, VideoEmbed, resolveVideoEmbed } from './tiptapExtensions.js'
+import { JumpBreak, LineHeight, StyledText, VideoEmbed, resolveVideoEmbed } from './tiptapExtensions.js'
 
 const ResizableImage = Image.extend({
   addAttributes() {
@@ -78,6 +78,17 @@ const FONT_SIZES = [
   { label: 'Large (22px)', value: '22px' },
   { label: 'X-Large (28px)', value: '28px' },
   { label: 'Huge (34px)', value: '34px' },
+]
+
+const LINE_HEIGHTS = [
+  { label: 'Line Spacing', value: '' },
+  { label: '1.0 (Tight)', value: '1.0' },
+  { label: '1.15', value: '1.15' },
+  { label: '1.35', value: '1.35' },
+  { label: '1.5', value: '1.5' },
+  { label: '1.75', value: '1.75' },
+  { label: '2.0 (Double)', value: '2.0' },
+  { label: '2.5', value: '2.5' },
 ]
 
 const TEXT_COLORS = [
@@ -169,6 +180,7 @@ export default function RichTextEditor({
       ResizableImage.configure({ inline: false, allowBase64: false }),
       TableKit.configure({ table: { resizable: true } }),
       StyledText,
+      LineHeight,
       VideoEmbed,
       JumpBreak,
     ],
@@ -425,6 +437,33 @@ export default function RichTextEditor({
               <option value={4}>Heading 4</option>
               <option value={5}>Heading 5</option>
               <option value={6}>Heading 6</option>
+            </select>
+
+            <select
+              className="rte-select"
+              aria-label="Line spacing"
+              title="Line Spacing"
+              value={
+                editor.getAttributes('paragraph').lineHeight ||
+                editor.getAttributes('heading').lineHeight ||
+                editor.getAttributes('listItem').lineHeight ||
+                editor.getAttributes('blockquote').lineHeight ||
+                ''
+              }
+              onChange={(event) => {
+                const val = event.target.value
+                if (!val) {
+                  editor.chain().focus().unsetLineHeight().run()
+                } else {
+                  editor.chain().focus().setLineHeight(val).run()
+                }
+              }}
+            >
+              {LINE_HEIGHTS.map((lh) => (
+                <option key={lh.label} value={lh.value}>
+                  {lh.label}
+                </option>
+              ))}
             </select>
 
             <span className="rte-divider" aria-hidden="true" />
@@ -805,7 +844,7 @@ export default function RichTextEditor({
         <form className="rte-inline-modal" onSubmit={applyLink}>
           <input
             type="url"
-            placeholder="https://swadhyay.in/#/..."
+            placeholder="https://swadhyay.in/..."
             value={linkUrl}
             onChange={(event) => setLinkUrl(event.target.value)}
             autoFocus

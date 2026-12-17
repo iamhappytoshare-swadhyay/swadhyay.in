@@ -133,6 +133,7 @@ export async function translateQuizContent(
   fromLang = 'hi',
   toLang = 'en',
   onProgress,
+  onPartialUpdate,
 ) {
   const quizId = quiz?.id || 'quiz'
   const storageKey = `swadhyay_tr_${quizId}_${toLang}`
@@ -168,6 +169,11 @@ export async function translateQuizContent(
     } else if (quiz?.title) {
       result.quizTitle = await translateSingleText(quiz.title, fromLang, toLang)
     }
+    onPartialUpdate?.({
+      quizTitle: result.quizTitle,
+      instructions: result.instructions,
+      questionsMap: { ...result.questionsMap },
+    })
   })
 
   // Task for each question
@@ -227,6 +233,11 @@ export async function translateQuizContent(
         options: finalOptions,
         explanation: finalExplanation,
       }
+      onPartialUpdate?.({
+        quizTitle: result.quizTitle,
+        instructions: result.instructions,
+        questionsMap: { ...result.questionsMap },
+      })
     })
   })
 

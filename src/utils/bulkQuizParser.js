@@ -39,7 +39,7 @@ export function extractOptionsFromLine(line) {
 
 export function stripQuestionPrefix(str) {
   return str
-    .replace(/^\s*(?:प्रश्न|प्र|Question|Q)\s*[:.)-]?\s*[\d०-९]*\s*[:.)-]?\s*/i, '')
+    .replace(/^\s*(?:प्रश्न|प्र०|प्र|Question|Q)\s*[:.)-]?\s*[\d०-९]*\s*[:.)-]?\s*/i, '')
     .trim()
 }
 
@@ -59,52 +59,52 @@ export function resolveCorrectOption(answerStr, options) {
   const clean = String(answerStr || '').trim()
   if (!clean || options.length === 0) return 0
 
-  // 1. Bracket letter (a), (b), (c), (d)
-  const bracketLetter = clean.match(/\(\s*([a-dA-D])\s*\)/i)
+  // 1. Bracket letter (a), (b), (c), (d), (e)
+  const bracketLetter = clean.match(/\(\s*([a-eA-E])\s*\)/i)
   if (bracketLetter) {
     const code = bracketLetter[1].toLowerCase().charCodeAt(0) - 97
     if (code >= 0 && code < options.length) return code
   }
 
-  // 2. Hindi bracket (अ), (ब), (स), (द), (क), (ख), (ग), (घ)
-  const hindiBracket = clean.match(/\(\s*([अबसदनकखगघ])\s*\)/)
+  // 2. Hindi bracket (अ), (ब), (स), (द), (य) / (क), (ख), (ग), (घ), (ङ) / (इ), (ई)
+  const hindiBracket = clean.match(/\(\s*([अबसदनकखगघयङइई])\s*\)/)
   if (hindiBracket) {
     const char = hindiBracket[1]
-    const hindiMap = { 'अ': 0, 'क': 0, 'ब': 1, 'ख': 1, 'स': 2, 'ग': 2, 'द': 3, 'घ': 3 }
+    const hindiMap = { 'अ': 0, 'क': 0, 'ब': 1, 'ख': 1, 'स': 2, 'ग': 2, 'द': 3, 'घ': 3, 'य': 4, 'ङ': 4, 'इ': 4, 'ई': 4 }
     if (char in hindiMap && hindiMap[char] < options.length) return hindiMap[char]
   }
 
   // 3. "विकल्प (a)" or "विकल्प a"
-  const vikalpMatch = clean.match(/विकल्प\s*(?:\(?\s*([a-dA-Dअबसदनकखगघ1-4])\s*\)?)/i)
+  const vikalpMatch = clean.match(/विकल्प\s*(?:\(?\s*([a-eA-Eअबसदनकखगघयङइई1-5])\s*\)?)/i)
   if (vikalpMatch) {
     const v = vikalpMatch[1].toLowerCase()
-    if (v >= 'a' && v <= 'd') {
+    if (v >= 'a' && v <= 'e') {
       const idx = v.charCodeAt(0) - 97
       if (idx < options.length) return idx
     }
-    const hindiMap = { 'अ': 0, 'क': 0, 'ब': 1, 'ख': 1, 'स': 2, 'ग': 2, 'द': 3, 'घ': 3 }
+    const hindiMap = { 'अ': 0, 'क': 0, 'ब': 1, 'ख': 1, 'स': 2, 'ग': 2, 'द': 3, 'घ': 3, 'य': 4, 'ङ': 4, 'इ': 4, 'ई': 4 }
     if (v in hindiMap && hindiMap[v] < options.length) return hindiMap[v]
     const n = parseInt(v, 10)
     if (!isNaN(n) && n >= 1 && n <= options.length) return n - 1
   }
 
-  // 4. Standalone leading letter: e.g. "a", "A", "b)", "C."
-  const leadingLetter = clean.match(/^([a-dA-D])(?:\s*[:.)-]|\s+|$)/i)
+  // 4. Standalone leading letter: e.g. "a", "A", "b)", "C.", "e", "E", "e)"
+  const leadingLetter = clean.match(/^([a-eA-E])(?:\s*[:.)-]|\s+|$)/i)
   if (leadingLetter) {
     const code = leadingLetter[1].toLowerCase().charCodeAt(0) - 97
     if (code >= 0 && code < options.length) return code
   }
 
-  // 5. Standalone Hindi char: e.g. "अ", "ब"
-  const leadingHindi = clean.match(/^([अबसदनकखगघ])(?:\s*[:.)-]|\s+|$)/)
+  // 5. Standalone Hindi char: e.g. "अ", "ब", "य", "ङ"
+  const leadingHindi = clean.match(/^([अबसदनकखगघयङइई])(?:\s*[:.)-]|\s+|$)/)
   if (leadingHindi) {
     const char = leadingHindi[1]
-    const hindiMap = { 'अ': 0, 'क': 0, 'ब': 1, 'ख': 1, 'स': 2, 'ग': 2, 'द': 3, 'घ': 3 }
+    const hindiMap = { 'अ': 0, 'क': 0, 'ब': 1, 'ख': 1, 'स': 2, 'ग': 2, 'द': 3, 'घ': 3, 'य': 4, 'ङ': 4, 'इ': 4, 'ई': 4 }
     if (char in hindiMap && hindiMap[char] < options.length) return hindiMap[char]
   }
 
-  // 6. Number 1, 2, 3, 4
-  const digitMatch = clean.match(/(?:^|\(?)([1-4])(?:\)?|\.|$)/)
+  // 6. Number 1, 2, 3, 4, 5
+  const digitMatch = clean.match(/(?:^|\(?)([1-5])(?:\)?|\.|$)/)
   if (digitMatch) {
     const num = parseInt(digitMatch[1], 10) - 1
     if (num >= 0 && num < options.length) return num
@@ -134,7 +134,7 @@ export function parseBulkQuestionsText(rawText) {
   const lines = trimmed.split('\n')
   const questions = []
   let curQ = null
-  let state = 'NONE' // 'QUESTION', 'OPTIONS', 'ANSWER', 'EXPLANATION'
+  let state = 'NONE' // 'QUESTION', 'OPTIONS', 'ANSWER', 'EXPLANATION', 'POST_ANSWER', 'POST_EXPLANATION'
 
   function finalizeCurrent() {
     if (!curQ) return
@@ -154,12 +154,32 @@ export function parseBulkQuestionsText(rawText) {
     state = 'NONE'
   }
 
+  const isQuestionStart = (line) =>
+    /^\s*(?:प्रश्न(?:\s*[:.)-]?\s*[\d०-९]+|[:.)-]\s*|\s+|$)|(?:प्र|प्र०)(?:\s*[:.)-]?\s*[\d०-९]+|\.\s*)|Question(?:\s*[:.)-]?\s*[\d०-९]+|[:.)-]\s*|\s+|$)|Q(?:\s*[:.)-]?\s*[\d०-९]+|[:.)-]\s*|\s+|$))/i.test(line)
+
+  const isExplanationStart = (line) =>
+    /^\s*(?:(?:व्याख्या|स्पष्टीकरण)(?:[:.)-]\s*|\s+|$)|(?:Explanation|Explain|Exp)(?:[:.)-]\s*|\s+|$))/i.test(line)
+
+  const hasAnyQuestionHeader = lines.some((l) => isQuestionStart(l.trim()))
+
   for (let rawLine of lines) {
     const line = rawLine.trim()
-    if (!line) continue
+
+    // When an empty line is encountered:
+    if (!line) {
+      if (curQ) {
+        if (state === 'EXPLANATION' && curQ.explanationLines.length > 0) {
+          // A gap/blank line marks the end of explanation for this question
+          state = 'POST_EXPLANATION'
+        } else if (state === 'ANSWER' && curQ.answerRaw) {
+          state = 'POST_ANSWER'
+        }
+      }
+      continue
+    }
 
     // 1. Is this a new question start?
-    const isNewQuestion = /^\s*(?:प्रश्न\b|प्रश्न\s*[\d०-९]|प्र\s*[\d०-९]+|Q\s*[\d०-९]+|Q\b)/i.test(line)
+    const isNewQuestion = isQuestionStart(line)
 
     if (isNewQuestion) {
       finalizeCurrent()
@@ -175,7 +195,63 @@ export function parseBulkQuestionsText(rawText) {
       continue
     }
 
+    // 2. Post answer explanation start handling
+    if (state === 'POST_ANSWER' && isExplanationStart(line)) {
+      state = 'EXPLANATION'
+      if (curQ) {
+        const cleanExp = stripExplanationPrefix(rawLine)
+        if (cleanExp) curQ.explanationLines.push(cleanExp)
+      }
+      continue
+    }
+
+    // 3. If we are in POST_ANSWER (i.e. between answer and 'प्रश्न' without explanation):
+    if (state === 'POST_ANSWER') {
+      continue
+    }
+
+    // 4. If we are in POST_EXPLANATION (i.e. between explanation and 'प्रश्न'):
+    // Topic/subtopic or any extra text between explanation and next question is omitted!
+    if (state === 'POST_EXPLANATION') {
+      continue
+    }
+
+    // 5. Is this an Explanation line (only if not already in EXPLANATION)?
+    if (state !== 'EXPLANATION' && isExplanationStart(line)) {
+      state = 'EXPLANATION'
+      if (curQ) {
+        const cleanExp = stripExplanationPrefix(rawLine)
+        if (cleanExp) curQ.explanationLines.push(cleanExp)
+      }
+      continue
+    }
+
+    // 6. Is this an Answer line?
+    const isAnswer = /^\s*(?:सही\s*उत्तर|उत्तर|Correct\s*Answer|Answer|Ans)\s*[:.)-]?\s*/i.test(line)
+    if (state !== 'EXPLANATION' && state !== 'ANSWER' && isAnswer) {
+      state = 'ANSWER'
+      if (curQ) {
+        const cleanAns = stripAnswerPrefix(line)
+        const inlineExpMatch = cleanAns.match(/^(.*?)(?:\s+(?:व्याख्या|स्पष्टीकरण|Explanation|Explain|Exp)\s*[:.)-]\s*(.*))$/i)
+        if (inlineExpMatch) {
+          curQ.answerRaw = inlineExpMatch[1].trim()
+          state = 'EXPLANATION'
+          if (inlineExpMatch[2]?.trim()) {
+            curQ.explanationLines.push(inlineExpMatch[2].trim())
+          }
+        } else {
+          curQ.answerRaw = cleanAns
+        }
+      }
+      continue
+    }
+
+    // If curQ has not been initialized yet:
     if (!curQ) {
+      // If the document contains formal question headers ahead, drop leading headings/titles
+      if (hasAnyQuestionHeader) {
+        continue
+      }
       curQ = {
         questionLines: [line],
         options: [],
@@ -186,24 +262,7 @@ export function parseBulkQuestionsText(rawText) {
       continue
     }
 
-    // 2. Is this an Answer line?
-    const isAnswer = /^\s*(?:सही\s*उत्तर|उत्तर|Correct\s*Answer|Answer|Ans)\s*[:.)-]?\s*/i.test(line)
-    if (isAnswer) {
-      state = 'ANSWER'
-      curQ.answerRaw = stripAnswerPrefix(line)
-      continue
-    }
-
-    // 3. Is this an Explanation line?
-    const isExplanation = /^\s*(?:व्याख्या|स्पष्टीकरण|Explanation|Explain|Exp)\s*[:.)-]?\s*/i.test(line)
-    if (isExplanation) {
-      state = 'EXPLANATION'
-      const cleanExp = stripExplanationPrefix(line)
-      if (cleanExp) curQ.explanationLines.push(cleanExp)
-      continue
-    }
-
-    // 4. Is this an Option line (or contains options)?
+    // 5. Is this an Option line (or contains options)?
     // Only lowercase (a), (b), (c), (d) or (अ), (ब)... are parsed as options!
     if (state === 'QUESTION' || state === 'OPTIONS') {
       const extractedOpts = extractOptionsFromLine(line)
@@ -216,7 +275,7 @@ export function parseBulkQuestionsText(rawText) {
       }
     }
 
-    // 5. Continuation lines based on state
+    // 6. Continuation lines based on state
     if (state === 'QUESTION') {
       curQ.questionLines.push(line)
     } else if (state === 'OPTIONS') {
@@ -224,7 +283,7 @@ export function parseBulkQuestionsText(rawText) {
         curQ.options[curQ.options.length - 1] += ' ' + line
       }
     } else if (state === 'EXPLANATION') {
-      curQ.explanationLines.push(line)
+      curQ.explanationLines.push(rawLine.trimEnd())
     } else if (state === 'ANSWER') {
       if (!curQ.answerRaw) {
         curQ.answerRaw = line

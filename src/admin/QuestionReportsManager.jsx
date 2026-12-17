@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { adminConfirm } from './adminDialog.jsx'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -18,61 +19,127 @@ import {
   query,
   updateDoc,
 } from 'firebase/firestore'
-import { db } from '../firebase.js'
+import { auth, db } from '../firebase.js'
+import { WORKER_API_URL } from '../config/constants.js'
 import { formatDateTime } from '../utils/slugify.js'
 
-export default function QuestionReportsManager() {
+export default function QuestionReportsManager({ initialTypeFilter = 'all' }) {
   const [reports, setReports] = useState([])
-  const [loading, setLoading] = useState(() => Boolean(db))
+  const [loading, setLoading] = useState(true)
   const [filterStatus, setFilterStatus] = useState('all') // 'all' | 'pending' | 'resolved'
+  const [typeFilter, setTypeFilter] = useState(initialTypeFilter) // 'all' | 'questions' | 'messages'
   const [selectedAttachment, setSelectedAttachment] = useState(null)
   const [actionBusyId, setActionBusyId] = useState('')
 
   useEffect(() => {
-    if (!db) {
-      return undefined
+    setTypeFilter(initialTypeFilter || 'all')
+  }, [initialTypeFilter])
+
+  useEffect(() => {
+    let active = true
+    async function loadReports() {
+      if (WORKER_API_URL && auth?.currentUser) {
+        try {
+          const token = await auth.currentUser.getIdToken()
+          const res = await fetch(`${WORKER_API_URL}/api/admin/reports`, {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: 'no-store',
+          })
+          if (res.ok) {
+            const data = await res.json()
+            if (active && data?.ok && Array.isArray(data.items)) {
+              setReports(data.items)
+              setLoading(false)
+              return
+            }
+          }
+        } catch {}
+      }
+      if (!db) {
+        if (active) setLoading(false)
+        return
+      }
+      const q = query(collection(db, 'question_reports'), orderBy('createdAt', 'desc'))
+      const unsubscribe = onSnapshot(
+        q,
+        (snapshot) => {
+          if (!active) return
+          const list = snapshot.docs.map((docSnap) => ({
+            id: docSnap.id,
+            ...docSnap.data(),
+          }))
+          setReports(list)
+          setLoading(false)
+        },
+        (err) => {
+          console.error('Error fetching question reports:', err)
+          if (active) setLoading(false)
+        },
+      )
+      return unsubscribe
     }
 
-    const q = query(collection(db, 'question_reports'), orderBy('createdAt', 'desc'))
-    const unsubscribe = onSnapshot(
-      q,
-      (snapshot) => {
-        const list = snapshot.docs.map((docSnap) => ({
-          id: docSnap.id,
-          ...docSnap.data(),
-        }))
-        setReports(list)
-        setLoading(false)
-      },
-      (err) => {
-        console.error('Error fetching question reports:', err)
-        setLoading(false)
-      },
-    )
-
-    return () => unsubscribe()
+    let unsubFn = null
+    loadReports().then((fn) => {
+      if (typeof fn === 'function') unsubFn = fn
+    })
+    return () => {
+      active = false
+      if (typeof unsubFn === 'function') unsubFn()
+    }
   }, [])
 
+  const typeScopedReports = useMemo(() => {
+    if (typeFilter === 'questions') {
+      return reports.filter((r) => r.type !== 'student_message')
+    }
+    if (typeFilter === 'messages') {
+      return reports.filter((r) => r.type === 'student_message')
+    }
+    return reports
+  }, [reports, typeFilter])
+
   const filteredReports = useMemo(() => {
-    if (filterStatus === 'all') return reports
-    return reports.filter((r) => (r.status || 'pending') === filterStatus)
-  }, [reports, filterStatus])
+    if (filterStatus === 'all') return typeScopedReports
+    return typeScopedReports.filter((r) => (r.status || 'pending') === filterStatus)
+  }, [typeScopedReports, filterStatus])
 
   const counts = useMemo(() => {
-    const total = reports.length
-    const pending = reports.filter((r) => (r.status || 'pending') === 'pending').length
-    const resolved = reports.filter((r) => r.status === 'resolved').length
-    return { total, pending, resolved }
-  }, [reports])
+    const total = typeScopedReports.length
+    const pending = typeScopedReports.filter((r) => (r.status || 'pending') === 'pending').length
+    const resolved = typeScopedReports.filter((r) => r.status === 'resolved').length
+    const questionsCount = reports.filter((r) => r.type !== 'student_message').length
+    const messagesCount = reports.filter((r) => r.type === 'student_message').length
+    return { total, pending, resolved, questionsCount, messagesCount }
+  }, [reports, typeScopedReports])
 
   async function handleToggleStatus(report) {
-    if (!db || actionBusyId) return
+    if (actionBusyId) return
     setActionBusyId(report.id)
     try {
       const nextStatus = report.status === 'resolved' ? 'pending' : 'resolved'
-      await updateDoc(doc(db, 'question_reports', report.id), {
-        status: nextStatus,
-      })
+      if (WORKER_API_URL && auth?.currentUser) {
+        const token = await auth.currentUser.getIdToken()
+        const res = await fetch(`${WORKER_API_URL}/api/admin/reports/action`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ action: 'updateStatus', id: report.id, status: nextStatus }),
+        })
+        if (res.ok) {
+          setReports((prev) =>
+            prev.map((r) => (r.id === report.id ? { ...r, status: nextStatus } : r)),
+          )
+          return
+        }
+      }
+      if (db) {
+        await updateDoc(doc(db, 'question_reports', report.id), {
+          status: nextStatus,
+        })
+      }
     } catch (err) {
       alert(`Status update failed: ${err.message}`)
     } finally {
@@ -81,11 +148,28 @@ export default function QuestionReportsManager() {
   }
 
   async function handleDeleteReport(reportId) {
-    if (!db || actionBusyId) return
-    if (!window.confirm('Are you sure you want to delete this report?')) return
+    if (actionBusyId) return
+    if (!(await adminConfirm('Are you sure you want to delete this report?'))) return
     setActionBusyId(reportId)
     try {
-      await deleteDoc(doc(db, 'question_reports', reportId))
+      if (WORKER_API_URL && auth?.currentUser) {
+        const token = await auth.currentUser.getIdToken()
+        const res = await fetch(`${WORKER_API_URL}/api/admin/reports/action`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ action: 'delete', id: reportId }),
+        })
+        if (res.ok) {
+          setReports((prev) => prev.filter((r) => r.id !== reportId))
+          return
+        }
+      }
+      if (db) {
+        await deleteDoc(doc(db, 'question_reports', reportId))
+      }
     } catch (err) {
       alert(`Delete failed: ${err.message}`)
     } finally {
@@ -121,7 +205,7 @@ export default function QuestionReportsManager() {
       </div>
 
       {/* Filters */}
-      <div className="cms-toolbar" style={{ marginBottom: 16 }}>
+      <div className="cms-toolbar" style={{ marginBottom: 16, display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between' }}>
         <div className="admin-pill-group">
           <button
             type="button"
@@ -145,6 +229,30 @@ export default function QuestionReportsManager() {
           >
             <CheckCircle2 size={14} />
             <span>Resolved ({counts.resolved})</span>
+          </button>
+        </div>
+
+        <div className="admin-pill-group">
+          <button
+            type="button"
+            className={`admin-pill-link ${typeFilter === 'all' ? 'is-primary' : ''}`}
+            onClick={() => setTypeFilter('all')}
+          >
+            All Types ({reports.length})
+          </button>
+          <button
+            type="button"
+            className={`admin-pill-link ${typeFilter === 'questions' ? 'is-primary' : ''}`}
+            onClick={() => setTypeFilter('questions')}
+          >
+            Reported Questions ({counts.questionsCount})
+          </button>
+          <button
+            type="button"
+            className={`admin-pill-link ${typeFilter === 'messages' ? 'is-primary' : ''}`}
+            onClick={() => setTypeFilter('messages')}
+          >
+            User Messages ({counts.messagesCount})
           </button>
         </div>
       </div>
@@ -240,9 +348,38 @@ export default function QuestionReportsManager() {
                         )}
                       </td>
                       <td>
-                        <div style={{ fontSize: '0.84rem' }}>{item.studentName || 'Student'}</div>
+                        <div style={{ fontSize: '0.84rem', fontWeight: 600 }}>{item.studentName || 'Student'}</div>
+                        {(() => {
+                          const rawId = String(item.studentCode || item.studentUid || '').trim()
+                          const isGuest = !rawId || rawId.toLowerCase() === 'guest'
+                          if (isGuest) {
+                            return (
+                              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                                ID: Guest
+                              </div>
+                            )
+                          }
+                          const displayId = /^\d+$/.test(rawId) ? `#${rawId}` : rawId
+                          return (
+                            <div style={{ marginTop: 3 }}>
+                              <span
+                                className="cms-badge is-published"
+                                style={{
+                                  fontFamily: 'monospace',
+                                  fontWeight: 800,
+                                  letterSpacing: '0.4px',
+                                  fontSize: '0.72rem',
+                                  padding: '2px 7px',
+                                }}
+                                title={`User ID: ${rawId}`}
+                              >
+                                {displayId}
+                              </span>
+                            </div>
+                          )
+                        })()}
                         {item.studentEmail ? (
-                          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: 2 }}>
                             {item.studentEmail}
                           </div>
                         ) : null}

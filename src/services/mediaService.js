@@ -13,7 +13,7 @@ import { db } from '../firebase.js'
 import { WORKER_API_URL } from '../config/constants.js'
 import { toMillis } from '../utils/slugify.js'
 
-export const MEDIA_FOLDERS = ['general', 'posts', 'ncert', 'pyq', 'notes', 'quizzes']
+export const MEDIA_FOLDERS = ['general', 'posts', 'ncert', 'pyq', 'notes', 'quizzes', 'practice']
 
 export const ACCEPTED_MEDIA_TYPES =
   '.pdf,.jpg,.jpeg,.png,.webp,.gif,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv'

@@ -1,4 +1,4 @@
-import { addDoc, collection, getDocs, serverTimestamp } from 'firebase/firestore'
+import { collection, getDocs } from 'firebase/firestore'
 import { db } from '../firebase.js'
 import { callWorkerApi } from './adminApi.js'
 import { toMillis } from '../utils/slugify.js'
@@ -16,19 +16,21 @@ export async function logActivity({
   recordId = '',
   description = '',
 }) {
-  if (!db || !user?.uid) return
+  if (!user?.uid) return
   try {
-    await addDoc(collection(db, 'activity_logs'), {
-      actorUid: user.uid,
-      actorName: user.displayName || user.email || 'Admin',
-      actorEmail: user.email || '',
-      actorRole: role || 'admin',
-      action,
-      module,
-      recordId: String(recordId || ''),
-      description,
-      source: 'admin-ui',
-      createdAt: serverTimestamp(),
+    await callWorkerApi('/api/admin/activity-logs', {
+      method: 'POST',
+      body: {
+        actorUid: user.uid,
+        actorName: user.displayName || user.email || 'Admin',
+        actorEmail: user.email || '',
+        actorRole: role || 'admin',
+        action,
+        module,
+        recordId: String(recordId || ''),
+        description,
+        source: 'admin-ui',
+      },
     })
   } catch {
     /* Non-blocking audit logging */
@@ -36,8 +38,14 @@ export async function logActivity({
 }
 
 export async function listActivityLogs() {
-  const firestore = ensureDb()
-  const snap = await getDocs(collection(firestore, 'activity_logs'))
+  try {
+    const res = await callWorkerApi('/api/admin/activity-logs')
+    if (res?.ok && Array.isArray(res.items)) {
+      return res.items
+    }
+  } catch {}
+  if (!db) return []
+  const snap = await getDocs(collection(db, 'activity_logs'))
   return snap.docs
     .map((d) => ({ id: d.id, ...d.data() }))
     .sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt))

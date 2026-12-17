@@ -1,0 +1,76 @@
+{
+  "id": "/",
+  "short_name": "स्वाध्याय",
+  "name": "स्वाध्याय — Learn with clarity",
+  "description": "NCERT, PYQ, Notes & Quizzes educational platform for KVS, NVS, EMRS, UPESSC & State Exams",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#ffffff",
+  "theme_color": "#16a34a",
+  "categories": ["education", "books", "reference"],
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "type": "image/svg+xml",
+      "sizes": "any",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-192.png",
+      "type": "image/png",
+      "sizes": "192x192",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/logo.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "KVS - NVS",
+      "short_name": "KVS/NVS",
+      "description": "KVS & NVS Exam Practice & Rank Calculator",
+      "url": "/#/kvs-nvs",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "NCERT पुस्तकें",
+      "short_name": "NCERT",
+      "description": "कक्षा 6 से 12 तक की NCERT पुस्तकें",
+      "url": "/#/ncert",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "अभ्यास क्विज़",
+      "short_name": "Quiz",
+      "description": "दैनिक एवं विषयवार क्विज़ अभ्यास",
+      "url": "/#/quiz",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "PYQ पुराने प्रश्नपत्र",
+      "short_name": "PYQ",
+      "description": "विगत वर्षों के हल प्रश्नपत्र",
+      "url": "/#/pyq",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

@@ -16,13 +16,13 @@ export const categoryTone = {
 
 export const featureCards = [
   {
-    id: 'fc-ncert',
+    id: 'fc-emrs',
     icon: 'book',
     tone: 'red',
-    titleKey: 'cardNcertTitle',
-    textKey: 'cardNcertText',
-    metaKey: 'cardNcertMeta',
-    path: '/ncert',
+    titleKey: 'emrs',
+    textKey: 'emrs1Text',
+    metaKey: 'emrs1Title',
+    path: '/emrs',
     category: 'general',
   },
   {

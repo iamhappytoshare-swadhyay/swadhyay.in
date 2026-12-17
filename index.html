@@ -2,11 +2,35 @@
 <html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link id="site-favicon" rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="alternate icon" type="image/png" href="/favicon.png" />
+    <link id="site-apple-touch-icon" rel="apple-touch-icon" href="/logo.png" />
+    <link id="site-manifest" rel="manifest" href="/manifest.json" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Swadhyay" />
+    <meta name="theme-color" content="#16a34a" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Swadhyay</title>
+    <link id="canonical-link" rel="canonical" href="https://swadhyay.in/" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <script>
+      (function() {
+        try {
+          if (window.location.hostname === 'www.swadhyay.in') {
+            window.location.replace('https://swadhyay.in' + (window.location.pathname || '') + (window.location.search || '') + (window.location.hash || ''));
+            return;
+          }
+          var p = window.location.pathname || '';
+          var h = window.location.hash || '';
+          if (p.indexOf('kvs-nvs-tier-2-score-ranking') !== -1 || h.indexOf('kvs-nvs-tier-2-score-ranking') !== -1) {
+            window.location.replace('/kvs-nvs' + (window.location.search || ''));
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@600;700&family=Noto+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
@@ -19,15 +43,112 @@
         }
         var lang = localStorage.getItem('swadhyay-lang')
         if (lang === 'hi' || lang === 'en') document.documentElement.lang = lang
+        var cached = localStorage.getItem('swadhyay_site_settings')
+        if (cached) {
+          var s = JSON.parse(cached)
+          if (s && (s.faviconUrl || s.siteLogo)) {
+            var iconUrl = (s.faviconUrl || s.siteLogo).trim()
+            var fav = document.getElementById('site-favicon')
+            if (fav && iconUrl) fav.href = iconUrl
+            var touch = document.getElementById('site-apple-touch-icon')
+            if (touch && iconUrl) touch.href = iconUrl
+          }
+        }
       } catch (e) {}
     </script>
     <style>
       html { background: #f3f5f8; }
       html[data-theme="dark"] { background: #141820; }
+
+      /* Initial Splash Screen while Vite/React bundles load */
+      .swadhyay-splash-screen {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #f8fafc;
+        z-index: 99999;
+        font-family: 'Noto Sans Devanagari', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      }
+      html[data-theme="dark"] .swadhyay-splash-screen {
+        background: #0f172a;
+        color: #ffffff;
+      }
+      .swadhyay-splash-content {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 14px;
+      }
+      .swadhyay-splash-logo-wrap {
+        position: relative;
+        width: 84px;
+        height: 84px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .swadhyay-splash-logo {
+        width: 72px;
+        height: 72px;
+        border-radius: 50%;
+        object-fit: cover;
+        box-shadow: 0 8px 24px rgba(185, 28, 28, 0.28);
+        z-index: 2;
+        animation: splashPulse 2s infinite ease-in-out;
+      }
+      .swadhyay-splash-ring {
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        border: 2px solid transparent;
+        border-top-color: #ef4444;
+        border-right-color: #b91c1c;
+        animation: splashSpin 1s linear infinite;
+      }
+      .swadhyay-splash-title {
+        font-size: 1.55rem;
+        font-weight: 700;
+        color: #1e293b;
+        letter-spacing: 0.5px;
+      }
+      html[data-theme="dark"] .swadhyay-splash-title {
+        color: #f1f5f9;
+      }
+      .swadhyay-splash-subtitle {
+        font-size: 0.88rem;
+        font-weight: 600;
+        color: #64748b;
+        letter-spacing: 1px;
+        text-transform: uppercase;
+      }
+      html[data-theme="dark"] .swadhyay-splash-subtitle {
+        color: #94a3b8;
+      }
+      @keyframes splashSpin {
+        to { transform: rotate(360deg); }
+      }
+      @keyframes splashPulse {
+        0%, 100% { transform: scale(1); }
+        50% { transform: scale(1.05); }
+      }
     </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="initial-page-loader" class="swadhyay-splash-screen">
+        <div class="swadhyay-splash-content">
+          <div class="swadhyay-splash-logo-wrap">
+            <img src="/logo.png" alt="स्वाध्याय लोगो" class="swadhyay-splash-logo" />
+            <div class="swadhyay-splash-ring"></div>
+          </div>
+          <div class="swadhyay-splash-title">स्वाध्याय</div>
+          <div class="swadhyay-splash-subtitle">Swadhyay.in</div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

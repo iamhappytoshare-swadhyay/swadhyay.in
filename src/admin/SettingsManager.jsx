@@ -12,14 +12,16 @@ import {
   X,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
+import { R2_MEDIA_URL, ROLE_LABELS, WORKER_API_URL } from '../config/constants.js'
 import {
   DEFAULT_WEBSITE_SETTINGS,
   getWebsiteSettings,
   saveWebsiteSettings,
 } from '../services/settingsService.js'
+import IconUploadField from './components/IconUploadField.jsx'
 
 export default function SettingsManager() {
-  const { user, role } = useAuth()
+  const { user, role, getIdToken } = useAuth()
   const [activeTab, setActiveTab] = useState('general') // 'general' | 'branding' | 'links' | 'maintenance' | 'config'
   const [form, setForm] = useState(DEFAULT_WEBSITE_SETTINGS)
   const [loading, setLoading] = useState(true)
@@ -241,43 +243,81 @@ export default function SettingsManager() {
             </>
           ) : activeTab === 'branding' ? (
             <>
-              <div className="cms-field-row">
-                <div className="cms-field">
-                  <label>Website Logo URL</label>
-                  <input
-                    value={form.siteLogo}
-                    onChange={(e) => setForm((p) => ({ ...p, siteLogo: e.target.value }))}
-                    placeholder="https://notes.swadhyay.in/logo.png"
-                  />
-                </div>
-                <div className="cms-field">
-                  <label>Admin Panel Logo URL</label>
-                  <input
-                    value={form.adminLogo}
-                    onChange={(e) => setForm((p) => ({ ...p, adminLogo: e.target.value }))}
-                  />
-                </div>
+              <div className="settings-section-divider" style={{ marginTop: 0 }}>
+                <h3>आइकन्स एवं PWA मोबाइल ऐप सेटिंग्स (Icons &amp; PWA)</h3>
+                <p>ब्राउज़र टैब फेविकॉन एवं मोबाइल होम स्क्रीन पर दिखने वाला ऐप आइकन अपलोड व प्रबंधित करें।</p>
               </div>
+
               <div className="cms-field-row">
-                <div className="cms-field">
-                  <label>Favicon URL</label>
-                  <input
-                    value={form.faviconUrl}
-                    onChange={(e) => setForm((p) => ({ ...p, faviconUrl: e.target.value }))}
-                  />
-                </div>
-                <div className="cms-field">
-                  <label>Default Font Family</label>
-                  <select
-                    value={form.defaultFont}
-                    onChange={(e) => setForm((p) => ({ ...p, defaultFont: e.target.value }))}
-                  >
-                    <option value="system">System UI / Noto Sans</option>
-                    <option value="serif">Editorial Serif</option>
-                    <option value="inter">Inter / Clean Sans</option>
-                  </select>
-                </div>
+                <IconUploadField
+                  id="setting-favicon"
+                  label="फेविकॉन आइकन (Website Favicon)"
+                  helpText="यह आइकन ब्राउज़र टैब और बुकमार्क में दिखेगा (.ico, .png या .svg, अनुशंसित 32x32 या 64x64 px)"
+                  placeholder="https://notes.swadhyay.in/branding/favicon.png"
+                  previewType="favicon"
+                  value={form.faviconUrl}
+                  onChange={(url) => setForm((p) => ({ ...p, faviconUrl: url }))}
+                  siteName={form.siteName}
+                  user={user}
+                  getIdToken={getIdToken}
+                  folder="branding"
+                  accept="image/x-icon,image/png,image/svg+xml,image/jpeg,image/webp,.ico"
+                />
+
+                <IconUploadField
+                  id="setting-pwa-icon"
+                  label="PWA मोबाइल ऐप आइकन (Mobile App Icon)"
+                  helpText="जब उपयोगकर्ता मोबाइल में 'Add to Home Screen' या ऐप इंस्टॉल करेंगे, तो यह उनके फ़ोन पर ऐप आइकन की तरह दिखेगा (Square 192x192 या 512x512 px PNG/WebP)"
+                  placeholder="https://notes.swadhyay.in/branding/pwa-icon-512.png"
+                  previewType="pwa"
+                  value={form.pwaIconUrl}
+                  onChange={(url) => setForm((p) => ({ ...p, pwaIconUrl: url }))}
+                  siteName={form.siteName}
+                  user={user}
+                  getIdToken={getIdToken}
+                  folder="branding"
+                  accept="image/png,image/webp,image/jpeg,image/svg+xml"
+                />
               </div>
+
+              <div className="settings-section-divider">
+                <h3>लोगो सेटिंग्स (Website &amp; Admin Logos)</h3>
+                <p>वेबसाइट हेडर और एडमिन पैनल के लिए ब्रांड लोगो अपलोड करें।</p>
+              </div>
+
+              <div className="cms-field-row">
+                <IconUploadField
+                  id="setting-site-logo"
+                  label="मुख्य वेबसाइट लोगो (Website Logo)"
+                  helpText="मुख्य पब्लिक वेबसाइट के नेविगेशन हेडर में प्रदर्शित होगा"
+                  placeholder="https://notes.swadhyay.in/branding/logo.png"
+                  previewType="logo"
+                  value={form.siteLogo}
+                  onChange={(url) => setForm((p) => ({ ...p, siteLogo: url }))}
+                  user={user}
+                  getIdToken={getIdToken}
+                  folder="branding"
+                />
+
+                <IconUploadField
+                  id="setting-admin-logo"
+                  label="एडमिन पैनल लोगो (Admin Panel Logo)"
+                  helpText="एडमिन डैशबोर्ड के साइडबार या हेडर में प्रदर्शित होगा"
+                  placeholder="https://notes.swadhyay.in/branding/admin-logo.png"
+                  previewType="logo"
+                  value={form.adminLogo}
+                  onChange={(url) => setForm((p) => ({ ...p, adminLogo: url }))}
+                  user={user}
+                  getIdToken={getIdToken}
+                  folder="branding"
+                />
+              </div>
+
+              <div className="settings-section-divider">
+                <h3>थीम रंग एवं टाइपोग्राफी (Theme &amp; Typography)</h3>
+                <p>वेबसाइट का मुख्य रंग, द्वितीयक रंग और डिफ़ॉल्ट फ़ॉन्ट शैली निर्धारित करें।</p>
+              </div>
+
               <div className="cms-field-row">
                 <div className="cms-field">
                   <label>Primary Theme Color</label>
@@ -300,12 +340,25 @@ export default function SettingsManager() {
                   />
                 </div>
               </div>
-              <div className="cms-field">
-                <label>Footer Appearance Text</label>
-                <input
-                  value={form.footerText}
-                  onChange={(e) => setForm((p) => ({ ...p, footerText: e.target.value }))}
-                />
+              <div className="cms-field-row">
+                <div className="cms-field">
+                  <label>Default Font Family</label>
+                  <select
+                    value={form.defaultFont}
+                    onChange={(e) => setForm((p) => ({ ...p, defaultFont: e.target.value }))}
+                  >
+                    <option value="system">System UI / Noto Sans</option>
+                    <option value="serif">Editorial Serif</option>
+                    <option value="inter">Inter / Clean Sans</option>
+                  </select>
+                </div>
+                <div className="cms-field">
+                  <label>Footer Appearance Text</label>
+                  <input
+                    value={form.footerText}
+                    onChange={(e) => setForm((p) => ({ ...p, footerText: e.target.value }))}
+                  />
+                </div>
               </div>
             </>
           ) : activeTab === 'links' ? (
@@ -461,6 +514,52 @@ export default function SettingsManager() {
           </div>
         </form>
       </section>
+
+      <div className="admin-grid-2" style={{ marginTop: 20 }}>
+        <section className="admin-card">
+          <h2>Connected Infrastructure</h2>
+          <ul className="admin-info-list">
+            <li className="admin-info-row">
+              <span>Admin Access Role</span>
+              <strong>{ROLE_LABELS[role] || role}</strong>
+            </li>
+            <li className="admin-info-row">
+              <span>Cloudflare Worker API</span>
+              <code>{WORKER_API_URL}</code>
+            </li>
+            <li className="admin-info-row">
+              <span>Cloudflare R2 Media Base</span>
+              <code>{R2_MEDIA_URL}</code>
+            </li>
+            <li className="admin-info-row">
+              <span>Preserved Existing Collections</span>
+              <code>users, notes, ncert_books, likes, quiz_attempts, quiz sets</code>
+            </li>
+          </ul>
+        </section>
+
+        <section className="admin-card">
+          <h2>Phase 1 Foundation Active</h2>
+          <ul className="admin-info-list">
+            <li className="admin-info-row">
+              <span>Auth &amp; RBAC Context</span>
+              <strong>Active</strong>
+            </li>
+            <li className="admin-info-row">
+              <span>Protected Route (#/admin)</span>
+              <strong>Active</strong>
+            </li>
+            <li className="admin-info-row">
+              <span>19-Module Blogger Shell</span>
+              <strong>Active</strong>
+            </li>
+            <li className="admin-info-row">
+              <span>Next: Phase 2 (Post &amp; Page Editor)</span>
+              <strong>Ready</strong>
+            </li>
+          </ul>
+        </section>
+      </div>
     </div>
   )
 }

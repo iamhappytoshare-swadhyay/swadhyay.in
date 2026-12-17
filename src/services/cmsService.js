@@ -3,6 +3,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   orderBy,
   query,
@@ -14,6 +15,12 @@ import {
 } from 'firebase/firestore'
 import { db } from '../firebase.js'
 import { slugify, toMillis } from '../utils/slugify.js'
+import {
+  normalizeRtdbList,
+  readWithRtdbFallback,
+  subscribeRtdbNode,
+  writeRtdbNode,
+} from './rtdbHelper.js'
 
 function ensureDb() {
   if (!db) {
@@ -70,16 +77,133 @@ export async function listPosts() {
     .sort((a, b) => toMillis(b.updatedAt || b.createdAt) - toMillis(a.updatedAt || a.createdAt))
 }
 
-export async function listPublishedPosts() {
+const POSTS_RTDB_PATH = 'public_cache/published_posts'
+const PAGES_RTDB_PATH = 'public_cache/published_pages'
+const CATEGORIES_RTDB_PATH = 'public_cache/categories'
+
+function sortPublishedPostsList(list) {
+  return [...list].sort(
+    (a, b) =>
+      toMillis(b.publishedAt || b.updatedAt || b.createdAt) -
+      toMillis(a.publishedAt || a.updatedAt || a.createdAt),
+  )
+}
+
+async function fetchPublishedPostsFromFirestore() {
   if (!db) return []
   try {
     const q = query(collection(db, 'posts'), where('status', '==', 'published'))
     const snap = await getDocs(q)
-    return snap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => toMillis(b.publishedAt || b.updatedAt) - toMillis(a.publishedAt || a.updatedAt))
-  } catch {
+    return sortPublishedPostsList(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
+  } catch (err) {
+    console.error('Failed to list published posts:', err)
     return []
+  }
+}
+
+async function syncPublishedPostsToRtdb() {
+  const items = await fetchPublishedPostsFromFirestore()
+  await writeRtdbNode(POSTS_RTDB_PATH, { items, updatedAtMs: Date.now() })
+}
+
+function normalizePostsRtdbPayload(raw) {
+  if (!raw) return []
+  const items = Array.isArray(raw?.items)
+    ? raw.items
+    : raw?.items && typeof raw.items === 'object'
+      ? normalizeRtdbList(raw.items)
+      : Array.isArray(raw)
+        ? raw
+        : []
+  return sortPublishedPostsList(items)
+}
+
+export async function listPublishedPosts() {
+  return readWithRtdbFallback({
+    rtdbPath: POSTS_RTDB_PATH,
+    firestoreFetcher: fetchPublishedPostsFromFirestore,
+    normalizeRtdb: normalizePostsRtdbPayload,
+    toRtdbPayload: (items) => ({ items, updatedAtMs: Date.now() }),
+  })
+}
+
+export function subscribePublishedPosts(onChange) {
+  return subscribeRtdbNode({
+    rtdbPath: POSTS_RTDB_PATH,
+    firestoreFetcher: fetchPublishedPostsFromFirestore,
+    normalizeRtdb: normalizePostsRtdbPayload,
+    toRtdbPayload: (items) => ({ items, updatedAtMs: Date.now() }),
+    onData: onChange,
+  })
+}
+
+export async function togglePostDashboardVisibility(postId, hideFromDashboard, user) {
+  const firestore = ensureDb()
+  const val = Boolean(hideFromDashboard)
+  await updateDoc(doc(firestore, 'posts', postId), {
+    hideFromDashboard: val,
+    visibility: val ? 'hidden' : 'public',
+    updatedAt: serverTimestamp(),
+    ...(user ? { updatedBy: user.displayName || user.email || 'Admin' } : {}),
+  })
+  await syncPublishedPostsToRtdb()
+}
+
+export async function bulkUpdatePostsVisibility(postIds, hideFromDashboard, user) {
+  const firestore = ensureDb()
+  const val = Boolean(hideFromDashboard)
+  const batch = writeBatch(firestore)
+  for (const id of postIds) {
+    batch.update(doc(firestore, 'posts', id), {
+      hideFromDashboard: val,
+      visibility: val ? 'hidden' : 'public',
+      updatedAt: serverTimestamp(),
+      ...(user ? { updatedBy: user.displayName || user.email || 'Admin' } : {}),
+    })
+  }
+  await batch.commit()
+  await syncPublishedPostsToRtdb()
+}
+
+export async function getPublishedPostBySlugOrId(slugOrId) {
+  if (!db || !slugOrId) return null
+  try {
+    const needle = String(slugOrId).trim().toLowerCase()
+
+    // 1. First query by exact slug
+    const qSlug = query(
+      collection(db, 'posts'),
+      where('status', '==', 'published'),
+      where('slug', '==', needle),
+    )
+    const snapSlug = await getDocs(qSlug)
+    if (!snapSlug.empty) {
+      const d = snapSlug.docs[0]
+      return { id: d.id, ...d.data() }
+    }
+
+    // 2. Query direct doc by ID if provided
+    try {
+      const docRef = doc(db, 'posts', slugOrId)
+      const directSnap = await getDoc(docRef)
+      if (directSnap.exists() && directSnap.data().status === 'published') {
+        return { id: directSnap.id, ...directSnap.data() }
+      }
+    } catch {
+      /* ignore ID lookup error */
+    }
+
+    // 3. Fallback: match case-insensitively across published posts
+    const allPublished = await listPublishedPosts()
+    return (
+      allPublished.find(
+        (p) =>
+          String(p.slug || '').trim().toLowerCase() === needle ||
+          String(p.id || '').trim().toLowerCase() === needle,
+      ) || null
+    )
+  } catch {
+    return null
   }
 }
 
@@ -89,6 +213,86 @@ export async function listPostRevisions(postId) {
   const q = query(collection(firestore, 'posts', postId, 'revisions'), orderBy('savedAt', 'desc'))
   const snap = await getDocs(q)
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+}
+
+const VALID_CARD_STYLES = ['indigo', 'emerald', 'sunset', 'royal', 'ocean']
+const VALID_BTN_TONES = ['primary', 'success', 'amber', 'rose', 'purple', 'teal', 'secondary']
+const VALID_BTN_STYLES = ['solid', 'outline', 'pill', 'glass']
+const VALID_BTN_ICONS = ['none', 'download', 'external', 'file', 'check', 'book', 'calendar', 'sparkles', 'link']
+
+export function normalizeInteractiveCard(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return { enabled: false, cardStyle: 'indigo', badge: '', subtitle: '', dates: [], buttons: [] }
+  }
+  const dates = Array.isArray(raw.dates)
+    ? raw.dates
+        .map((d) => {
+          if (d?.isBreak) {
+            return {
+              isBreak: true,
+              label: String(d?.label || '').trim(),
+              cardStyle: VALID_CARD_STYLES.includes(d?.cardStyle) ? d.cardStyle : 'indigo',
+              showLine: d?.showLine !== false,
+              thickness: Math.max(1, Math.min(16, Number(d?.thickness) || 2)),
+              gapY: Math.max(0, Math.min(64, Number.isFinite(Number(d?.gapY)) ? Number(d.gapY) : 14)),
+            }
+          }
+          const multi = Array.isArray(d?.dates)
+            ? d.dates.map((x) => String(x || '').trim()).filter(Boolean)
+            : []
+          const single = String(d?.date || '').trim()
+          const mergedDates = multi.length > 0 ? multi : single ? [single] : []
+          return {
+            isBreak: false,
+            label: String(d?.label || '').trim(),
+            date: mergedDates[0] || '',
+            dates: Array.from(new Set(mergedDates)),
+            note: String(d?.note || '').trim(),
+          }
+        })
+        .filter((d) => d.isBreak || d.label || d.date || d.dates?.length > 0 || d.note)
+    : []
+  const buttons = Array.isArray(raw.buttons)
+    ? raw.buttons
+        .map((b) => {
+          if (b?.isBreak) {
+            return {
+              isBreak: true,
+              label: String(b?.label || '').trim(),
+              cardStyle: VALID_CARD_STYLES.includes(b?.cardStyle) ? b.cardStyle : 'emerald',
+              showLine: b?.showLine !== false,
+              thickness: Math.max(1, Math.min(16, Number(b?.thickness) || 2)),
+              gapY: Math.max(0, Math.min(64, Number.isFinite(Number(b?.gapY)) ? Number(b.gapY) : 14)),
+            }
+          }
+          if (b?.isHeading) {
+            return {
+              isHeading: true,
+              headingType: b?.headingType === 'subtitle' ? 'subtitle' : 'title',
+              label: String(b?.label || '').trim(),
+            }
+          }
+          return {
+            isBreak: false,
+            isHeading: false,
+            label: String(b?.label || '').trim(),
+            url: String(b?.url || '').trim(),
+            description: String(b?.description || '').trim(),
+            tone: VALID_BTN_TONES.includes(b?.tone) ? b.tone : 'primary',
+            styleVariant: VALID_BTN_STYLES.includes(b?.styleVariant) ? b.styleVariant : 'solid',
+            icon: VALID_BTN_ICONS.includes(b?.icon) ? b.icon : 'external',
+          }
+        })
+        .filter((b) => b.isBreak || (b.isHeading && b.label) || (b.label && b.url))
+    : []
+  return {
+    enabled: Boolean(raw.enabled),
+    cardStyle: VALID_CARD_STYLES.includes(raw.cardStyle) ? raw.cardStyle : 'indigo',
+    badge: String(raw.badge || '').trim(),
+    subtitle: String(raw.subtitle || '').trim(),
+    dates,
+    buttons,
+  }
 }
 
 export async function savePost({ id, existingPost, data, user, mode = 'draft' }) {
@@ -105,6 +309,7 @@ export async function savePost({ id, existingPost, data, user, mode = 'draft' })
     customCss: data.customCss || '',
     editorMode: data.editorMode || 'visual',
     interactiveTool: Boolean(data.interactiveTool),
+    interactiveCard: normalizeInteractiveCard(data.interactiveCard),
     shortDescription: (data.shortDescription || '').trim(),
     featuredImage: (data.featuredImage || '').trim(),
     categories,
@@ -121,6 +326,8 @@ export async function savePost({ id, existingPost, data, user, mode = 'draft' })
     commentsEnabled: data.commentsEnabled !== false,
     featured: Boolean(data.featured),
     scheduledFor: data.scheduledFor || '',
+    hideFromDashboard: Boolean(data.hideFromDashboard || data.visibility === 'hidden' || data.visibility === 'unlisted'),
+    visibility: (data.hideFromDashboard || data.visibility === 'hidden' || data.visibility === 'unlisted') ? 'hidden' : 'public',
   }
 
   const isCurrentlyPublished = existingPost?.status === 'published'
@@ -186,6 +393,7 @@ export async function savePost({ id, existingPost, data, user, mode = 'draft' })
   }
 
   if (mode !== 'autosave') {
+    void syncPublishedPostsToRtdb()
     await Promise.all([
       syncTagsToCollection(firestore, tags),
       recordPostRevision(
@@ -222,6 +430,7 @@ export async function movePostToTrash(post) {
     deletedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   })
+  void syncPublishedPostsToRtdb()
 }
 
 export async function restorePostFromTrash(post) {
@@ -233,11 +442,13 @@ export async function restorePostFromTrash(post) {
     deletedAt: null,
     updatedAt: serverTimestamp(),
   })
+  void syncPublishedPostsToRtdb()
 }
 
 export async function deletePostPermanently(postId) {
   const firestore = ensureDb()
   await deleteDoc(doc(firestore, 'posts', postId))
+  void syncPublishedPostsToRtdb()
 }
 
 export async function duplicatePost(post, user) {
@@ -284,6 +495,7 @@ export async function bulkUpdatePostsStatus(postIds, status) {
     })
   }
   await batch.commit()
+  void syncPublishedPostsToRtdb()
 }
 
 export async function bulkDeletePosts(postIds) {
@@ -294,6 +506,7 @@ export async function bulkDeletePosts(postIds) {
     batch.delete(doc(firestore, 'posts', postId))
   }
   await batch.commit()
+  void syncPublishedPostsToRtdb()
 }
 
 /* ========================= PAGES CRUD ========================= */
@@ -306,17 +519,59 @@ export async function listPages() {
     .sort((a, b) => toMillis(b.updatedAt || b.createdAt) - toMillis(a.updatedAt || a.createdAt))
 }
 
-export async function listPublishedPages() {
+function sortPublishedPagesList(list) {
+  return [...list].sort((a, b) => {
+    const orderDiff = (Number(a.order) || 0) - (Number(b.order) || 0)
+    if (orderDiff !== 0) return orderDiff
+    return toMillis(b.updatedAt || b.createdAt) - toMillis(a.updatedAt || a.createdAt)
+  })
+}
+
+async function fetchPublishedPagesFromFirestore() {
   if (!db) return []
   try {
     const q = query(collection(db, 'pages'), where('status', '==', 'published'))
     const snap = await getDocs(q)
-    return snap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
+    return sortPublishedPagesList(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
   } catch {
     return []
   }
+}
+
+async function syncPublishedPagesToRtdb() {
+  const items = await fetchPublishedPagesFromFirestore()
+  await writeRtdbNode(PAGES_RTDB_PATH, { items, updatedAtMs: Date.now() })
+}
+
+function normalizePagesRtdbPayload(raw) {
+  if (!raw) return []
+  const items = Array.isArray(raw?.items)
+    ? raw.items
+    : raw?.items && typeof raw.items === 'object'
+      ? normalizeRtdbList(raw.items)
+      : Array.isArray(raw)
+        ? raw
+        : []
+  return sortPublishedPagesList(items)
+}
+
+export async function listPublishedPages() {
+  return readWithRtdbFallback({
+    rtdbPath: PAGES_RTDB_PATH,
+    firestoreFetcher: fetchPublishedPagesFromFirestore,
+    normalizeRtdb: normalizePagesRtdbPayload,
+    toRtdbPayload: (items) => ({ items, updatedAtMs: Date.now() }),
+  })
+}
+
+export function subscribePublishedPages(onChange) {
+  return subscribeRtdbNode({
+    rtdbPath: PAGES_RTDB_PATH,
+    firestoreFetcher: fetchPublishedPagesFromFirestore,
+    normalizeRtdb: normalizePagesRtdbPayload,
+    toRtdbPayload: (items) => ({ items, updatedAtMs: Date.now() }),
+    onData: onChange,
+  })
 }
 
 export async function savePage({ id, existingPage, data, user, status = 'draft' }) {
@@ -326,6 +581,7 @@ export async function savePage({ id, existingPage, data, user, status = 'draft' 
     title: (data.title || '').trim() || 'Untitled Page',
     slug: normalizedSlug,
     content: data.content || '',
+    interactiveCard: normalizeInteractiveCard(data.interactiveCard),
     seoTitle: (data.seoTitle || '').trim(),
     metaDescription: (data.metaDescription || '').trim(),
     canonicalUrl: (data.canonicalUrl || '').trim(),
@@ -343,12 +599,14 @@ export async function savePage({ id, existingPage, data, user, status = 'draft' 
 
   if (id) {
     await updateDoc(doc(firestore, 'pages', id), payload)
+    void syncPublishedPagesToRtdb()
     return { id, slug: normalizedSlug }
   }
   const created = await addDoc(collection(firestore, 'pages'), {
     ...payload,
     createdAt: serverTimestamp(),
   })
+  void syncPublishedPagesToRtdb()
   return { id: created.id, slug: normalizedSlug }
 }
 
@@ -360,33 +618,149 @@ export async function togglePagePublish(page) {
     updatedAt: serverTimestamp(),
     ...(nextStatus === 'published' && !page.publishedAt ? { publishedAt: serverTimestamp() } : {}),
   })
+  void syncPublishedPagesToRtdb()
 }
 
 export async function deletePage(pageId) {
   const firestore = ensureDb()
   await deleteDoc(doc(firestore, 'pages', pageId))
+  void syncPublishedPagesToRtdb()
 }
 
 /* ========================= CATEGORIES & TAGS CRUD ========================= */
 
-export async function listCategories() {
+export const DEFAULT_STUDY_CATEGORIES = [
+  {
+    name: 'History',
+    slug: 'history',
+    icon: 'landmark',
+    tone: 'amber',
+    order: 10,
+    showOnPublic: true,
+    description: 'Ancient, Medieval, and Modern History',
+  },
+  {
+    name: 'Geography',
+    slug: 'geography',
+    icon: 'globe',
+    tone: 'teal',
+    order: 20,
+    showOnPublic: true,
+    description: 'Physical, Indian, and World Geography',
+  },
+  {
+    name: 'Civics',
+    slug: 'civics',
+    icon: 'book',
+    tone: 'blue',
+    order: 30,
+    showOnPublic: true,
+    description: 'Civics, Polity & Constitution',
+  },
+  {
+    name: 'GK',
+    slug: 'gk',
+    icon: 'bulb',
+    tone: 'violet',
+    order: 40,
+    showOnPublic: true,
+    description: 'General Knowledge & Static GK',
+  },
+]
+
+export async function seedDefaultCategories() {
+  const firestore = ensureDb()
+  const snap = await getDocs(collection(firestore, 'categories'))
+  const existingSlugs = new Set(snap.docs.map((d) => d.data().slug))
+  const batch = writeBatch(firestore)
+  let count = 0
+
+  for (const item of DEFAULT_STUDY_CATEGORIES) {
+    if (!existingSlugs.has(item.slug)) {
+      const ref = doc(collection(firestore, 'categories'))
+      batch.set(ref, {
+        ...item,
+        parentId: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+      count++
+    }
+  }
+
+  if (count > 0) {
+    await batch.commit()
+  }
+  return listCategories()
+}
+
+export async function reorderCategories(orderedCategories) {
+  const firestore = ensureDb()
+  const batch = writeBatch(firestore)
+  orderedCategories.forEach((cat, index) => {
+    if (cat.id) {
+      batch.update(doc(firestore, 'categories', cat.id), {
+        order: (index + 1) * 10,
+        updatedAt: serverTimestamp(),
+      })
+    }
+  })
+  await batch.commit()
+}
+
+function sortCategoriesList(list) {
+  return [...list].sort((a, b) => {
+    const orderDiff = (Number(a.order) || 0) - (Number(b.order) || 0)
+    if (orderDiff !== 0) return orderDiff
+    return toMillis(b.updatedAt || b.createdAt) - toMillis(a.updatedAt || a.createdAt)
+  })
+}
+
+async function fetchCategoriesFromFirestore() {
   if (!db) return []
   try {
     const snap = await getDocs(collection(db, 'categories'))
-    return snap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
+    return sortCategoriesList(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
   } catch {
     return []
   }
 }
 
+async function syncCategoriesToRtdb() {
+  const items = await fetchCategoriesFromFirestore()
+  await writeRtdbNode(CATEGORIES_RTDB_PATH, { items, updatedAtMs: Date.now() })
+}
+
+function normalizeCategoriesRtdbPayload(raw) {
+  if (!raw) return []
+  const items = Array.isArray(raw?.items)
+    ? raw.items
+    : raw?.items && typeof raw.items === 'object'
+      ? normalizeRtdbList(raw.items)
+      : Array.isArray(raw)
+        ? raw
+        : []
+  return sortCategoriesList(items)
+}
+
+export async function listCategories() {
+  return readWithRtdbFallback({
+    rtdbPath: CATEGORIES_RTDB_PATH,
+    firestoreFetcher: fetchCategoriesFromFirestore,
+    normalizeRtdb: normalizeCategoriesRtdbPayload,
+    toRtdbPayload: (items) => ({ items, updatedAtMs: Date.now() }),
+  })
+}
+
 export async function saveCategory({ id, data }) {
   const firestore = ensureDb()
   const normalizedSlug = slugify(data.slug || data.name, 'category')
+  const customTargetUrl = (data.targetUrl || data.url || '').trim()
   const payload = {
     name: (data.name || '').trim() || 'Untitled Category',
     slug: normalizedSlug,
+    targetUrl: customTargetUrl,
+    url: customTargetUrl,
     description: (data.description || '').trim(),
     icon: (data.icon || 'book').trim(),
     tone: (data.tone || 'navy').trim(),
@@ -398,18 +772,21 @@ export async function saveCategory({ id, data }) {
 
   if (id) {
     await updateDoc(doc(firestore, 'categories', id), payload)
+    void syncCategoriesToRtdb()
     return id
   }
   const created = await addDoc(collection(firestore, 'categories'), {
     ...payload,
     createdAt: serverTimestamp(),
   })
+  void syncCategoriesToRtdb()
   return created.id
 }
 
 export async function deleteCategory(categoryId) {
   const firestore = ensureDb()
   await deleteDoc(doc(firestore, 'categories', categoryId))
+  void syncCategoriesToRtdb()
 }
 
 export async function listTags() {

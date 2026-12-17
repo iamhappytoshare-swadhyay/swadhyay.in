@@ -4,6 +4,7 @@ export const ADMIN_NAV_GROUPS = [
     label: 'Overview',
     items: [
       { id: 'dashboard', label: 'Dashboard', icon: 'LayoutDashboard', description: 'Live website metrics, content growth, and quick actions.' },
+      { id: 'users', label: 'Users', icon: 'Users', description: 'Inspect registered learners, quiz participation, and account status.' },
     ],
   },
   {
@@ -11,8 +12,8 @@ export const ADMIN_NAV_GROUPS = [
     label: 'Blogger CMS',
     items: [
       { id: 'posts', label: 'Posts', icon: 'FileText', description: 'Create, schedule, edit, and publish articles with Blogger-style rich text.' },
-      { id: 'pages', label: 'Pages', icon: 'FileCode2', description: 'Manage static pages like About Us, Privacy Policy, and Contact.' },
-      { id: 'categories', label: 'Categories', icon: 'FolderTree', description: 'Organize parent/child categories, icons, and tags/labels.' },
+      { id: 'pages', label: 'Main Menu & Pages', icon: 'Compass', description: 'Manage website title-bar main menu items and their page content in one place.' },
+      { id: 'categories', label: 'Study Categories', icon: 'FolderTree', description: 'Manage study categories, sidebar display order, icons, and tags.' },
       { id: 'media', label: 'Media Library', icon: 'Image', description: 'Manage PDFs, images, and documents stored on Cloudflare R2.' },
       { id: 'comments', label: 'Comments', icon: 'MessageSquare', description: 'Approve, reject, reply to, or flag reader comments.' },
     ],
@@ -21,10 +22,12 @@ export const ADMIN_NAV_GROUPS = [
     id: 'education',
     label: 'Education',
     items: [
-      { id: 'ncert', label: 'NCERT Content', icon: 'BookOpen', description: 'Organize NCERT books and chapters by class, subject, and language.' },
+      { id: 'ncert', label: 'NCERT', icon: 'BookOpen', description: 'Manage NCERT quizzes for Geography (11/12) and History (12.1, 12.2, 12.3).' },
       { id: 'pyq', label: 'PYQ / Previous Year Questions', icon: 'ClipboardList', description: 'Manage previous year papers, answer keys, and solutions.' },
       { id: 'notes', label: 'Notes & Study Materials', icon: 'NotebookPen', description: 'Publish subject notes, thumbnails, and downloadable study packs.' },
       { id: 'quizzes', label: 'Quizzes', icon: 'HelpCircle', description: 'Manage quizzes, question banks, negative marking, and results.' },
+      { id: 'practice', label: 'Practice', icon: 'HelpCircle', description: 'Manage practice sets, question banks, negative marking, and results.' },
+      { id: 'exam_dates', label: 'Exam Dates & Timer', icon: 'Clock', description: 'Manage exam apply dates, last dates, exam dates, and live countdown cards.' },
       { id: 'reports', label: 'Question Reports', icon: 'AlertTriangle', description: 'Review reported question errors, student descriptions, and attachments.' },
     ],
   },
@@ -32,11 +35,10 @@ export const ADMIN_NAV_GROUPS = [
     id: 'growth',
     label: 'Growth & Site',
     items: [
-      { id: 'users', label: 'Users', icon: 'Users', description: 'Inspect registered learners, quiz participation, and account status.' },
+      { id: 'leaderboard', label: 'Leaderboard', icon: 'Trophy', description: 'View global & quiz-wise leaderboards and edit participant names.' },
       { id: 'notifications', label: 'Notifications', icon: 'Bell', description: 'Compose, schedule, and dispatch user notifications.' },
       { id: 'analytics', label: 'Analytics', icon: 'BarChart3', description: 'Track real quiz attempts, downloads, and content engagement.' },
       { id: 'seo', label: 'SEO Manager', icon: 'SearchCheck', description: 'Configure meta tags, canonical URLs, sitemap.xml, and robots.txt.' },
-      { id: 'navigation', label: 'Navigation Menu', icon: 'Menu', description: 'Reorder, enable/disable, and nest public website menu items.' },
       { id: 'ads', label: 'Advertisement Manager', icon: 'Megaphone', description: 'Configure header, sidebar, in-article, and footer ad slots.' },
     ],
   },

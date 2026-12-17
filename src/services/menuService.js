@@ -4,8 +4,8 @@ import {
   deleteDoc,
   doc,
   getDocs,
-  onSnapshot,
   serverTimestamp,
+  setDoc,
   updateDoc,
   writeBatch,
 } from 'firebase/firestore'
@@ -14,6 +14,12 @@ import { translations } from '../i18n/translations.js'
 import { NAV_ITEMS } from '../routes.js'
 import { logActivity } from './auditService.js'
 import { slugify } from '../utils/slugify.js'
+import {
+  normalizeRtdbList,
+  readWithRtdbFallback,
+  subscribeRtdbNode,
+  writeRtdbNode,
+} from './rtdbHelper.js'
 
 const UNSAFE_PROTOCOL_RE = /^(javascript|data|vbscript|file):/i
 
@@ -30,20 +36,22 @@ export const MENU_LOCATIONS = [
   { id: 'custom', label: 'Custom Menus' },
 ]
 
-export const DEFAULT_MENU_ITEMS = NAV_ITEMS.map((item, index) => ({
-  id: item.id,
-  routeId: item.id,
-  labelEn: translations.en.nav[item.id] || item.id,
-  labelHi: translations.hi.nav[item.id] || translations.en.nav[item.id] || item.id,
-  url: item.href || item.path,
-  icon: '',
-  parentId: '',
-  location: 'header',
-  openInNewTab: Boolean(item.href),
-  enabled: true,
-  order: index + 1,
-  isDefault: true,
-}))
+export const DEFAULT_MENU_ITEMS = NAV_ITEMS.map((item, index) => {
+  return {
+    id: item.id,
+    routeId: item.id,
+    labelEn: translations.en.nav[item.id] || item.id,
+    labelHi: translations.hi.nav[item.id] || translations.en.nav[item.id] || item.id,
+    url: item.href || item.path,
+    icon: '',
+    parentId: '',
+    location: 'header',
+    openInNewTab: Boolean(item.href),
+    enabled: true,
+    order: index + 1,
+    isDefault: true,
+  }
+})
 
 export function isExternalUrl(value) {
   const str = String(value || '').trim()
@@ -98,7 +106,18 @@ export function sanitizeMenuUrl(value) {
 
 export function normalizeMenuPath(value) {
   try {
-    return sanitizeMenuUrl(value) || '/home'
+    const raw = sanitizeMenuUrl(value) || '/home'
+    const clean = raw.toLowerCase().trim()
+    if (clean === '/post/kvs-nvs' || clean === '/post/kvs' || clean === '/page/kvs-nvs' || clean === '/page/kvs') {
+      return '/kvs-nvs'
+    }
+    if (clean === '/post/emrs' || clean === '/page/emrs') {
+      return '/emrs'
+    }
+    if (clean === '/post/upessc' || clean === '/page/upessc') {
+      return '/upessc'
+    }
+    return raw
   } catch {
     return '/home'
   }
@@ -172,27 +191,53 @@ export function buildMenuTree(items, locationFilter = null) {
   return roots
 }
 
-export async function listMenuItems() {
+const MENUS_RTDB_PATH = 'public_cache/menus'
+
+async function fetchMenusFromFirestore() {
   if (!db) return []
-  const snap = await getDocs(collection(db, 'menus'))
-  return sortMenuRecords(snap.docs.map(normalizeMenuDoc))
+  try {
+    const snap = await getDocs(collection(db, 'menus'))
+    return sortMenuRecords(snap.docs.map(normalizeMenuDoc))
+  } catch (err) {
+    console.warn('Failed to load menu items:', err)
+    return []
+  }
+}
+
+async function syncMenusToRtdb() {
+  const items = await fetchMenusFromFirestore()
+  await writeRtdbNode(MENUS_RTDB_PATH, { items, updatedAtMs: Date.now() })
+}
+
+function normalizeMenuRtdbPayload(raw) {
+  if (!raw) return []
+  const items = Array.isArray(raw?.items)
+    ? raw.items
+    : raw?.items && typeof raw.items === 'object'
+      ? normalizeRtdbList(raw.items)
+      : Array.isArray(raw)
+        ? raw
+        : []
+  return sortMenuRecords(items)
+}
+
+export async function listMenuItems() {
+  return readWithRtdbFallback({
+    rtdbPath: MENUS_RTDB_PATH,
+    firestoreFetcher: fetchMenusFromFirestore,
+    normalizeRtdb: normalizeMenuRtdbPayload,
+    toRtdbPayload: (items) => ({ items, updatedAtMs: Date.now() }),
+  })
 }
 
 export function subscribeMenuItems(onChange) {
-  if (!db) {
-    onChange([])
-    return () => {}
-  }
-
-  return onSnapshot(
-    collection(db, 'menus'),
-    (snap) => {
-      onChange(sortMenuRecords(snap.docs.map(normalizeMenuDoc)))
-    },
-    () => {
-      onChange([])
-    },
-  )
+  return subscribeRtdbNode({
+    rtdbPath: MENUS_RTDB_PATH,
+    firestoreFetcher: fetchMenusFromFirestore,
+    normalizeRtdb: normalizeMenuRtdbPayload,
+    toRtdbPayload: (items) => ({ items, updatedAtMs: Date.now() }),
+    onData: onChange,
+  })
 }
 
 export async function seedDefaultMenuItems(user) {
@@ -222,6 +267,7 @@ export async function seedDefaultMenuItems(user) {
   }
 
   await batch.commit()
+  void syncMenusToRtdb()
   await logActivity({
     user,
     role: user?.role || 'admin',
@@ -282,6 +328,7 @@ export async function saveMenuItem({ id, data, user, allItems = [] }) {
 
   if (id) {
     await updateDoc(doc(firestore, 'menus', id), payload)
+    void syncMenusToRtdb()
     await logActivity({
       user,
       role: user?.role || 'admin',
@@ -298,6 +345,7 @@ export async function saveMenuItem({ id, data, user, allItems = [] }) {
     createdBy: actor,
     createdAt: serverTimestamp(),
   })
+  void syncMenusToRtdb()
   await logActivity({
     user,
     role: user?.role || 'admin',
@@ -325,6 +373,7 @@ export async function reorderMenuItems(orderedItems, user) {
   })
 
   await batch.commit()
+  void syncMenusToRtdb()
   await logActivity({
     user,
     role: user?.role || 'admin',
@@ -338,16 +387,22 @@ export async function reorderMenuItems(orderedItems, user) {
 export async function toggleMenuItemEnabled(id, enabled, user) {
   const firestore = ensureDb()
   const actor = user?.displayName || user?.email || 'Admin'
-  await updateDoc(doc(firestore, 'menus', id), {
-    enabled: Boolean(enabled),
-    updatedBy: actor,
-    updatedAt: serverTimestamp(),
-  })
+  await setDoc(
+    doc(firestore, 'menus', id),
+    {
+      enabled: Boolean(enabled),
+      updatedBy: actor,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  )
+  void syncMenusToRtdb()
 }
 
 export async function deleteMenuItem(id, user) {
   const firestore = ensureDb()
   await deleteDoc(doc(firestore, 'menus', id))
+  void syncMenusToRtdb()
   await logActivity({
     user,
     role: user?.role || 'admin',
@@ -396,6 +451,7 @@ export async function deleteMenuItemWithChildren({
   }
 
   await batch.commit()
+  void syncMenusToRtdb()
   await logActivity({
     user,
     role: user?.role || 'admin',

@@ -4,6 +4,7 @@ import {
   Bell,
   BookOpen,
   ClipboardList,
+  Clock,
   ExternalLink,
   FileCode2,
   FileText,
@@ -20,37 +21,41 @@ import {
   NotebookPen,
   PanelLeftClose,
   PanelLeftOpen,
+  RefreshCw,
   Search,
   SearchCheck,
   Settings,
   ShieldCheck,
   Sun,
+  Trophy,
   Users,
   X,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
 import { ROLE_LABELS } from '../config/constants.js'
-import { pathForAdmin } from '../routes.js'
+import { navigateToPath, pathForAdmin } from '../routes.js'
 import { ADMIN_NAV_GROUPS, getAdminSection } from './adminNav.js'
+import { AdminDialogHost } from './adminDialog.jsx'
 import AdminDashboard from './AdminDashboard.jsx'
 import AnalyticsManager from './AnalyticsManager.jsx'
 import CategoriesManager from './CategoriesManager.jsx'
 import CommentsManager from './CommentsManager.jsx'
 import LogsBackupManager from './LogsBackupManager.jsx'
 import MediaLibrary from './MediaLibrary.jsx'
-import MenuManager from './MenuManager.jsx'
 import NcertManager from './NcertManager.jsx'
 import NotesManager from './NotesManager.jsx'
 import NotificationsManager from './NotificationsManager.jsx'
-import PagesManager from './PagesManager.jsx'
+import PagesNavManager from './PagesNavManager.jsx'
 import PermissionsManager from './PermissionsManager.jsx'
 import PostsManager from './PostsManager.jsx'
 import PyqManager from './PyqManager.jsx'
 import QuizManager from './QuizManager.jsx'
+import ExamDatesManager from './ExamDatesManager.jsx'
 import QuestionReportsManager from './QuestionReportsManager.jsx'
 import SeoManager from './SeoManager.jsx'
 import SettingsManager from './SettingsManager.jsx'
 import UsersManager from './UsersManager.jsx'
+import LeaderboardManager from './LeaderboardManager.jsx'
 import { subscribePendingComments } from '../services/commentService.js'
 import {
   DEFAULT_PERMISSION_MATRIX,
@@ -70,6 +75,8 @@ const ICON_MAP = {
   ClipboardList,
   NotebookPen,
   HelpCircle,
+  Clock,
+  Trophy,
   Users,
   Bell,
   BarChart3,
@@ -136,7 +143,20 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
   const [avatarFailed, setAvatarFailed] = useState(false)
   const [pendingComments, setPendingComments] = useState([])
   const [notifOpen, setNotifOpen] = useState(false)
+  const [reportsTypeFilter, setReportsTypeFilter] = useState('all')
+  const [dashboardRefreshTick, setDashboardRefreshTick] = useState(0)
+  const [sectionRefreshKey, setSectionRefreshKey] = useState(0)
   const [permissionMatrix, setPermissionMatrix] = useState(DEFAULT_PERMISSION_MATRIX)
+  const [adminLogo, setAdminLogo] = useState(() => {
+    try {
+      const cached = localStorage.getItem('swadhyay_site_settings')
+      if (cached) {
+        const parsed = JSON.parse(cached)
+        return parsed.adminLogo || parsed.siteLogo || '/logo.png'
+      }
+    } catch {}
+    return '/logo.png'
+  })
   const notifRef = useRef(null)
 
   const currentSection = useMemo(() => getAdminSection(sectionId), [sectionId])
@@ -177,17 +197,20 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  function selectSection(id) {
+  function selectSection(id, options) {
     setMobileOpen(false)
-    const nextHash = `#${pathForAdmin(id)}`
-    if (window.location.hash !== nextHash) {
-      window.location.hash = pathForAdmin(id)
+    if (id === 'reports') {
+      setReportsTypeFilter(options?.typeFilter || 'all')
+    }
+    const nextPath = pathForAdmin(id)
+    if (window.location.pathname !== nextPath) {
+      navigateToPath(nextPath)
     }
   }
 
   async function handleLogout() {
     await signOutUser()
-    window.location.hash = '/home'
+    navigateToPath('/home')
   }
 
   const filteredGroups = useMemo(() => {
@@ -234,9 +257,13 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
         </button>
 
         <a href="#/admin" className="admin-brand">
-          <span className="logo-mark" aria-hidden="true">
-            S
-          </span>
+          {adminLogo ? (
+            <img src={adminLogo} alt="स्वाध्याय एडमिन" className="admin-brand-logo-img" />
+          ) : (
+            <span className="logo-mark" aria-hidden="true">
+              S
+            </span>
+          )}
           <span className="admin-brand-copy">
             <span className="admin-brand-title">स्वाध्याय CMS</span>
             <span className="admin-brand-sub">Admin Console</span>
@@ -265,6 +292,22 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
         </label>
 
         <div className="admin-topbar-actions">
+          <button
+            type="button"
+            className="admin-icon-btn"
+            onClick={() => {
+              if (currentSection.id === 'dashboard') {
+                setDashboardRefreshTick((t) => t + 1)
+              } else {
+                setSectionRefreshKey((k) => k + 1)
+              }
+            }}
+            aria-label="Refresh current view"
+            title="Refresh"
+          >
+            <RefreshCw size={18} />
+          </button>
+
           <div className="admin-notif-wrap" ref={notifRef}>
             <button
               type="button"
@@ -419,7 +462,7 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
         ))}
       </aside>
 
-      <main className="admin-main" id="admin-content">
+      <main className="admin-main" id="admin-content" key={sectionRefreshKey}>
         {!hasSectionAccess ? (
           <section className="admin-card">
             <div className="admin-alert" role="alert">
@@ -428,11 +471,11 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
             </div>
           </section>
         ) : currentSection.id === 'dashboard' ? (
-          <AdminDashboard role={role} onSelectSection={selectSection} />
+          <AdminDashboard onSelectSection={selectSection} refreshTick={dashboardRefreshTick} />
         ) : currentSection.id === 'posts' ? (
           <PostsManager />
         ) : currentSection.id === 'pages' ? (
-          <PagesManager />
+          <PagesNavManager initialTab="pages" />
         ) : currentSection.id === 'categories' ? (
           <CategoriesManager />
         ) : currentSection.id === 'comments' ? (
@@ -440,19 +483,25 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
         ) : currentSection.id === 'media' ? (
           <MediaLibrary />
         ) : currentSection.id === 'ncert' ? (
-          <NcertManager />
+          <QuizManager key="ncert" mode="ncert" />
         ) : currentSection.id === 'pyq' ? (
           <PyqManager />
         ) : currentSection.id === 'notes' ? (
           <NotesManager />
         ) : currentSection.id === 'quizzes' ? (
-          <QuizManager />
+          <QuizManager key="quizzes" mode="quizzes" />
+        ) : currentSection.id === 'practice' ? (
+          <QuizManager key="practice" mode="practice" />
+        ) : currentSection.id === 'exam_dates' ? (
+          <ExamDatesManager />
         ) : currentSection.id === 'reports' ? (
-          <QuestionReportsManager />
+          <QuestionReportsManager initialTypeFilter={reportsTypeFilter} />
         ) : currentSection.id === 'navigation' ? (
-          <MenuManager />
+          <PagesNavManager initialTab="navigation" />
         ) : currentSection.id === 'users' ? (
           <UsersManager />
+        ) : currentSection.id === 'leaderboard' ? (
+          <LeaderboardManager />
         ) : currentSection.id === 'notifications' ? (
           <NotificationsManager />
         ) : currentSection.id === 'analytics' ? (
@@ -469,6 +518,7 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
           <AdminSectionPlaceholder section={currentSection} isSuperAdmin={isSuperAdmin} />
         )}
       </main>
+      <AdminDialogHost />
     </div>
   )
 }

@@ -32,9 +32,18 @@ export function renderMathInHtml(rawHtml) {
   })
 
   // Then replace inline math $...$ when not preceded/followed by another $.
-  return withDisplayMath.replace(/(?<!\$)\$(?!\$)([^$\n<>]+?)(?<!\$)\$(?!\$)/g, (_, expr) => {
+  return withDisplayMath.replace(/(^|[^$])\$(?!\$)([^$\n<>]+?)\$(?!\$)/g, (_, prefix, expr) => {
     const cleanExpr = expr.trim()
-    if (!cleanExpr) return ''
-    return renderLatexPreview(cleanExpr, false)
+    if (!cleanExpr) return prefix
+    return `${prefix}${renderLatexPreview(cleanExpr, false)}`
   })
+}
+
+export function formatExplanationText(text) {
+  if (!text) return ''
+  const str = String(text)
+  if (/<(p|br|div|ul|ol|li)\b/i.test(str)) {
+    return str
+  }
+  return str.replace(/\r\n/g, '\n').replace(/\n/g, '<br />')
 }

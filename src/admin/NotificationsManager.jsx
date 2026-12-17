@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { adminConfirm } from './adminDialog.jsx'
 import {
   Bell,
   CalendarClock,
@@ -64,7 +65,7 @@ export default function NotificationsManager() {
     imageUrl: '',
     icon: 'bell',
     category: 'announcement',
-    redirectUrl: '/#/home',
+    redirectUrl: '/home',
     audienceType: 'all',
     selectedGroup: 'General',
     targetUids: [],
@@ -247,7 +248,7 @@ export default function NotificationsManager() {
       imageUrl: n.imageUrl || '',
       icon: n.icon || 'bell',
       category: n.category || 'announcement',
-      redirectUrl: n.redirectUrl || '/#/home',
+      redirectUrl: n.redirectUrl || '/home',
       audienceType: n.audienceType || 'all',
       selectedGroup: 'General',
       targetUids: n.targetUids || [],
@@ -260,7 +261,7 @@ export default function NotificationsManager() {
   }
 
   async function handleCancelScheduled(id) {
-    if (!window.confirm('Cancel this scheduled notification?')) return
+    if (!(await adminConfirm('Cancel this scheduled notification?'))) return
     try {
       await cancelScheduledNotification(id)
       await loadData()
@@ -271,7 +272,7 @@ export default function NotificationsManager() {
   }
 
   async function handleDelete(id) {
-    if (!window.confirm('Delete this notification record?')) return
+    if (!(await adminConfirm('Delete this notification record?'))) return
     try {
       await deleteNotificationDoc(id)
       setNotifications((prev) => prev.filter((n) => n.id !== id))
@@ -440,7 +441,7 @@ export default function NotificationsManager() {
                 <input
                   value={form.redirectUrl}
                   onChange={(e) => setForm((p) => ({ ...p, redirectUrl: e.target.value }))}
-                  placeholder="/#/ncert or https://swadhyay.in/#/pyq"
+                  placeholder="/ncert or https://swadhyay.in/pyq"
                 />
               </div>
               <div className="cms-field">
