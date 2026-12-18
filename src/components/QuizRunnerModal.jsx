@@ -1095,7 +1095,7 @@ export default function QuizRunnerModal({
     setBarsHidden(nextHidden)
     try {
       const docEl = document.documentElement
-      if (nextHidden) {
+      if (nextHidden && isLandscapeMobile) {
         const reqFs =
           docEl?.requestFullscreen ||
           docEl?.webkitRequestFullscreen ||
@@ -1272,11 +1272,16 @@ export default function QuizRunnerModal({
     }
   }, [])
 
-  // Lock background page scroll while quiz modal is active
+  // Lock background page scroll and set purple status bar while quiz modal is active
   useEffect(() => {
     const savedScrollY = window.scrollY || 0
     document.documentElement.classList.add('quiz-active')
     document.body.classList.add('quiz-active')
+    const themeColorMeta = document.querySelector("meta[name='theme-color']")
+    const previousThemeColor = themeColorMeta ? themeColorMeta.getAttribute('content') : null
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute('content', '#6d28d9')
+    }
     const originalBodyOverflow = document.body.style.overflow
     const originalHtmlOverflow = document.documentElement.style.overflow
     if (window.innerWidth > 768) {
@@ -1290,6 +1295,9 @@ export default function QuizRunnerModal({
     return () => {
       document.documentElement.classList.remove('quiz-active')
       document.body.classList.remove('quiz-active')
+      if (themeColorMeta && previousThemeColor !== null) {
+        themeColorMeta.setAttribute('content', previousThemeColor)
+      }
       document.body.style.overflow = originalBodyOverflow
       document.documentElement.style.overflow = originalHtmlOverflow
       if (window.innerWidth <= 768) {
@@ -2505,6 +2513,7 @@ export default function QuizRunnerModal({
       try {
         if (
           isMobileScreen &&
+          isLandscapeMobile &&
           document.documentElement?.requestFullscreen &&
           !document.fullscreenElement
         ) {
@@ -3199,6 +3208,356 @@ export default function QuizRunnerModal({
     </div>,
   ) : null
 
+  const renderQuizSettingsControl = () => (
+    <div className="mqp-autoscroll-settings-wrap" ref={autoScrollSettingsRef}>
+      <button
+        type="button"
+        className={`mqp-topbar-toggle-btn mqp-autoscroll-settings-btn ${showAutoScrollSettings ? 'is-active' : ''}`}
+        onClick={() => setShowAutoScrollSettings((prev) => !prev)}
+        title={quizLang === 'en' ? 'Quiz Settings' : 'क्विज़ सेटिंग्स'}
+        aria-label="Quiz Settings"
+        aria-expanded={showAutoScrollSettings}
+      >
+        <Settings size={17} />
+      </button>
+
+      {showAutoScrollSettings ? (
+        <div className="mqp-oneliner-tts-card mqp-autoscroll-card" role="dialog" aria-label="Quiz Settings">
+          <div className="mqp-tts-card-header">
+            <span>{quizLang === 'en' ? 'Quiz Settings' : 'क्विज़ सेटिंग्स'}</span>
+            <div className="mqp-tts-header-right">
+              <button
+                type="button"
+                className="mqp-tts-test-btn"
+                onClick={handleResetQuizSettingsToDefault}
+                title="Reset all quiz settings to default"
+              >
+                {settingsResetDone ? '✓ Default' : 'Set as Default'}
+              </button>
+              <button
+                type="button"
+                className="mqp-tts-card-close"
+                onClick={() => setShowAutoScrollSettings(false)}
+                aria-label="Close"
+              >
+                <X size={15} />
+              </button>
+            </div>
+          </div>
+
+          {/* Sound Toggle */}
+          <div className="mqp-autoscroll-toggle-row">
+            <span className="mqp-autoscroll-toggle-label">
+              {quizLang === 'en' ? 'Sound' : 'ध्वनि (Sound)'}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={!soundMuted}
+              className={`mqp-autoscroll-switch ${!soundMuted ? 'is-on' : ''}`}
+              onClick={handleToggleSound}
+            >
+              <span className="mqp-autoscroll-switch-knob" />
+              <span className="mqp-autoscroll-switch-text">
+                {!soundMuted
+                  ? quizLang === 'en'
+                    ? 'ON'
+                    : 'चालू'
+                  : quizLang === 'en'
+                    ? 'OFF'
+                    : 'बंद'}
+              </span>
+            </button>
+          </div>
+
+          {/* Confetti Toggle */}
+          <div className="mqp-autoscroll-toggle-row">
+            <span className="mqp-autoscroll-toggle-label">
+              {quizLang === 'en' ? 'Confetti' : 'फुलझड़ी (Confetti)'}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={confettiEnabled}
+              className={`mqp-autoscroll-switch ${confettiEnabled ? 'is-on' : ''}`}
+              onClick={handleToggleConfetti}
+            >
+              <span className="mqp-autoscroll-switch-knob" />
+              <span className="mqp-autoscroll-switch-text">
+                {confettiEnabled
+                  ? quizLang === 'en'
+                    ? 'ON'
+                    : 'चालू'
+                  : quizLang === 'en'
+                    ? 'OFF'
+                    : 'बंद'}
+              </span>
+            </button>
+          </div>
+
+          {/* Auto-Scroll Toggle */}
+          <div className="mqp-autoscroll-toggle-row mqp-autoscroll-section-divider">
+            <span className="mqp-autoscroll-toggle-label">
+              {quizLang === 'en' ? 'Auto-Scroll' : 'ऑटो-स्क्रॉल'}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoScrollSettings.enabled}
+              className={`mqp-autoscroll-switch ${autoScrollSettings.enabled ? 'is-on' : ''}`}
+              onClick={() =>
+                updateAutoScrollSettings({ enabled: !autoScrollSettings.enabled })
+              }
+            >
+              <span className="mqp-autoscroll-switch-knob" />
+              <span className="mqp-autoscroll-switch-text">
+                {autoScrollSettings.enabled
+                  ? quizLang === 'en'
+                    ? 'ON'
+                    : 'चालू'
+                  : quizLang === 'en'
+                    ? 'OFF'
+                    : 'बंद'}
+              </span>
+            </button>
+          </div>
+
+          {autoScrollSettings.enabled ? (
+            <div className="mqp-autoscroll-time-section">
+              <div className="mqp-tts-label-row">
+                <span>{quizLang === 'en' ? 'Scroll Delay' : 'स्क्रॉल समय'}</span>
+                <strong>
+                  {autoScrollSettings.delaySeconds}{' '}
+                  {quizLang === 'en' ? 'sec' : 'सेकंड'}
+                </strong>
+              </div>
+
+              <div className="mqp-autoscroll-presets">
+                {[1, 5, 10, 15].map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    className={`mqp-tts-speed-pill ${
+                      autoScrollSettings.delaySeconds === sec ? 'is-selected' : ''
+                    }`}
+                    onClick={() => updateAutoScrollSettings({ delaySeconds: sec })}
+                  >
+                    {sec} {quizLang === 'en' ? 's' : 'से.'}
+                  </button>
+                ))}
+              </div>
+
+              <div className="mqp-autoscroll-slider-wrap">
+                <input
+                  type="range"
+                  min={0}
+                  max={30}
+                  step={1}
+                  value={Math.min(
+                    30,
+                    Math.max(
+                      0,
+                      Number.isFinite(Number(autoScrollSettings.delaySeconds))
+                        ? Number(autoScrollSettings.delaySeconds)
+                        : 10,
+                    ),
+                  )}
+                  onChange={(e) =>
+                    updateAutoScrollSettings({ delaySeconds: Number(e.target.value) })
+                  }
+                  className="mqp-autoscroll-slider"
+                  aria-label="Auto-scroll delay in seconds"
+                />
+                <div className="mqp-autoscroll-slider-bounds">
+                  <span>0s</span>
+                  <span>15s</span>
+                  <span>30s</span>
+                </div>
+              </div>
+
+              <p className="mqp-autoscroll-hint">
+                {quizLang === 'en'
+                  ? autoScrollSettings.delaySeconds === 0
+                    ? 'Scrolls smoothly to the next question immediately after each question is answered.'
+                    : `Scrolls smoothly to the next question ${autoScrollSettings.delaySeconds}s after each question is answered.`
+                  : autoScrollSettings.delaySeconds === 0
+                    ? 'हर प्रश्न हल करने के तुरंत बाद स्क्रीन स्वतः अगले प्रश्न पर स्क्रॉल होगी।'
+                    : `हर प्रश्न हल करने के ${autoScrollSettings.delaySeconds} सेकंड बाद स्क्रीन स्वतः अगले प्रश्न पर स्क्रॉल होगी।`}
+              </p>
+            </div>
+          ) : (
+            <p className="mqp-autoscroll-hint">
+              {quizLang === 'en'
+                ? 'Auto-scroll is currently disabled.'
+                : 'ऑटो-स्क्रॉल अभी बंद है।'}
+            </p>
+          )}
+
+          {/* Show Correct Answer Toggle */}
+          <div className="mqp-autoscroll-toggle-row mqp-autoscroll-section-divider" style={{ marginTop: 10 }}>
+            <span className="mqp-autoscroll-toggle-label">
+              {quizLang === 'en' ? 'Show Correct Answer' : 'सही उत्तर दिखाएं'}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoScrollSettings.showCorrectAnswer !== false}
+              className={`mqp-autoscroll-switch ${
+                autoScrollSettings.showCorrectAnswer !== false ? 'is-on' : ''
+              }`}
+              onClick={() =>
+                updateAutoScrollSettings({
+                  showCorrectAnswer: autoScrollSettings.showCorrectAnswer === false,
+                })
+              }
+            >
+              <span className="mqp-autoscroll-switch-knob" />
+              <span className="mqp-autoscroll-switch-text">
+                {autoScrollSettings.showCorrectAnswer !== false
+                  ? quizLang === 'en'
+                    ? 'ON'
+                    : 'चालू'
+                  : quizLang === 'en'
+                    ? 'OFF'
+                    : 'बंद'}
+              </span>
+            </button>
+          </div>
+
+          {/* Show Explanation Toggle */}
+          <div className="mqp-autoscroll-toggle-row">
+            <span className="mqp-autoscroll-toggle-label">
+              {quizLang === 'en' ? 'Show Explanation' : 'व्याख्या दिखाएं'}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoScrollSettings.showExplanation !== false}
+              className={`mqp-autoscroll-switch ${
+                autoScrollSettings.showExplanation !== false ? 'is-on' : ''
+              }`}
+              onClick={() =>
+                updateAutoScrollSettings({
+                  showExplanation: autoScrollSettings.showExplanation === false,
+                })
+              }
+            >
+              <span className="mqp-autoscroll-switch-knob" />
+              <span className="mqp-autoscroll-switch-text">
+                {autoScrollSettings.showExplanation !== false
+                  ? quizLang === 'en'
+                    ? 'ON'
+                    : 'चालू'
+                  : quizLang === 'en'
+                    ? 'OFF'
+                    : 'बंद'}
+              </span>
+            </button>
+          </div>
+
+          {/* Show Down Arrow Button Toggle */}
+          <div className="mqp-autoscroll-toggle-row">
+            <span className="mqp-autoscroll-toggle-label">
+              {quizLang === 'en' ? 'Show Down Arrow Button' : 'डाउन ऐरो बटन दिखाएं'}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoScrollSettings.showDownArrow !== false}
+              className={`mqp-autoscroll-switch ${
+                autoScrollSettings.showDownArrow !== false ? 'is-on' : ''
+              }`}
+              onClick={() =>
+                updateAutoScrollSettings({
+                  showDownArrow: autoScrollSettings.showDownArrow === false,
+                })
+              }
+            >
+              <span className="mqp-autoscroll-switch-knob" />
+              <span className="mqp-autoscroll-switch-text">
+                {autoScrollSettings.showDownArrow !== false
+                  ? quizLang === 'en'
+                    ? 'ON'
+                    : 'चालू'
+                  : quizLang === 'en'
+                    ? 'OFF'
+                    : 'बंद'}
+              </span>
+            </button>
+          </div>
+
+          {/* Floating Down Arrow Button Toggle (shown only when Down Arrow Button is ON) */}
+          {autoScrollSettings.showDownArrow !== false ? (
+            <div className="mqp-autoscroll-toggle-row mqp-autoscroll-subrow">
+              <span className="mqp-autoscroll-toggle-label">
+                {quizLang === 'en'
+                  ? 'Floating Down Arrow Button'
+                  : 'फ्लोटिंग डाउन एरो बटन'}
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoScrollSettings.floatingDownArrow === true}
+                className={`mqp-autoscroll-switch ${
+                  autoScrollSettings.floatingDownArrow === true ? 'is-on' : ''
+                }`}
+                onClick={() =>
+                  updateAutoScrollSettings({
+                    floatingDownArrow: autoScrollSettings.floatingDownArrow !== true,
+                  })
+                }
+              >
+                <span className="mqp-autoscroll-switch-knob" />
+                <span className="mqp-autoscroll-switch-text">
+                  {autoScrollSettings.floatingDownArrow === true
+                    ? quizLang === 'en'
+                      ? 'ON'
+                      : 'चालू'
+                    : quizLang === 'en'
+                      ? 'OFF'
+                      : 'बंद'}
+                </span>
+              </button>
+            </div>
+          ) : null}
+
+          {/* Bookmark Wrong Answers Toggle */}
+          <div className="mqp-autoscroll-toggle-row" style={{ marginBottom: 0 }}>
+            <span className="mqp-autoscroll-toggle-label">
+              {quizLang === 'en'
+                ? 'Bookmark Wrong Answers'
+                : 'गलत उत्तरित प्रश्न बुकमार्क करें'}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoScrollSettings.bookmarkWrongAnswers !== false}
+              className={`mqp-autoscroll-switch ${
+                autoScrollSettings.bookmarkWrongAnswers !== false ? 'is-on' : ''
+              }`}
+              onClick={() =>
+                updateAutoScrollSettings({
+                  bookmarkWrongAnswers: autoScrollSettings.bookmarkWrongAnswers === false,
+                })
+              }
+            >
+              <span className="mqp-autoscroll-switch-knob" />
+              <span className="mqp-autoscroll-switch-text">
+                {autoScrollSettings.bookmarkWrongAnswers !== false
+                  ? quizLang === 'en'
+                    ? 'ON'
+                    : 'चालू'
+                  : quizLang === 'en'
+                    ? 'OFF'
+                    : 'बंद'}
+              </span>
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+
   // ==========================================================================
   // RENDER: 1. QUIZ START SCREEN
   // ==========================================================================
@@ -3246,6 +3605,7 @@ export default function QuizRunnerModal({
               >
                 {quizTheme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
               </button>
+              {renderQuizSettingsControl()}
               <button
                 type="button"
                 className="mqp-close-start-btn"
@@ -4071,361 +4431,7 @@ export default function QuizRunnerModal({
           </button>
 
           {/* Quiz Settings Button & Popover Card (Sound, Confetti, Auto-Scroll) */}
-          <div className="mqp-autoscroll-settings-wrap" ref={autoScrollSettingsRef}>
-            <button
-              type="button"
-              className={`mqp-topbar-toggle-btn mqp-autoscroll-settings-btn ${showAutoScrollSettings ? 'is-active' : ''}`}
-              onClick={() => setShowAutoScrollSettings((prev) => !prev)}
-              title={
-                quizLang === 'en'
-                  ? 'Quiz Settings'
-                  : 'क्विज़ सेटिंग्स'
-              }
-              aria-label="Quiz Settings"
-              aria-expanded={showAutoScrollSettings}
-            >
-              <Settings size={17} />
-            </button>
-
-            {showAutoScrollSettings ? (
-              <div className="mqp-oneliner-tts-card mqp-autoscroll-card" role="dialog" aria-label="Quiz Settings">
-                <div className="mqp-tts-card-header">
-                  <span>
-                    {quizLang === 'en' ? 'Quiz Settings' : 'क्विज़ सेटिंग्स'}
-                  </span>
-                  <div className="mqp-tts-header-right">
-                    <button
-                      type="button"
-                      className="mqp-tts-test-btn"
-                      onClick={handleResetQuizSettingsToDefault}
-                      title="Reset all quiz settings to default"
-                    >
-                      {settingsResetDone ? '✓ Default' : 'Set as Default'}
-                    </button>
-                    <button
-                      type="button"
-                      className="mqp-tts-card-close"
-                      onClick={() => setShowAutoScrollSettings(false)}
-                      aria-label="Close"
-                    >
-                      <X size={15} />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Sound Toggle */}
-                <div className="mqp-autoscroll-toggle-row">
-                  <span className="mqp-autoscroll-toggle-label">
-                    {quizLang === 'en' ? 'Sound' : 'ध्वनि (Sound)'}
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={!soundMuted}
-                    className={`mqp-autoscroll-switch ${!soundMuted ? 'is-on' : ''}`}
-                    onClick={handleToggleSound}
-                  >
-                    <span className="mqp-autoscroll-switch-knob" />
-                    <span className="mqp-autoscroll-switch-text">
-                      {!soundMuted
-                        ? quizLang === 'en'
-                          ? 'ON'
-                          : 'चालू'
-                        : quizLang === 'en'
-                          ? 'OFF'
-                          : 'बंद'}
-                    </span>
-                  </button>
-                </div>
-
-                {/* Confetti Toggle */}
-                <div className="mqp-autoscroll-toggle-row">
-                  <span className="mqp-autoscroll-toggle-label">
-                    {quizLang === 'en' ? 'Confetti' : 'फुलझड़ी (Confetti)'}
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={confettiEnabled}
-                    className={`mqp-autoscroll-switch ${confettiEnabled ? 'is-on' : ''}`}
-                    onClick={handleToggleConfetti}
-                  >
-                    <span className="mqp-autoscroll-switch-knob" />
-                    <span className="mqp-autoscroll-switch-text">
-                      {confettiEnabled
-                        ? quizLang === 'en'
-                          ? 'ON'
-                          : 'चालू'
-                        : quizLang === 'en'
-                          ? 'OFF'
-                          : 'बंद'}
-                    </span>
-                  </button>
-                </div>
-
-                {/* Auto-Scroll Toggle */}
-                <div className="mqp-autoscroll-toggle-row mqp-autoscroll-section-divider">
-                  <span className="mqp-autoscroll-toggle-label">
-                    {quizLang === 'en' ? 'Auto-Scroll' : 'ऑटो-स्क्रॉल'}
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={autoScrollSettings.enabled}
-                    className={`mqp-autoscroll-switch ${autoScrollSettings.enabled ? 'is-on' : ''}`}
-                    onClick={() =>
-                      updateAutoScrollSettings({ enabled: !autoScrollSettings.enabled })
-                    }
-                  >
-                    <span className="mqp-autoscroll-switch-knob" />
-                    <span className="mqp-autoscroll-switch-text">
-                      {autoScrollSettings.enabled
-                        ? quizLang === 'en'
-                          ? 'ON'
-                          : 'चालू'
-                        : quizLang === 'en'
-                          ? 'OFF'
-                          : 'बंद'}
-                    </span>
-                  </button>
-                </div>
-
-                {autoScrollSettings.enabled ? (
-                  <div className="mqp-autoscroll-time-section">
-                    <div className="mqp-tts-label-row">
-                      <span>
-                        {quizLang === 'en' ? 'Scroll Delay' : 'स्क्रॉल समय'}
-                      </span>
-                      <strong>
-                        {autoScrollSettings.delaySeconds}{' '}
-                        {quizLang === 'en' ? 'sec' : 'सेकंड'}
-                      </strong>
-                    </div>
-
-                    <div className="mqp-autoscroll-presets">
-                      {[1, 5, 10, 15].map((sec) => (
-                        <button
-                          key={sec}
-                          type="button"
-                          className={`mqp-tts-speed-pill ${
-                            autoScrollSettings.delaySeconds === sec ? 'is-selected' : ''
-                          }`}
-                          onClick={() => updateAutoScrollSettings({ delaySeconds: sec })}
-                        >
-                          {sec} {quizLang === 'en' ? 's' : 'से.'}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="mqp-autoscroll-slider-wrap">
-                      <input
-                        type="range"
-                        min={0}
-                        max={30}
-                        step={1}
-                        value={Math.min(
-                          30,
-                          Math.max(
-                            0,
-                            Number.isFinite(Number(autoScrollSettings.delaySeconds))
-                              ? Number(autoScrollSettings.delaySeconds)
-                              : 10,
-                          ),
-                        )}
-                        onChange={(e) =>
-                          updateAutoScrollSettings({ delaySeconds: Number(e.target.value) })
-                        }
-                        className="mqp-autoscroll-slider"
-                        aria-label="Auto-scroll delay in seconds"
-                      />
-                      <div className="mqp-autoscroll-slider-bounds">
-                        <span>0s</span>
-                        <span>15s</span>
-                        <span>30s</span>
-                      </div>
-                    </div>
-
-                    <p className="mqp-autoscroll-hint">
-                      {quizLang === 'en'
-                        ? autoScrollSettings.delaySeconds === 0
-                          ? 'Scrolls smoothly to the next question immediately after each question is answered.'
-                          : `Scrolls smoothly to the next question ${autoScrollSettings.delaySeconds}s after each question is answered.`
-                        : autoScrollSettings.delaySeconds === 0
-                          ? 'हर प्रश्न हल करने के तुरंत बाद स्क्रीन स्वतः अगले प्रश्न पर स्क्रॉल होगी।'
-                          : `हर प्रश्न हल करने के ${autoScrollSettings.delaySeconds} सेकंड बाद स्क्रीन स्वतः अगले प्रश्न पर स्क्रॉल होगी।`}
-                    </p>
-                  </div>
-                ) : (
-                  <p className="mqp-autoscroll-hint">
-                    {quizLang === 'en'
-                      ? 'Auto-scroll is currently disabled.'
-                      : 'ऑटो-स्क्रॉल अभी बंद है।'}
-                  </p>
-                )}
-
-                {/* Show Correct Answer Toggle */}
-                <div className="mqp-autoscroll-toggle-row mqp-autoscroll-section-divider" style={{ marginTop: 10 }}>
-                  <span className="mqp-autoscroll-toggle-label">
-                    {quizLang === 'en' ? 'Show Correct Answer' : 'सही उत्तर दिखाएं'}
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={autoScrollSettings.showCorrectAnswer !== false}
-                    className={`mqp-autoscroll-switch ${
-                      autoScrollSettings.showCorrectAnswer !== false ? 'is-on' : ''
-                    }`}
-                    onClick={() =>
-                      updateAutoScrollSettings({
-                        showCorrectAnswer: autoScrollSettings.showCorrectAnswer === false,
-                      })
-                    }
-                  >
-                    <span className="mqp-autoscroll-switch-knob" />
-                    <span className="mqp-autoscroll-switch-text">
-                      {autoScrollSettings.showCorrectAnswer !== false
-                        ? quizLang === 'en'
-                          ? 'ON'
-                          : 'चालू'
-                        : quizLang === 'en'
-                          ? 'OFF'
-                          : 'बंद'}
-                    </span>
-                  </button>
-                </div>
-
-                {/* Show Explanation Toggle */}
-                <div className="mqp-autoscroll-toggle-row">
-                  <span className="mqp-autoscroll-toggle-label">
-                    {quizLang === 'en' ? 'Show Explanation' : 'व्याख्या दिखाएं'}
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={autoScrollSettings.showExplanation !== false}
-                    className={`mqp-autoscroll-switch ${
-                      autoScrollSettings.showExplanation !== false ? 'is-on' : ''
-                    }`}
-                    onClick={() =>
-                      updateAutoScrollSettings({
-                        showExplanation: autoScrollSettings.showExplanation === false,
-                      })
-                    }
-                  >
-                    <span className="mqp-autoscroll-switch-knob" />
-                    <span className="mqp-autoscroll-switch-text">
-                      {autoScrollSettings.showExplanation !== false
-                        ? quizLang === 'en'
-                          ? 'ON'
-                          : 'चालू'
-                        : quizLang === 'en'
-                          ? 'OFF'
-                          : 'बंद'}
-                    </span>
-                  </button>
-                </div>
-
-                {/* Show Down Arrow Button Toggle */}
-                <div className="mqp-autoscroll-toggle-row">
-                  <span className="mqp-autoscroll-toggle-label">
-                    {quizLang === 'en' ? 'Show Down Arrow Button' : 'डाउन ऐरो बटन दिखाएं'}
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={autoScrollSettings.showDownArrow !== false}
-                    className={`mqp-autoscroll-switch ${
-                      autoScrollSettings.showDownArrow !== false ? 'is-on' : ''
-                    }`}
-                    onClick={() =>
-                      updateAutoScrollSettings({
-                        showDownArrow: autoScrollSettings.showDownArrow === false,
-                      })
-                    }
-                  >
-                    <span className="mqp-autoscroll-switch-knob" />
-                    <span className="mqp-autoscroll-switch-text">
-                      {autoScrollSettings.showDownArrow !== false
-                        ? quizLang === 'en'
-                          ? 'ON'
-                          : 'चालू'
-                        : quizLang === 'en'
-                          ? 'OFF'
-                          : 'बंद'}
-                    </span>
-                  </button>
-                </div>
-
-                {/* Floating Down Arrow Button Toggle (shown only when Down Arrow Button is ON) */}
-                {autoScrollSettings.showDownArrow !== false ? (
-                  <div className="mqp-autoscroll-toggle-row mqp-autoscroll-subrow">
-                    <span className="mqp-autoscroll-toggle-label">
-                      {quizLang === 'en'
-                        ? 'Floating Down Arrow Button'
-                        : 'फ्लोटिंग डाउन एरो बटन'}
-                    </span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={autoScrollSettings.floatingDownArrow === true}
-                      className={`mqp-autoscroll-switch ${
-                        autoScrollSettings.floatingDownArrow === true ? 'is-on' : ''
-                      }`}
-                      onClick={() =>
-                        updateAutoScrollSettings({
-                          floatingDownArrow: autoScrollSettings.floatingDownArrow !== true,
-                        })
-                      }
-                    >
-                      <span className="mqp-autoscroll-switch-knob" />
-                      <span className="mqp-autoscroll-switch-text">
-                        {autoScrollSettings.floatingDownArrow === true
-                          ? quizLang === 'en'
-                            ? 'ON'
-                            : 'चालू'
-                          : quizLang === 'en'
-                            ? 'OFF'
-                            : 'बंद'}
-                      </span>
-                    </button>
-                  </div>
-                ) : null}
-
-                {/* Bookmark Wrong Answers Toggle */}
-                <div className="mqp-autoscroll-toggle-row" style={{ marginBottom: 0 }}>
-                  <span className="mqp-autoscroll-toggle-label">
-                    {quizLang === 'en'
-                      ? 'Bookmark Wrong Answers'
-                      : 'गलत उत्तरित प्रश्न बुकमार्क करें'}
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={autoScrollSettings.bookmarkWrongAnswers !== false}
-                    className={`mqp-autoscroll-switch ${
-                      autoScrollSettings.bookmarkWrongAnswers !== false ? 'is-on' : ''
-                    }`}
-                    onClick={() =>
-                      updateAutoScrollSettings({
-                        bookmarkWrongAnswers: autoScrollSettings.bookmarkWrongAnswers === false,
-                      })
-                    }
-                  >
-                    <span className="mqp-autoscroll-switch-knob" />
-                    <span className="mqp-autoscroll-switch-text">
-                      {autoScrollSettings.bookmarkWrongAnswers !== false
-                        ? quizLang === 'en'
-                          ? 'ON'
-                          : 'चालू'
-                        : quizLang === 'en'
-                          ? 'OFF'
-                          : 'बंद'}
-                    </span>
-                  </button>
-                </div>
-              </div>
-            ) : null}
-          </div>
+          {renderQuizSettingsControl()}
 
           {/* Timer */}
           <div className={`mqp-timer-badge ${isUrgentTimer ? 'is-urgent' : ''}`}>

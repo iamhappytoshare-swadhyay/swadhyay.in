@@ -2086,13 +2086,22 @@
   border: 1px solid var(--border, #e2e8f0);
 }
 
-.mqp-start-header-actions > button {
+.mqp-start-header-actions > button,
+.mqp-start-header-actions > .mqp-autoscroll-settings-wrap {
   flex: 1;
+}
+
+.mqp-start-header-actions > button,
+.mqp-start-header-actions > .mqp-autoscroll-settings-wrap > .mqp-autoscroll-settings-btn {
   height: 34px;
   border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.mqp-start-header-actions > .mqp-autoscroll-settings-wrap > .mqp-autoscroll-settings-btn {
+  width: 100%;
 }
 
 .mqp-start-header-actions .mqp-close-start-btn {
@@ -4364,8 +4373,14 @@ body.oneliner-scroll-active .modern-quiz-player:not(.mqp-oneliner-backdrop) {
     padding: 4px 6px;
   }
 
-  .mqp-start-header-actions > button {
+  .mqp-start-header-actions > button,
+  .mqp-start-header-actions > .mqp-autoscroll-settings-wrap {
     flex: 0 0 auto;
+  }
+
+  .mqp-start-header-actions > button,
+  .mqp-start-header-actions > .mqp-autoscroll-settings-wrap > .mqp-autoscroll-settings-btn {
+    width: auto;
     min-width: 42px;
     padding: 0 12px;
   }

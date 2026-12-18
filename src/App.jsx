@@ -858,7 +858,9 @@ export default function App() {
       themeColorMeta.name = 'theme-color'
       document.head.appendChild(themeColorMeta)
     }
-    themeColorMeta.content = activeThemeColor
+    if (!document.body.classList.contains('quiz-active')) {
+      themeColorMeta.content = activeThemeColor
+    }
   }, [siteSettings])
 
   useEffect(() => {
