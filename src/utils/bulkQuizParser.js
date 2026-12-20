@@ -148,7 +148,7 @@ export function parseBulkQuestionsText(rawText) {
         question: qText,
         options: opts,
         correctOptionIndex: correctIdx,
-        explanation: explanationText || 'व्याख्या उपलब्ध नहीं है।',
+        explanation: explanationText,
         ...(curQ.sectionHeading ? { sectionHeading: curQ.sectionHeading } : {}),
       })
     }

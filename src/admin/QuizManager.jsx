@@ -760,7 +760,7 @@ export default function QuizManager({ mode = 'quizzes' }) {
             question: q.questionText || q.question || '',
             options: opts,
             correctOptionIndex: Number(q.correctOption ?? q.correctOptionIndex ?? q.correctAnswerIndex ?? 0),
-            explanation: q.explanation || 'Explanation not available.',
+            explanation: q.explanation || '',
             ...(q.sectionHeading ? { sectionHeading: q.sectionHeading } : {}),
           }
         }),
@@ -860,7 +860,7 @@ export default function QuizManager({ mode = 'quizzes' }) {
       question: String(editDraft.question || '').trim(),
       options: cleanOptions,
       correctOptionIndex: idx,
-      explanation: String(editDraft.explanation || '').trim() || 'व्याख्या उपलब्ध नहीं है।',
+      explanation: String(editDraft.explanation || '').trim(),
       ...(cleanHeading ? { sectionHeading: cleanHeading } : {}),
     }
     const nextList = tempQuestionsList.map((item, i) => (i === editingIndex ? updated : item))
@@ -922,7 +922,7 @@ export default function QuizManager({ mode = 'quizzes' }) {
         question: String(editDraft.question || '').trim(),
         options: cleanOptions,
         correctOptionIndex: idx,
-        explanation: String(editDraft.explanation || '').trim() || 'व्याख्या उपलब्ध नहीं है।',
+        explanation: String(editDraft.explanation || '').trim(),
         ...(cleanHeading ? { sectionHeading: cleanHeading } : {}),
       }
       resolvedQuestions = tempQuestionsList.map((item, i) => (i === editingIndex ? committed : item))

@@ -640,7 +640,20 @@ export async function generatePracticeQuizPdfBlob({
     ]
   }
 
-  /** Build the Explanations page */
+  function cleanExplanationText(raw) {
+  const text = raw ? htmlToPlainText(raw) : ''
+  if (!text) return ''
+  const normalized = text.trim().replace(/[.।]+$/, '').trim().toLowerCase()
+  if (
+    normalized === 'व्याख्या उपलब्ध नहीं है' ||
+    normalized === 'explanation not available'
+  ) {
+    return ''
+  }
+  return text
+}
+
+/** Build the Explanations page */
   function buildExplanationsPage(qList) {
     const items = []
 
@@ -671,7 +684,7 @@ export async function generatePracticeQuizPdfBlob({
       const correctLetter = OPTION_LETTERS[correctIdx] || String(correctIdx + 1)
       const correctText = htmlToPlainText(options[correctIdx] !== undefined ? options[correctIdx] : '')
       const qText = htmlToPlainText(q.questionText || q.question || '')
-      const expText = q.explanation ? htmlToPlainText(q.explanation) : ''
+      const expText = cleanExplanationText(q.explanation)
 
       const boxStack = [
         {
@@ -701,13 +714,6 @@ export async function generatePracticeQuizPdfBlob({
           ],
           alignment: 'justify',
           lineHeight: 1.14,
-        })
-      } else {
-        boxStack.push({
-          text: 'व्याख्या उपलब्ध नहीं है।',
-          fontSize: 8.5,
-          color: '#9ca3af',
-          italics: true,
         })
       }
 
@@ -951,7 +957,7 @@ export async function generatePracticeQuizPdfBlob({
     if (solved) {
       const boxGroupId = `q_${idx}_box`
       const correctLetter = OPTION_LETTERS[correctIdx] || String(correctIdx + 1)
-      const expText = q.explanation ? htmlToPlainText(q.explanation) : ''
+      const expText = cleanExplanationText(q.explanation)
 
       if (expText) {
         const ansPart = `उत्तर: (${correctLetter});  `
