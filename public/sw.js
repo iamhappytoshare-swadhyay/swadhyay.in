@@ -1,6 +1,6 @@
 /* Swadhyay Progressive Web App (PWA) Service Worker */
-const CACHE_NAME = 'swadhyay-cache-v6';
-const STATIC_CACHE = 'swadhyay-static-v6';
+const CACHE_NAME = 'swadhyay-cache-v7';
+const STATIC_CACHE = 'swadhyay-static-v7';
 
 const PRECACHE_ASSETS = [
   '/',
@@ -23,7 +23,8 @@ const BYPASS_HOSTS = [
   'apis.google.com',
   'firebaseapp.com',
   'google.com',
-  'googleapis.com'
+  'googleapis.com',
+  'swadhyay-api.iamhappytoshare.workers.dev'
 ];
 
 self.addEventListener('install', (event) => {

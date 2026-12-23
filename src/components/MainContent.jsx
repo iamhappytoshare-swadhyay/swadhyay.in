@@ -2242,9 +2242,13 @@ function PostDetailView({
   const tags = Array.isArray(post.tags) ? post.tags : []
   const saved = isBookmarked ? isBookmarked(post.id, 'post') : false
 
+  const isCompactToolPost =
+    Boolean(post.interactiveTool) ||
+    String(post.slug || '').trim().toLowerCase() === 'up-tgt-score-analysis'
+
   return (
     <article
-      className={`panel article-panel article-${postReader.viewMode}-view`}
+      className={`panel article-panel article-${postReader.viewMode}-view${isCompactToolPost ? ' is-compact-post' : ''}`}
       ref={postReader.articleRef}
       onDoubleClick={postReader.handleDoubleClick}
       style={
