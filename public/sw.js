@@ -1,6 +1,6 @@
 /* Swadhyay Progressive Web App (PWA) Service Worker */
-const CACHE_NAME = 'swadhyay-cache-v7';
-const STATIC_CACHE = 'swadhyay-static-v7';
+const CACHE_NAME = 'swadhyay-cache-v8';
+const STATIC_CACHE = 'swadhyay-static-v8';
 
 const PRECACHE_ASSETS = [
   '/',

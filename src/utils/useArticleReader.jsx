@@ -17,7 +17,7 @@ import {
  * and Studio Hindi TTS playback (top-right speaker, double-click-to-read, floating bar,
  * live word highlighting, and full-page scroll) for Posts, Pages, and Featured Articles.
  */
-export function useArticleReader({ title = '', html = '', contentKey = '' }) {
+export function useArticleReader({ title = '', html = '', contentKey = '', ttsEnabled = true }) {
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [isPaused, setIsPaused] = useState(false)
   const [speakingChunkIdx, setSpeakingChunkIdx] = useState(-1)
@@ -347,6 +347,7 @@ export function useArticleReader({ title = '', html = '', contentKey = '' }) {
 
   const handleDoubleTriggerFromEvent = (e, clientX, clientY) => {
     if (speechChunks.length === 0) return
+    if (!ttsEnabled || speechChunks.length === 0) return
     if (e.target?.closest?.('button, a, input, textarea, select, .tts-floating-bar, .post-comments-section')) {
       return
     }
@@ -372,7 +373,7 @@ export function useArticleReader({ title = '', html = '', contentKey = '' }) {
   doubleTriggerHandlerRef.current = {
     fromDomEvent: handleDoubleTriggerFromEvent,
     fromIframeMessage: (detail) => {
-      if (speechChunks.length === 0 || !detail) return
+      if (!ttsEnabled || speechChunks.length === 0 || !detail) return
       const now = Date.now()
       if (now - lastDoubleTriggerAtRef.current < 450) return
       lastDoubleTriggerAtRef.current = now
@@ -466,7 +467,7 @@ export function useArticleReader({ title = '', html = '', contentKey = '' }) {
       >
         {viewMode === 'mobile' ? <Smartphone size={17} /> : <Monitor size={17} />}
       </button>
-      {speechChunks.length > 0 ? (
+      {ttsEnabled && speechChunks.length > 0 ? (
         <button
           type="button"
           className={`article-tts-btn ${isSpeaking ? 'is-speaking' : ''}`}
@@ -502,6 +503,6 @@ export function useArticleReader({ title = '', html = '', contentKey = '' }) {
     articleRef,
     handleDoubleClick,
     headerActions,
-    floatingBar,
+    floatingBar: ttsEnabled ? floatingBar : null,
   }
 }

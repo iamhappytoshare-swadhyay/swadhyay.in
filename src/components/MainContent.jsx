@@ -1294,30 +1294,14 @@ function Home({
         </div>
       ) : null}
 
-      {combinedHomeQuizzes.length > 0 ? (
-        <section className="panel" aria-labelledby="live-quizzes-heading">
-          <h2 id="live-quizzes-heading">Practice Quizzes</h2>
-          <QuizCardsGrid
-            quizzes={combinedHomeQuizzes.slice(0, 7)}
-            quizResults={quizResults}
-            questionBookmarks={questionBookmarks}
-            onStartQuiz={onStartQuiz}
-            onStartBookmarkedQuiz={onStartBookmarkedQuiz}
-            onShareQuiz={onShareQuiz}
-            onViewLeaderboard={onViewLeaderboard}
-            showOneLiner={showQuizOneLiner}
-          />
-        </section>
-      ) : null}
-
       {sortedLatestPosts.length > 0 ? (
         <section className="panel" aria-labelledby="latest-articles-heading">
           <h2 id="latest-articles-heading">{t.latestArticlesTitle}</h2>
           <PostCardsGrid
-            posts={showAllPosts ? sortedLatestPosts : sortedLatestPosts.slice(0, 7)}
+            posts={showAllPosts ? sortedLatestPosts : sortedLatestPosts.slice(0, 5)}
             onOpenPath={onOpenPath}
           />
-          {sortedLatestPosts.length > 7 ? (
+          {sortedLatestPosts.length > 5 ? (
             <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
               <button
                 type="button"
@@ -1346,6 +1330,43 @@ function Home({
               </button>
             </div>
           ) : null}
+        </section>
+      ) : null}
+
+      {combinedHomeQuizzes.length > 0 ? (
+        <section className="panel" aria-labelledby="live-quizzes-heading">
+          <h2 id="live-quizzes-heading">Practice Quizzes</h2>
+          <QuizCardsGrid
+            quizzes={combinedHomeQuizzes.slice(0, 7)}
+            quizResults={quizResults}
+            questionBookmarks={questionBookmarks}
+            onStartQuiz={onStartQuiz}
+            onStartBookmarkedQuiz={onStartBookmarkedQuiz}
+            onShareQuiz={onShareQuiz}
+            onViewLeaderboard={onViewLeaderboard}
+            showOneLiner={showQuizOneLiner}
+          />
+          <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              className="btn-show-all-posts"
+              onClick={() => onOpenPath?.('/quiz')}
+              style={{
+                padding: '8px 18px',
+                borderRadius: 999,
+                fontSize: '0.88rem',
+                fontWeight: 700,
+                cursor: 'pointer',
+                border: '1px solid rgba(255, 255, 255, 0.32)',
+                background: 'linear-gradient(135deg, #0f766e 0%, #0284c7 100%)',
+                color: '#ffffff',
+                boxShadow: '0 4px 12px rgba(2, 132, 199, 0.34)',
+                letterSpacing: '0.01em',
+              }}
+            >
+              {`More Quizzes (${combinedHomeQuizzes.length}) →`}
+            </button>
+          </div>
         </section>
       ) : null}
 
@@ -2144,15 +2165,25 @@ function PostDetailView({
   const [directPost, setDirectPost] = useState(null)
   const [fetchingDirect, setFetchingDirect] = useState(false)
 
+  useEffect(() => {
+    setDirectPost(null)
+  }, [slug])
+
+  const matchedDirect =
+    directPost && (directPost.slug === slug || directPost.id === slug) ? directPost : null
+  const matchedListPost = publishedPosts.find((p) => p.slug === slug || p.id === slug)
   const post =
-    directPost ||
-    publishedPosts.find((p) => p.slug === slug || p.id === slug)
+    matchedDirect && typeof matchedDirect.content === 'string' && matchedDirect.content.trim().length > 0
+      ? matchedDirect
+      : matchedListPost || matchedDirect
+  const hasPostContent = Boolean(post && typeof post.content === 'string' && post.content.trim().length > 0)
   const fallbackPage = !post && publishedPages ? publishedPages.find((p) => (p.slug === slug || p.id === slug) && p.status === 'published') : null
 
   const postReader = useArticleReader({
     title: post?.title || '',
     html: post?.content || '',
     contentKey: post?.id || slug,
+    ttsEnabled: post?.showTts !== false,
   })
 
   useEffect(() => {
@@ -2167,7 +2198,7 @@ function PostDetailView({
   }, [post, fallbackPage, slug, onOpenPath])
 
   useEffect(() => {
-    if (post) return
+    if (hasPostContent) return
     let active = true
     setFetchingDirect(true)
     getPublishedPostBySlugOrId(slug)
@@ -2181,7 +2212,7 @@ function PostDetailView({
     return () => {
       active = false
     }
-  }, [slug, post])
+  }, [slug, hasPostContent])
 
   useEffect(() => {
     if (!post?.id) return
@@ -2318,13 +2349,19 @@ function PostDetailView({
           }
         }}
       >
-        <UniversalPostRenderer
-          html={post.content || ''}
-          customCss={post.customCss || ''}
-          interactiveTool={Boolean(post.interactiveTool)}
-          title={post.title || 'Post content'}
-          theme={theme}
-        />
+        {!hasPostContent && fetchingDirect ? (
+          <div style={{ padding: '24px 12px', textAlign: 'center', color: 'var(--text-muted, #64748b)' }}>
+            {t.loading || 'सामग्री लोड हो रही है…'}
+          </div>
+        ) : (
+          <UniversalPostRenderer
+            html={post.content || ''}
+            customCss={post.customCss || ''}
+            interactiveTool={Boolean(post.interactiveTool)}
+            title={post.title || 'Post content'}
+            theme={theme}
+          />
+        )}
       </div>
       <InteractiveInfoCard title={post.title} card={post.interactiveCard} />
       <PostCommentsSection post={post} />

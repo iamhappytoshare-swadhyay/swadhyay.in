@@ -71,7 +71,8 @@ function buildEmptyForm(user) {
     tags: [],
     author: user?.displayName || user?.email || 'Admin',
     showAuthor: false,
-    showDate: true,
+    showDate: false,
+    showTts: true,
     seoTitle: '',
     metaDescription: '',
     canonicalUrl: '',
@@ -103,7 +104,8 @@ function formFromPost(post, source) {
     tags: Array.isArray(src.tags) ? src.tags : [],
     author: src.author || post.author || 'Admin',
     showAuthor: Boolean(src.showAuthor),
-    showDate: src.showDate !== false,
+    showDate: Boolean(src.showDate),
+    showTts: src.showTts !== false,
     seoTitle: src.seoTitle || '',
     metaDescription: src.metaDescription || '',
     canonicalUrl: src.canonicalUrl || '',
@@ -940,12 +942,24 @@ export default function PostsManager() {
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600 }}>
                   <input
                     type="checkbox"
-                    checked={form.showDate !== false}
+                    checked={Boolean(form.showDate)}
                     onChange={(event) =>
                       updateForm((prev) => ({ ...prev, showDate: event.target.checked }))
                     }
                   />
                   <span>पोस्ट करने का दिनांक पब्लिश करें (Show Publish Date)</span>
+                </label>
+              </div>
+              <div className="cms-field">
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 600 }}>
+                  <input
+                    type="checkbox"
+                    checked={form.showTts !== false}
+                    onChange={(event) =>
+                      updateForm((prev) => ({ ...prev, showTts: event.target.checked }))
+                    }
+                  />
+                  <span>पोस्ट में TTS स्पीकर दिखाएं (Show TTS Speaker)</span>
                 </label>
               </div>
               <div className="cms-field">

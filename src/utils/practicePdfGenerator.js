@@ -231,7 +231,15 @@ export async function generatePracticeQuizPdfBlob({
   siteSettings = null,
 }) {
   const [pdfMakeModule, fontBuffers] = await Promise.all([
-    import('pdfmake/build/pdfmake'),
+    import('pdfmake/build/pdfmake').catch((err) => {
+      const msg = String(err?.message || '')
+      if (/dynamically imported module|Loading chunk|Importing a module script failed/i.test(msg)) {
+        throw new Error(
+          'वेबसाइट का नया अपडेट उपलब्ध है। कृपया पेज को एक बार Refresh (Ctrl+R / F5) करें और फिर से PDF डाउनलोड करें।',
+        )
+      }
+      throw err
+    }),
     loadPoppinsFontBuffers(),
   ])
   await ensureCanvasPoppinsFont(fontBuffers)

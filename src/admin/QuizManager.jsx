@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { adminConfirm } from './adminDialog.jsx'
+import { downloadPracticeQuizPdf } from '../utils/practicePdfGenerator.js'
 import {
   AlertCircle,
   ArrowDown,
@@ -818,10 +819,7 @@ export default function QuizManager({ mode = 'quizzes' }) {
     const modeKey = solved ? 'solved' : 'unsolved'
     setExportingPdf(modeKey)
     try {
-      const [{ downloadPracticeQuizPdf }, siteSettings] = await Promise.all([
-        import('../utils/practicePdfGenerator.js'),
-        getWebsiteSettings().catch(() => null),
-      ])
+      const siteSettings = await getWebsiteSettings().catch(() => null)
       await downloadPracticeQuizPdf({
         quiz: { title: String(quizForm?.title || '').trim() || 'Practice Set' },
         questions: pdfQuestions,
