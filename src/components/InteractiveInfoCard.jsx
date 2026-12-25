@@ -8,6 +8,7 @@ import {
   Link2,
   Sparkles,
 } from 'lucide-react'
+import { renderMathInHtml } from '../utils/renderMathHtml.js'
 
 const MONTHS_HI = [
   'जनवरी',
@@ -157,46 +158,173 @@ function ButtonItemsList({ buttons }) {
             </h3>
           )
         }
-        const btnNode = (
+        const isAurora = b.styleVariant === 'aurora'
+        const hasShimmer = Boolean(b.shimmer) || isAurora
+        const hasLiveDot = Boolean(b.liveDot) || isAurora
+        const hasLiveBadge = Boolean(b.liveBadge) || isAurora
+        return (
           <a
-            key={b.description ? undefined : idx}
+            key={idx}
             href={b.url}
             target={String(b.url || '').startsWith('#') ? undefined : '_blank'}
             rel={String(b.url || '').startsWith('#') ? undefined : 'noopener noreferrer'}
-            className={`interactive-info-btn is-${b.tone || 'primary'} is-variant-${b.styleVariant || 'solid'}`}
+            className={`interactive-info-btn is-${b.tone || 'primary'} is-variant-${b.styleVariant || 'solid'}${hasShimmer ? ' is-shimmer' : ''}${b.description ? ' has-desc' : ''}`}
           >
-            {renderButtonIcon(b.icon)}
-            <span>{b.label}</span>
+            <span className="interactive-info-btn-main">
+              {hasLiveDot ? <span className="interactive-btn-live-dot" aria-hidden="true" /> : null}
+              {renderButtonIcon(b.icon)}
+              <span>{b.label}</span>
+              {hasLiveBadge ? <span className="interactive-btn-live-pill">Live</span> : null}
+            </span>
+            {b.description ? (
+              <span className="interactive-info-btn-desc">{b.description}</span>
+            ) : null}
           </a>
         )
-        if (b.description) {
-          return (
-            <div key={idx} className="interactive-info-btn-wrap">
-              {btnNode}
-              <span className="interactive-info-btn-desc">{b.description}</span>
-            </div>
-          )
-        }
-        return btnNode
       })}
     </div>
   )
 }
 
-export default function InteractiveInfoCard({ title, card }) {
+function applyColWidthsToHtmlTable(rawHtml, colWidths = []) {
+  const html = renderMathInHtml(rawHtml || '')
+  const widths = Array.isArray(colWidths) ? colWidths.map((w) => String(w || '').trim()) : []
+  const hasWidths = widths.some(Boolean)
+  if (typeof DOMParser === 'undefined') return html
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    const table = doc.querySelector('table')
+    if (!table) return html
+    // Remove empty rows (e.g. blank top row from Word/web paste)
+    table.querySelectorAll('tr').forEach((tr) => {
+      const txt = (tr.textContent || '').replace(/\u00a0/g, ' ').trim()
+      if (!txt && !tr.querySelector('img')) tr.remove()
+    })
+    table.querySelectorAll('caption').forEach((cap) => {
+      if (!(cap.textContent || '').replace(/\u00a0/g, ' ').trim()) cap.remove()
+    })
+    const firstTr = table.querySelector('tr')
+    if (firstTr) {
+      firstTr.classList.add('is-table-head-row')
+    }
+    if (hasWidths) {
+      table.querySelectorAll('colgroup').forEach((cg) => cg.remove())
+      const cg = doc.createElement('colgroup')
+      widths.forEach((w) => {
+        const col = doc.createElement('col')
+        if (w) col.style.width = w
+        cg.appendChild(col)
+      })
+      table.insertBefore(cg, table.firstChild)
+      table.style.tableLayout = 'fixed'
+      if (!table.style.width) table.style.width = '100%'
+    }
+    return doc.body.innerHTML
+  } catch {
+    return html
+  }
+}
+
+function TableItemsList({ tables }) {
+  if (!tables || tables.length === 0) return null
+  return (
+    <div className="interactive-info-tables">
+      {tables.map((tbl, tIdx) => {
+        const colWidths = Array.isArray(tbl.colWidths) ? tbl.colWidths : []
+        const hasCustomWidths = colWidths.some((w) => String(w || '').trim() !== '')
+        const themeClass = tbl.tableTheme && tbl.tableTheme !== 'none' ? ` is-table-theme-${tbl.tableTheme}` : ''
+        if (tbl.mode === 'html' && tbl.rawHtml) {
+          const renderedTable = applyColWidthsToHtmlTable(tbl.rawHtml, colWidths)
+          return (
+            <div key={tbl.id || tIdx} className="interactive-info-table-block">
+              {tbl.title ? <h3 className="interactive-info-table-title">{tbl.title}</h3> : null}
+              <div
+                className={`interactive-info-table-scroll interactive-info-pasted-table${themeClass}`}
+                dangerouslySetInnerHTML={{ __html: renderedTable }}
+              />
+              {Array.isArray(tbl.buttons) && tbl.buttons.length > 0 ? (
+                <div style={{ marginTop: 10 }}>
+                  <ButtonItemsList buttons={tbl.buttons} />
+                </div>
+              ) : null}
+            </div>
+          )
+        }
+        const headers = Array.isArray(tbl.headers) ? tbl.headers : []
+        const rows = Array.isArray(tbl.rows) ? tbl.rows : []
+        const classes = [
+          'interactive-info-table',
+          `is-header-${tbl.headerBg || 'indigo'}`,
+          `is-align-${tbl.align || 'left'}`,
+          `is-size-${tbl.fontSize || 'md'}`,
+          tbl.striped !== false ? 'is-striped' : '',
+          tbl.bordered !== false ? 'is-bordered' : '',
+          tbl.compact ? 'is-compact' : '',
+          tbl.wrapText === false ? 'is-nowrap' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')
+        return (
+          <div key={tbl.id || tIdx} className="interactive-info-table-block">
+            {tbl.title ? <h3 className="interactive-info-table-title">{tbl.title}</h3> : null}
+            <div className={`interactive-info-table-scroll${themeClass}`}>
+              <table className={classes} style={hasCustomWidths ? { tableLayout: 'fixed', width: '100%' } : undefined}>
+                {hasCustomWidths ? (
+                  <colgroup>
+                    {headers.map((_, cIdx) => (
+                      <col key={cIdx} style={colWidths[cIdx] ? { width: colWidths[cIdx] } : undefined} />
+                    ))}
+                  </colgroup>
+                ) : null}
+                {headers.length > 0 ? (
+                  <thead>
+                    <tr>
+                      {headers.map((h, cIdx) => (
+                        <th key={cIdx}>{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                ) : null}
+                <tbody>
+                  {rows.map((row, rIdx) => (
+                    <tr key={rIdx}>
+                      {headers.map((_, cIdx) => (
+                        <td key={cIdx}>{row?.[cIdx] ?? ''}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {Array.isArray(tbl.buttons) && tbl.buttons.length > 0 ? (
+              <div style={{ marginTop: 10 }}>
+                <ButtonItemsList buttons={tbl.buttons} />
+              </div>
+            ) : null}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+export default function InteractiveInfoCard({ title = '', card }) {
   if (!card || !card.enabled) return null
   const dates = Array.isArray(card.dates) ? card.dates : []
   const buttons = Array.isArray(card.buttons) ? card.buttons : []
+  const tables = Array.isArray(card.tables) ? card.tables : []
+  const primaryTitle = String(card.title || title || '').trim()
 
   // Split buttons into separate cards whenever an `isBreak` item appears
   const segments = []
   let current = {
     isPrimary: true,
     cardStyle: card.cardStyle || 'indigo',
-    title,
+    title: primaryTitle,
     badge: card.badge || '',
     subtitle: card.subtitle || '',
     dates,
+    tables,
     buttons: [],
     gapTop: 0,
     showLine: false,
@@ -234,7 +362,8 @@ export default function InteractiveInfoCard({ title, card }) {
     current.title ||
     current.badge ||
     current.subtitle ||
-    current.dates.length > 0
+    current.dates.length > 0 ||
+    (current.tables && current.tables.length > 0)
   ) {
     segments.push(current)
   }
@@ -272,6 +401,7 @@ export default function InteractiveInfoCard({ title, card }) {
 
             <DateItemsList dates={seg.dates} />
             <ButtonItemsList buttons={seg.buttons} />
+            <TableItemsList tables={seg.tables} />
           </section>
         </div>
       ))}

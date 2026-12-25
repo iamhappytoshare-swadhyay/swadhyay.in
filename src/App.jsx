@@ -135,14 +135,13 @@ function pageTitle(
     const post = publishedPosts.find((p) => p.slug === routeSlug || p.id === routeSlug)
     return post?.seoTitle || post?.title || t.nav.home
   }
-  if ((view === 'quiz' || view === 'practice' || view === 'ncert') && routeSlug) {
+  if ((view === 'quiz' || view === 'practice') && routeSlug) {
     const allItems = [
       ...(publishedQuizzes || []),
       ...(publishedPracticeSets || []),
-      ...(publishedNcertQuizzes || []),
     ]
     const quiz = allItems.find((q) => q.slug === routeSlug || q.id === routeSlug)
-    const suffix = view === 'practice' ? 'Practice' : view === 'ncert' ? 'NCERT' : 'Quiz'
+    const suffix = view === 'practice' ? 'Practice' : 'Quiz'
     return quiz?.title ? `${quiz.title} - ${suffix}` : 'Practice Quiz'
   }
   if (view === 'timer') {
@@ -201,6 +200,7 @@ export default function App() {
   } = useAuth()
   const initialView = readHash()
   const [theme, setTheme] = useState(() => readStored('swadhyay-theme', ['light', 'dark'], 'light'))
+  const [adminTheme, setAdminTheme] = useState(() => readStored('swadhyay-admin-theme', ['light', 'dark'], 'dark'))
   const [lang, setLang] = useState(() => readStored('swadhyay-lang', ['en', 'hi'], 'en'))
   const [view, setView] = useState(initialView)
   const [routeSlug, setRouteSlug] = useState(() => readDynamicSlug())
@@ -615,9 +615,10 @@ export default function App() {
   }, [view, routeSlug, user, profile, isAdmin, authLoading, t, publishedPosts, publishedPages, dynamicCategories, publishedQuizzes, publishedPracticeSets, publishedNcertQuizzes])
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme
+    document.documentElement.dataset.theme = view === 'admin' ? adminTheme : theme
     writeStored('swadhyay-theme', theme)
-  }, [theme])
+    writeStored('swadhyay-admin-theme', adminTheme)
+  }, [theme, adminTheme, view])
 
   useEffect(() => {
     document.documentElement.lang = lang === 'hi' ? 'hi' : 'en'
@@ -640,6 +641,13 @@ export default function App() {
       const code = getOrCreateStudentCode()
       void saveUserPrefsByCode(code, { theme: clean, lang: langRef.current })
       return clean
+    })
+  }, [])
+
+  const handleAdminThemeChange = useCallback((nextOrFn) => {
+    setAdminTheme((prev) => {
+      const next = typeof nextOrFn === 'function' ? nextOrFn(prev) : nextOrFn
+      return next === 'light' ? 'light' : 'dark'
     })
   }, [])
 
@@ -738,7 +746,7 @@ export default function App() {
     const faviconHref =
       siteSettings.faviconUrl?.trim() ||
       siteSettings.siteLogo?.trim() ||
-      '/favicon.svg'
+      '/icon-192.png'
     if (faviconHref) {
       let fav =
         document.getElementById('site-favicon') ||
@@ -794,12 +802,6 @@ export default function App() {
         background_color: '#ffffff',
         theme_color: themeColor,
         icons: [
-          {
-            src: '/favicon.svg',
-            sizes: 'any',
-            type: 'image/svg+xml',
-            purpose: 'any',
-          },
           {
             src: '/favicon.png',
             sizes: '512x512',
@@ -1117,7 +1119,7 @@ export default function App() {
           </div>
         }
       >
-        <AdminApp sectionId={adminSection} theme={theme} onTheme={handleThemeChange} />
+        <AdminApp sectionId={adminSection} theme={adminTheme} onTheme={handleAdminThemeChange} />
       </Suspense>
     )
   }

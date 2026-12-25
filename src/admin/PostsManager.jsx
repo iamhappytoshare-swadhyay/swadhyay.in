@@ -40,7 +40,7 @@ import {
   savePost,
   togglePostDashboardVisibility,
 } from '../services/cmsService.js'
-import { formatDateTime, slugify } from '../utils/slugify.js'
+import { formatDateTime, slugify, toShortAsciiSlug } from '../utils/slugify.js'
 import { postNeedsUniversalFrame, validatePostCode } from '../utils/postValidator.js'
 import UniversalPostRenderer from '../components/UniversalPostRenderer.jsx'
 import RichTextEditor from './components/RichTextEditor.jsx'
@@ -494,7 +494,7 @@ export default function PostsManager() {
             <div>
               <h1>{editingPost.id ? 'Edit Post' : 'New Post'}</h1>
               <p>
-                Permalink: <code>#/post/{form.slug || slugify(form.title, 'post')}</code>
+                Permalink: <code>#/post/{form.slug || toShortAsciiSlug(form.title, 'post')}</code>
                 {autosaveState ? ` · ${autosaveState}` : ''}
               </p>
             </div>
@@ -611,7 +611,7 @@ export default function PostsManager() {
                     updateForm((prev) => ({
                       ...prev,
                       title,
-                      slug: slugTouched ? prev.slug : slugify(title, 'post'),
+                      slug: slugTouched ? prev.slug : toShortAsciiSlug(title, 'post'),
                     }))
                   }}
                 />
@@ -777,7 +777,21 @@ export default function PostsManager() {
             <div className="admin-card cms-side-card">
               <h2>Publishing &amp; Schedule</h2>
               <div className="cms-field">
-                <label htmlFor="post-slug">Custom Permalink Slug</label>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <label htmlFor="post-slug" style={{ margin: 0 }}>Custom Permalink Slug</label>
+                  <button
+                    type="button"
+                    className="admin-secondary-btn"
+                    style={{ padding: '2px 8px', fontSize: '0.74rem' }}
+                    onClick={() => {
+                      const nextShort = toShortAsciiSlug(form.title || form.slug, 'post', 24)
+                      setSlugTouched(true)
+                      updateForm((prev) => ({ ...prev, slug: nextShort }))
+                    }}
+                  >
+                    ✨ छोटा URL बनाएं
+                  </button>
+                </div>
                 <input
                   id="post-slug"
                   type="text"
@@ -1109,7 +1123,7 @@ export default function PostsManager() {
                 <div>
                   <strong>Preview As User — End-User Post View</strong>
                   <span className="blogger-help-text">
-                    https://swadhyay.in/post/{form.slug || slugify(form.title, 'post')}
+                    https://swadhyay.in/post/{form.slug || toShortAsciiSlug(form.title, 'post')}
                   </span>
                 </div>
                 <div className="admin-quick-actions">

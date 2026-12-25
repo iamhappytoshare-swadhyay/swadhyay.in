@@ -1,3 +1,98 @@
+const DEV_VOWELS = {
+  अ: 'a', आ: 'a', इ: 'i', ई: 'i', उ: 'u', ऊ: 'u', ऋ: 'ri',
+  ए: 'e', ऐ: 'ai', ओ: 'o', औ: 'au', ऑ: 'o',
+}
+
+const DEV_MATRAS = {
+  'ा': 'a', 'ि': 'i', 'ी': 'i', 'ु': 'u', 'ू': 'u', 'ृ': 'ri',
+  'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au', 'ॉ': 'o', 'ॅ': 'e',
+  'ं': 'n', 'ँ': 'n', 'ः': 'h', '्': '', '़': '',
+}
+
+const DEV_CONSONANTS = {
+  क: 'k', ख: 'kh', ग: 'g', घ: 'gh', ङ: 'n',
+  च: 'ch', छ: 'chh', ज: 'j', झ: 'jh', ञ: 'n',
+  ट: 't', ठ: 'th', ड: 'd', ढ: 'dh', ण: 'n',
+  त: 't', थ: 'th', द: 'd', ध: 'dh', न: 'n',
+  प: 'p', फ: 'ph', ब: 'b', भ: 'bh', म: 'm',
+  य: 'y', र: 'r', ल: 'l', व: 'v',
+  श: 'sh', ष: 'sh', स: 's', ह: 'h',
+  ळ: 'l', क़: 'q', ख़: 'kh', ग़: 'g', ज़: 'z', ड़: 'd', ढ़: 'dh', फ़: 'f', य़: 'y',
+}
+
+const DEV_DIGITS = {
+  '०': '0', '१': '1', '२': '2', '३': '3', '४': '4',
+  '५': '5', '६': '6', '७': '7', '८': '8', '९': '9',
+}
+
+export function transliterateDevanagari(input) {
+  const str = String(input || '')
+  let out = ''
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i]
+    if (DEV_DIGITS[ch]) {
+      out += DEV_DIGITS[ch]
+      continue
+    }
+    if (DEV_VOWELS[ch]) {
+      out += DEV_VOWELS[ch]
+      continue
+    }
+    if (DEV_MATRAS[ch] !== undefined) {
+      out += DEV_MATRAS[ch]
+      continue
+    }
+    if (DEV_CONSONANTS[ch]) {
+      // Handle common conjuncts क्ष, त्र, ज्ञ, श्र
+      const next = str[i + 1]
+      const next2 = str[i + 2]
+      if (next === '्' && next2 && DEV_CONSONANTS[next2]) {
+        if (ch === 'क' && next2 === 'ष') {
+          out += 'ksh'
+          i += 2
+          const after = str[i + 1]
+          if (after && DEV_CONSONANTS[after]) out += 'a'
+          continue
+        }
+        if (ch === 'ज' && next2 === 'ञ') {
+          out += 'gy'
+          i += 2
+          const after = str[i + 1]
+          if (after && DEV_CONSONANTS[after]) out += 'a'
+          continue
+        }
+      }
+      out += DEV_CONSONANTS[ch]
+      // Add inherent 'a' if followed by another consonant (not halant/matra/space)
+      if (next && DEV_CONSONANTS[next]) {
+        out += 'a'
+      }
+      continue
+    }
+    out += ch
+  }
+  return out
+}
+
+export function toShortAsciiSlug(value, fallbackPrefix = 'post', maxLength = 24) {
+  const romanized = transliterateDevanagari(value)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+
+  if (!romanized) {
+    return `${fallbackPrefix}-${Date.now().toString(36)}`
+  }
+  if (romanized.length <= maxLength) {
+    return romanized
+  }
+  const sliced = romanized.slice(0, maxLength)
+  const lastDash = sliced.lastIndexOf('-')
+  const trimmed = lastDash >= Math.floor(maxLength * 0.5) ? sliced.slice(0, lastDash) : sliced
+  return trimmed.replace(/-+$/g, '') || romanized.slice(0, maxLength)
+}
+
 export function slugify(value, fallbackPrefix = 'item') {
   const cleaned = String(value || '')
     .trim()

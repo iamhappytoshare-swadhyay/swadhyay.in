@@ -14,7 +14,7 @@ import {
   writeBatch,
 } from 'firebase/firestore'
 import { db } from '../firebase.js'
-import { slugify, toMillis } from '../utils/slugify.js'
+import { slugify, toMillis, toShortAsciiSlug } from '../utils/slugify.js'
 import {
   normalizeRtdbList,
   readWithRtdbFallback,
@@ -215,14 +215,55 @@ export async function listPostRevisions(postId) {
   return snap.docs.map((d) => ({ id: d.id, ...d.data() }))
 }
 
-const VALID_CARD_STYLES = ['indigo', 'emerald', 'sunset', 'royal', 'ocean']
-const VALID_BTN_TONES = ['primary', 'success', 'amber', 'rose', 'purple', 'teal', 'secondary']
-const VALID_BTN_STYLES = ['solid', 'outline', 'pill', 'glass']
+const VALID_CARD_STYLES = ['indigo', 'emerald', 'royal', 'ocean', 'sunset', 'amber', 'rose', 'purple', 'teal', 'slate']
+const VALID_BTN_TONES = ['indigo', 'emerald', 'royal', 'ocean', 'sunset', 'amber', 'rose', 'purple', 'teal', 'slate', 'primary', 'success', 'secondary']
+const VALID_BTN_STYLES = ['solid', 'outline', 'pill', 'glass', 'aurora']
 const VALID_BTN_ICONS = ['none', 'download', 'external', 'file', 'check', 'book', 'calendar', 'sparkles', 'link']
+const VALID_TBL_HEADER_BGS = ['indigo', 'emerald', 'amber', 'rose', 'slate']
+const VALID_TBL_ALIGNS = ['left', 'center', 'right']
+const VALID_TBL_SIZES = ['sm', 'md', 'lg']
+
+function normalizeCardButtons(rawButtons) {
+  if (!Array.isArray(rawButtons)) return []
+  return rawButtons
+    .map((b) => {
+      if (b?.isBreak) {
+        return {
+          isBreak: true,
+          label: String(b?.label || '').trim(),
+          cardStyle: VALID_CARD_STYLES.includes(b?.cardStyle) ? b.cardStyle : 'emerald',
+          showLine: b?.showLine !== false,
+          thickness: Math.max(1, Math.min(16, Number(b?.thickness) || 2)),
+          gapY: Math.max(0, Math.min(64, Number.isFinite(Number(b?.gapY)) ? Number(b.gapY) : 14)),
+        }
+      }
+      if (b?.isHeading) {
+        return {
+          isHeading: true,
+          headingType: b?.headingType === 'subtitle' ? 'subtitle' : 'title',
+          label: String(b?.label || '').trim(),
+        }
+      }
+      return {
+        isBreak: false,
+        isHeading: false,
+        label: String(b?.label || '').trim(),
+        url: String(b?.url || '').trim(),
+        description: String(b?.description || '').trim(),
+        tone: VALID_BTN_TONES.includes(b?.tone) ? b.tone : 'primary',
+        styleVariant: VALID_BTN_STYLES.includes(b?.styleVariant) ? b.styleVariant : 'solid',
+        icon: VALID_BTN_ICONS.includes(b?.icon) ? b.icon : 'external',
+        shimmer: Boolean(b?.shimmer),
+        liveDot: Boolean(b?.liveDot),
+        liveBadge: Boolean(b?.liveBadge),
+      }
+    })
+    .filter((b) => b.isBreak || (b.isHeading && b.label) || (b.label && b.url))
+}
 
 export function normalizeInteractiveCard(raw) {
   if (!raw || typeof raw !== 'object') {
-    return { enabled: false, cardStyle: 'indigo', badge: '', subtitle: '', dates: [], buttons: [] }
+    return { enabled: false, cardStyle: 'indigo', title: '', badge: '', subtitle: '', dates: [], buttons: [], tables: [] }
   }
   const dates = Array.isArray(raw.dates)
     ? raw.dates
@@ -252,52 +293,71 @@ export function normalizeInteractiveCard(raw) {
         })
         .filter((d) => d.isBreak || d.label || d.date || d.dates?.length > 0 || d.note)
     : []
-  const buttons = Array.isArray(raw.buttons)
-    ? raw.buttons
-        .map((b) => {
-          if (b?.isBreak) {
-            return {
-              isBreak: true,
-              label: String(b?.label || '').trim(),
-              cardStyle: VALID_CARD_STYLES.includes(b?.cardStyle) ? b.cardStyle : 'emerald',
-              showLine: b?.showLine !== false,
-              thickness: Math.max(1, Math.min(16, Number(b?.thickness) || 2)),
-              gapY: Math.max(0, Math.min(64, Number.isFinite(Number(b?.gapY)) ? Number(b.gapY) : 14)),
-            }
-          }
-          if (b?.isHeading) {
-            return {
-              isHeading: true,
-              headingType: b?.headingType === 'subtitle' ? 'subtitle' : 'title',
-              label: String(b?.label || '').trim(),
-            }
-          }
+  const buttons = normalizeCardButtons(raw.buttons)
+  const tables = Array.isArray(raw.tables)
+    ? raw.tables
+        .map((t, idx) => {
+          if (!t || typeof t !== 'object') return null
+          const mode = t.mode === 'html' ? 'html' : 'grid'
+          const rawHtml =
+            mode === 'html'
+              ? String(t.rawHtml || '')
+                  .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+                  .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+                  .replace(/javascript:/gi, '')
+              : ''
+          const headers = Array.isArray(t.headers)
+            ? t.headers.map((h) => String(h ?? ''))
+            : ['कॉलम 1', 'कॉलम 2']
+          const colCount = Math.max(1, headers.length)
+          const rows = Array.isArray(t.rows)
+            ? t.rows.map((r) => {
+                const arr = Array.isArray(r) ? r.map((c) => String(c ?? '')) : []
+                while (arr.length < colCount) arr.push('')
+                return arr.slice(0, colCount)
+              })
+            : []
+          const colWidths = Array.isArray(t.colWidths)
+            ? t.colWidths.map((w) => String(w || '').trim().slice(0, 24))
+            : []
           return {
-            isBreak: false,
-            isHeading: false,
-            label: String(b?.label || '').trim(),
-            url: String(b?.url || '').trim(),
-            description: String(b?.description || '').trim(),
-            tone: VALID_BTN_TONES.includes(b?.tone) ? b.tone : 'primary',
-            styleVariant: VALID_BTN_STYLES.includes(b?.styleVariant) ? b.styleVariant : 'solid',
-            icon: VALID_BTN_ICONS.includes(b?.icon) ? b.icon : 'external',
+            id: String(t.id || `tbl_${idx + 1}`).trim(),
+            mode,
+            rawHtml,
+            colWidths,
+            title: String(t.title || '').trim(),
+            headers,
+            rows,
+            striped: t.striped !== false,
+            bordered: t.bordered !== false,
+            compact: Boolean(t.compact),
+            align: VALID_TBL_ALIGNS.includes(t.align) ? t.align : 'left',
+            headerBg: VALID_TBL_HEADER_BGS.includes(t.headerBg) ? t.headerBg : 'indigo',
+            tableTheme: ['none', ...VALID_CARD_STYLES].includes(t.tableTheme) ? t.tableTheme : 'none',
+            fontSize: VALID_TBL_SIZES.includes(t.fontSize) ? t.fontSize : 'md',
+            wrapText: t.wrapText !== false,
+            buttons: normalizeCardButtons(t.buttons).filter((b) => !b.isBreak && !b.isHeading),
           }
         })
-        .filter((b) => b.isBreak || (b.isHeading && b.label) || (b.label && b.url))
+        .filter(Boolean)
     : []
   return {
     enabled: Boolean(raw.enabled),
     cardStyle: VALID_CARD_STYLES.includes(raw.cardStyle) ? raw.cardStyle : 'indigo',
+    title: String(raw.title || '').trim(),
     badge: String(raw.badge || '').trim(),
     subtitle: String(raw.subtitle || '').trim(),
     dates,
     buttons,
+    tables,
   }
 }
 
 export async function savePost({ id, existingPost, data, user, mode = 'draft' }) {
   const firestore = ensureDb()
-  const normalizedSlug = slugify(data.slug || data.title, 'post')
+  const normalizedSlug = data.slug
+    ? slugify(data.slug, 'post')
+    : toShortAsciiSlug(data.title, 'post')
   const categories = normalizeStringArray(data.categories)
   const tags = normalizeStringArray(data.tags)
   const authorName = (data.author || user?.displayName || user?.email || 'Admin').trim()
@@ -575,6 +635,49 @@ export function subscribePublishedPages(onChange) {
   })
 }
 
+function normalizePageSubmenus(raw) {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .map((sub, idx) => {
+      if (!sub || typeof sub !== 'object') return null
+      const labelEn = String(sub.labelEn || sub.label || '').trim()
+      const labelHi = String(sub.labelHi || '').trim()
+      if (!labelEn && !labelHi) return null
+      return {
+        id: String(sub.id || `psm_${idx + 1}`).trim(),
+        labelEn: labelEn || labelHi,
+        labelHi: labelHi || labelEn,
+        url: String(sub.url || '').trim(),
+        content: String(sub.content || ''),
+        interactiveCard: normalizeInteractiveCard(sub.interactiveCard),
+        order: Number.isFinite(Number(sub.order)) ? Number(sub.order) : (idx + 1) * 10,
+      }
+    })
+    .filter(Boolean)
+}
+
+export function normalizePageMenus(raw) {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .map((menu, idx) => {
+      if (!menu || typeof menu !== 'object') return null
+      const labelEn = String(menu.labelEn || menu.label || '').trim()
+      const labelHi = String(menu.labelHi || '').trim()
+      if (!labelEn && !labelHi) return null
+      return {
+        id: String(menu.id || `pm_${idx + 1}`).trim(),
+        labelEn: labelEn || labelHi,
+        labelHi: labelHi || labelEn,
+        url: String(menu.url || '').trim(),
+        content: String(menu.content || ''),
+        interactiveCard: normalizeInteractiveCard(menu.interactiveCard),
+        order: Number.isFinite(Number(menu.order)) ? Number(menu.order) : (idx + 1) * 10,
+        submenus: normalizePageSubmenus(menu.submenus),
+      }
+    })
+    .filter(Boolean)
+}
+
 export async function savePage({ id, existingPage, data, user, status = 'draft' }) {
   const firestore = ensureDb()
   const normalizedSlug = slugify(data.slug || data.title, 'page')
@@ -583,6 +686,9 @@ export async function savePage({ id, existingPage, data, user, status = 'draft' 
     slug: normalizedSlug,
     content: data.content || '',
     interactiveCard: normalizeInteractiveCard(data.interactiveCard),
+    pageMenus: normalizePageMenus(data.pageMenus),
+    defaultPageMenuId: String(data.defaultPageMenuId || '').trim(),
+    defaultPageSubmenuId: String(data.defaultPageSubmenuId || '').trim(),
     seoTitle: (data.seoTitle || '').trim(),
     metaDescription: (data.metaDescription || '').trim(),
     canonicalUrl: (data.canonicalUrl || '').trim(),

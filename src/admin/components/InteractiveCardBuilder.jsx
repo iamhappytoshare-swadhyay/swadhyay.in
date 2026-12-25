@@ -1,13 +1,28 @@
 import { useState } from 'react'
-import { ArrowDown, ArrowUp, Calendar, GripVertical, Link2, Minus, Plus, Sparkles, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Calendar, ClipboardPaste, GripVertical, Link2, Minus, Plus, Sparkles, Table2, X } from 'lucide-react'
+
+const THEME_OPTIONS = [
+  { value: 'indigo', label: 'इंडिगो-पर्पल (Indigo Glow)' },
+  { value: 'emerald', label: 'हरा-टीयल (Emerald Fresh)' },
+  { value: 'royal', label: 'रॉयल नीला (Royal Blue)' },
+  { value: 'ocean', label: 'गहरा ओशन (Ocean Cyan)' },
+  { value: 'sunset', label: 'नारंगी-गुलाबी (Sunset Warm)' },
+  { value: 'amber', label: 'सुनहरा-एम्बर (Golden Amber)' },
+  { value: 'rose', label: 'रूबी-गुलाबी (Ruby Rose)' },
+  { value: 'purple', label: 'शाही बैंगनी (Royal Purple)' },
+  { value: 'teal', label: 'मिंट-टीयल (Mint Teal)' },
+  { value: 'slate', label: 'चारकोल-स्लेट (Charcoal Slate)' },
+]
 
 const DEFAULT_CARD = {
   enabled: false,
   cardStyle: 'indigo',
+  title: '',
   badge: '',
   subtitle: '',
   dates: [],
   buttons: [],
+  tables: [],
 }
 
 function reorderList(list, fromIdx, toIdx) {
@@ -88,11 +103,9 @@ function BreakRowEditor({ item, idx, total, onUpdate, onMove, onDelete, onDragSt
             onChange={(e) => onUpdate({ ...item, cardStyle: e.target.value })}
             style={{ padding: '3px 6px' }}
           >
-            <option value="indigo">इंडिगो-पर्पल (Indigo)</option>
-            <option value="emerald">हरा-टीयल (Emerald)</option>
-            <option value="sunset">नारंगी-गुलाबी (Sunset)</option>
-            <option value="royal">रॉयल नीला (Royal)</option>
-            <option value="ocean">गहरा ओशन (Ocean)</option>
+            {THEME_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>{opt.label}</option>
+            ))}
           </select>
         </label>
 
@@ -140,9 +153,11 @@ export default function InteractiveCardBuilder({ value, onChange }) {
   const card = value && typeof value === 'object' ? { ...DEFAULT_CARD, ...value } : { ...DEFAULT_CARD }
   const dates = Array.isArray(card.dates) ? card.dates : []
   const buttons = Array.isArray(card.buttons) ? card.buttons : []
+  const tables = Array.isArray(card.tables) ? card.tables : []
 
   const [dragDateIdx, setDragDateIdx] = useState(null)
   const [dragBtnIdx, setDragBtnIdx] = useState(null)
+  const [pasteTableOpen, setPasteTableOpen] = useState(false)
 
   function update(patch) {
     onChange({ ...card, ...patch })
@@ -189,6 +204,15 @@ export default function InteractiveCardBuilder({ value, onChange }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 12 }}>
           <div className="qz-form-grid">
             <div className="cms-field">
+              <label>कार्ड शीर्षक (Title — टॉप लेफ्ट में दिखेगा)</label>
+              <input
+                type="text"
+                placeholder="उदा. UPESSC या मुख्य शीर्षक (खाली छोड़ने पर नहीं दिखेगा)"
+                value={card.title || ''}
+                onChange={(e) => update({ title: e.target.value })}
+              />
+            </div>
+            <div className="cms-field">
               <label>हाइलाइट बैज (जैसे: UPTET 2.0 2026)</label>
               <input
                 type="text"
@@ -212,11 +236,9 @@ export default function InteractiveCardBuilder({ value, onChange }) {
                 value={card.cardStyle || 'indigo'}
                 onChange={(e) => update({ cardStyle: e.target.value })}
               >
-                <option value="indigo">इंडिगो-पर्पल (Indigo Glow)</option>
-                <option value="emerald">हरा-टीयल (Emerald Fresh)</option>
-                <option value="sunset">नारंगी-गुलाबी (Sunset Warm)</option>
-                <option value="royal">रॉयल नीला (Royal Blue)</option>
-                <option value="ocean">गहरा ओशन (Ocean Cyan)</option>
+                {THEME_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
               </select>
             </div>
           </div>
@@ -674,20 +696,17 @@ export default function InteractiveCardBuilder({ value, onChange }) {
                         </select>
                         <select
                           title="बटन का रंग"
-                          value={b.tone || 'primary'}
+                          value={b.tone === 'primary' ? 'indigo' : b.tone === 'success' ? 'emerald' : (b.tone || 'indigo')}
                           onChange={(e) => {
                             const next = [...buttons]
                             next[idx] = { ...b, tone: e.target.value }
                             update({ buttons: next })
                           }}
                         >
-                          <option value="primary">नीला</option>
-                          <option value="success">हरा</option>
-                          <option value="amber">सुनहरा</option>
-                          <option value="rose">गुलाबी/लाल</option>
-                          <option value="purple">बैंगनी</option>
-                          <option value="teal">टीयल</option>
-                          <option value="secondary">ग्लास</option>
+                          {THEME_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>{opt.label}</option>
+                          ))}
+                          <option value="secondary">ग्लास (Glass)</option>
                         </select>
                         <select
                           title="बटन की स्टाइल"
@@ -702,6 +721,7 @@ export default function InteractiveCardBuilder({ value, onChange }) {
                           <option value="outline">आउटलाइन</option>
                           <option value="pill">गोल पिल</option>
                           <option value="glass">ग्लास</option>
+                          <option value="aurora">✨ ऑरोरा Live</option>
                         </select>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
                           <button
@@ -743,6 +763,53 @@ export default function InteractiveCardBuilder({ value, onChange }) {
                           update({ buttons: next })
                         }}
                       />
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: 14,
+                          marginLeft: 20,
+                          fontSize: '0.78rem',
+                        }}
+                      >
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', margin: 0 }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(b.shimmer)}
+                            onChange={(e) => {
+                              const next = [...buttons]
+                              next[idx] = { ...b, shimmer: e.target.checked }
+                              update({ buttons: next })
+                            }}
+                          />
+                          <span>✨ शिमर (Shimmer)</span>
+                        </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', margin: 0 }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(b.liveDot)}
+                            onChange={(e) => {
+                              const next = [...buttons]
+                              next[idx] = { ...b, liveDot: e.target.checked }
+                              update({ buttons: next })
+                            }}
+                          />
+                          <span>🟢 ब्लिंक डॉट (Blink Dot)</span>
+                        </label>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', margin: 0 }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(b.liveBadge)}
+                            onChange={(e) => {
+                              const next = [...buttons]
+                              next[idx] = { ...b, liveBadge: e.target.checked }
+                              update({ buttons: next })
+                            }}
+                          />
+                          <span>Live बैज</span>
+                        </label>
+                      </div>
                     </div>
                   )
                 })}
@@ -756,6 +823,677 @@ export default function InteractiveCardBuilder({ value, onChange }) {
               </div>
             )
           })()}
+
+          {/* Tables Builder */}
+          <div
+            style={{
+              borderTop: '1px solid var(--border, #cbd5e1)',
+              paddingTop: 12,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.88rem' }}>
+                <Table2 size={15} /> टेबल / तालिकाएं ({tables.length})
+              </strong>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="admin-secondary-btn"
+                  onClick={() =>
+                    update({
+                      tables: [
+                        ...tables,
+                        {
+                          id: `tbl_${Date.now().toString(36)}`,
+                          mode: 'grid',
+                          rawHtml: '',
+                          colWidths: ['', ''],
+                          title: '',
+                          headers: ['विषय / टॉपिक', 'मुख्य बिंदु'],
+                          rows: [
+                            ['', ''],
+                            ['', ''],
+                          ],
+                          striped: true,
+                          bordered: true,
+                          compact: false,
+                          align: 'left',
+                          headerBg: 'indigo',
+                          fontSize: 'md',
+                          wrapText: true,
+                        },
+                      ],
+                    })
+                  }
+                >
+                  <Plus size={14} /> टेबल जोड़ें
+                </button>
+                <button
+                  type="button"
+                  className="admin-secondary-btn"
+                  onClick={() => setPasteTableOpen((prev) => !prev)}
+                  style={{
+                    borderColor: pasteTableOpen ? '#3b82f6' : undefined,
+                    color: pasteTableOpen ? '#2563eb' : undefined,
+                  }}
+                >
+                  <ClipboardPaste size={14} /> टेबल पेस्ट करें
+                </button>
+              </div>
+            </div>
+
+            {pasteTableOpen ? (
+              <div
+                style={{
+                  border: '1.5px dashed #3b82f6',
+                  borderRadius: 10,
+                  padding: 12,
+                  background: 'rgba(59, 130, 246, 0.06)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700 }}>
+                    Word, Excel, Google Docs या किसी वेबसाइट से कॉपी की गई टेबल यहाँ पेस्ट करें (Ctrl+V):
+                  </span>
+                  <button
+                    type="button"
+                    className="admin-icon-btn"
+                    onClick={() => setPasteTableOpen(false)}
+                    title="बंद करें"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+                <div
+                  contentEditable
+                  suppressContentEditableWarning
+                  onPaste={(e) => {
+                    e.preventDefault()
+                    const htmlData = e.clipboardData?.getData('text/html') || ''
+                    const plainData = e.clipboardData?.getData('text/plain') || ''
+                    let tableHtml = ''
+                    let colCount = 2
+
+                    if (htmlData) {
+                      const doc = new DOMParser().parseFromString(htmlData, 'text/html')
+                      const foundTable = doc.querySelector('table')
+                      if (foundTable) {
+                        foundTable.querySelectorAll('script, style').forEach((el) => el.remove())
+                        foundTable.querySelectorAll('tr').forEach((tr) => {
+                          const txt = (tr.textContent || '').replace(/\u00a0/g, ' ').trim()
+                          if (!txt && !tr.querySelector('img')) tr.remove()
+                        })
+                        const firstRow = foundTable.querySelector('tr')
+                        if (firstRow) {
+                          colCount = Math.max(1, firstRow.querySelectorAll('th, td').length)
+                        }
+                        tableHtml = foundTable.outerHTML
+                      }
+                    }
+
+                    if (!tableHtml && plainData.trim()) {
+                      const lines = plainData
+                        .trim()
+                        .split(/\r?\n/)
+                        .map((ln) => ln.split('\t'))
+                      colCount = Math.max(1, ...lines.map((r) => r.length))
+                      const trs = lines
+                        .map(
+                          (r, rIdx) =>
+                            `<tr>${r
+                              .map((cell) => {
+                                const tag = rIdx === 0 ? 'th' : 'td'
+                                const esc = cell
+                                  .replace(/&/g, '&amp;')
+                                  .replace(/</g, '&lt;')
+                                  .replace(/>/g, '&gt;')
+                                return `<${tag}>${esc}</${tag}>`
+                              })
+                              .join('')}</tr>`,
+                        )
+                        .join('')
+                      tableHtml = `<table>${trs}</table>`
+                    }
+
+                    if (!tableHtml) return
+                    update({
+                      tables: [
+                        ...tables,
+                        {
+                          id: `tbl_${Date.now().toString(36)}`,
+                          mode: 'html',
+                          rawHtml: tableHtml,
+                          colWidths: Array(colCount).fill(''),
+                          title: '',
+                          headers: Array.from({ length: colCount }, (_, i) => `कॉलम ${i + 1}`),
+                          rows: [],
+                          striped: true,
+                          bordered: true,
+                          compact: false,
+                          align: 'left',
+                          headerBg: 'indigo',
+                          fontSize: 'md',
+                          wrapText: true,
+                        },
+                      ],
+                    })
+                    setPasteTableOpen(false)
+                  }}
+                  style={{
+                    minHeight: 76,
+                    padding: '12px 14px',
+                    borderRadius: 8,
+                    border: '1px solid var(--border, #cbd5e1)',
+                    background: 'var(--input-bg, #ffffff)',
+                    color: 'var(--text, #64748b)',
+                    fontSize: '0.84rem',
+                    outline: 'none',
+                  }}
+                >
+                  यहाँ क्लिक करें और टेबल पेस्ट करें (Ctrl+V)... फॉर्मेटिंग सहित अपने आप जुड़ जाएगी।
+                </div>
+              </div>
+            ) : null}
+
+            {tables.map((tbl, tIdx) => {
+              const isHtmlTable = tbl.mode === 'html' && Boolean(tbl.rawHtml)
+              const headers = Array.isArray(tbl.headers) ? tbl.headers : ['कॉलम 1', 'कॉलम 2']
+              const rows = Array.isArray(tbl.rows) ? tbl.rows : []
+              const colCount = Math.max(1, isHtmlTable ? (Array.isArray(tbl.colWidths) && tbl.colWidths.length > 0 ? tbl.colWidths.length : headers.length) : headers.length)
+              const colWidths = Array.from({ length: colCount }, (_, i) => (Array.isArray(tbl.colWidths) ? tbl.colWidths[i] || '' : ''))
+              const updateTable = (patch) => {
+                const next = tables.map((item, i) => (i === tIdx ? { ...item, ...patch } : item))
+                update({ tables: next })
+              }
+              const addCol = () => {
+                const nextHeaders = [...headers, `कॉलम ${headers.length + 1}`]
+                const nextRows = rows.map((r) => [...r, ''])
+                updateTable({ headers: nextHeaders, rows: nextRows, colWidths: [...colWidths, ''] })
+              }
+              const removeCol = (colIdx) => {
+                if (headers.length <= 1) return
+                const nextHeaders = headers.filter((_, i) => i !== colIdx)
+                const nextRows = rows.map((r) => r.filter((_, i) => i !== colIdx))
+                const nextWidths = colWidths.filter((_, i) => i !== colIdx)
+                updateTable({ headers: nextHeaders, rows: nextRows, colWidths: nextWidths })
+              }
+              const addRow = () => {
+                updateTable({ rows: [...rows, headers.map(() => '')] })
+              }
+              const removeRow = (rowIdx) => {
+                updateTable({ rows: rows.filter((_, i) => i !== rowIdx) })
+              }
+
+              return (
+                <div
+                  key={tbl.id || tIdx}
+                  style={{
+                    border: '1px solid var(--border, #cbd5e1)',
+                    borderRadius: 10,
+                    padding: 10,
+                    background: 'var(--surface-2, rgba(148, 163, 184, 0.05))',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  {/* Left-to-Right Table Formatting Toolbar */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      overflowX: 'auto',
+                      flexWrap: 'wrap',
+                      padding: '6px 8px',
+                      borderRadius: 8,
+                      border: '1px solid var(--border, #cbd5e1)',
+                      background: 'var(--card-bg, #ffffff)',
+                      fontSize: '0.78rem',
+                    }}
+                  >
+                    <strong style={{ fontSize: '0.76rem', whiteSpace: 'nowrap' }}>
+                      {isHtmlTable ? `पेस्ट टेबल #${tIdx + 1}` : `टेबल #${tIdx + 1}`}
+                    </strong>
+                    {!isHtmlTable ? (
+                      <>
+                        <button type="button" className="admin-secondary-btn" style={{ padding: '3px 8px', fontSize: '0.75rem' }} onClick={addCol}>
+                          + कॉलम
+                        </button>
+                        <button type="button" className="admin-secondary-btn" style={{ padding: '3px 8px', fontSize: '0.75rem' }} onClick={addRow}>
+                          + पंक्ति
+                        </button>
+                      </>
+                    ) : null}
+                    <select
+                      title="टेबल थीम (Table Theme)"
+                      value={tbl.tableTheme || 'none'}
+                      onChange={(e) => updateTable({ tableTheme: e.target.value })}
+                      style={{ padding: '3px 6px', fontSize: '0.75rem' }}
+                    >
+                      <option value="none">थीम: डिफ़ॉल्ट</option>
+                      {THEME_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                    <select
+                      title="हेडर रंग"
+                      value={tbl.headerBg || 'indigo'}
+                      onChange={(e) => updateTable({ headerBg: e.target.value })}
+                      style={{ padding: '3px 6px', fontSize: '0.75rem' }}
+                    >
+                      <option value="indigo">हेडर: इंडिगो</option>
+                      <option value="emerald">हेडर: हरा</option>
+                      <option value="amber">हेडर: सुनहरा</option>
+                      <option value="rose">हेडर: गुलाबी</option>
+                      <option value="slate">हेडर: स्लेट</option>
+                    </select>
+                    <select
+                      title="टेक्स्ट अलाइन"
+                      value={tbl.align || 'left'}
+                      onChange={(e) => updateTable({ align: e.target.value })}
+                      style={{ padding: '3px 6px', fontSize: '0.75rem' }}
+                    >
+                      <option value="left">अलाइन: बाएँ</option>
+                      <option value="center">अलाइन: बीच में</option>
+                      <option value="right">अलाइन: दाएँ</option>
+                    </select>
+                    <select
+                      title="फ़ॉन्ट साइज"
+                      value={tbl.fontSize || 'md'}
+                      onChange={(e) => updateTable({ fontSize: e.target.value })}
+                      style={{ padding: '3px 6px', fontSize: '0.75rem' }}
+                    >
+                      <option value="sm">साइज: छोटा</option>
+                      <option value="md">साइज: सामान्य</option>
+                      <option value="lg">साइज: बड़ा</option>
+                    </select>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, margin: 0, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                      <input type="checkbox" checked={tbl.striped !== false} onChange={(e) => updateTable({ striped: e.target.checked })} />
+                      <span>Striped</span>
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, margin: 0, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                      <input type="checkbox" checked={tbl.bordered !== false} onChange={(e) => updateTable({ bordered: e.target.checked })} />
+                      <span>Border</span>
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, margin: 0, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                      <input type="checkbox" checked={Boolean(tbl.compact)} onChange={(e) => updateTable({ compact: e.target.checked })} />
+                      <span>Compact</span>
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, margin: 0, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                      <input type="checkbox" checked={tbl.wrapText !== false} onChange={(e) => updateTable({ wrapText: e.target.checked })} />
+                      <span>Wrap</span>
+                    </label>
+                    <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                      <button
+                        type="button"
+                        className="admin-icon-btn"
+                        disabled={tIdx === 0}
+                        title="ऊपर"
+                        onClick={() => update({ tables: reorderList(tables, tIdx, tIdx - 1) })}
+                      >
+                        <ArrowUp size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="admin-icon-btn"
+                        disabled={tIdx === tables.length - 1}
+                        title="नीचे"
+                        onClick={() => update({ tables: reorderList(tables, tIdx, tIdx + 1) })}
+                      >
+                        <ArrowDown size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="admin-icon-btn"
+                        title="टेबल हटाएं"
+                        onClick={() => update({ tables: tables.filter((_, i) => i !== tIdx) })}
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Column Widths Adjuster */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      flexWrap: 'wrap',
+                      fontSize: '0.76rem',
+                      padding: '5px 8px',
+                      borderRadius: 7,
+                      background: 'rgba(59, 130, 246, 0.05)',
+                      border: '1px solid var(--border, #cbd5e1)',
+                    }}
+                  >
+                    <span style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>कॉलम विड्थ:</span>
+                    {colWidths.map((w, cIdx) => (
+                      <label key={cIdx} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, margin: 0 }}>
+                        <span>Col {cIdx + 1}:</span>
+                        <input
+                          type="text"
+                          value={w}
+                          placeholder="auto / 25% / 140px"
+                          onChange={(e) => {
+                            const nextW = colWidths.map((val, wi) => (wi === cIdx ? e.target.value : val))
+                            updateTable({ colWidths: nextW })
+                          }}
+                          style={{ width: 92, padding: '2px 6px', fontSize: '0.75rem' }}
+                        />
+                      </label>
+                    ))}
+                  </div>
+
+                  {/* Table Title */}
+                  <input
+                    type="text"
+                    placeholder="टेबल का शीर्षक (वैकल्पिक — जैसे: दिसंबर 2026 प्रमुख नियुक्तियां)"
+                    value={tbl.title || ''}
+                    onChange={(e) => updateTable({ title: e.target.value })}
+                    style={{ fontSize: '0.84rem', padding: '6px 9px' }}
+                  />
+
+                  {/* Pasted HTML Table OR Editable Grid */}
+                  {isHtmlTable ? (
+                    <div
+                      className="admin-pasted-table-preview"
+                      contentEditable
+                      suppressContentEditableWarning
+                      onInput={(e) => updateTable({ rawHtml: e.currentTarget.innerHTML })}
+                      dangerouslySetInnerHTML={{ __html: tbl.rawHtml }}
+                    />
+                  ) : (
+                    <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 320 }}>
+                      <thead>
+                        <tr>
+                          {headers.map((h, cIdx) => (
+                            <th key={cIdx} style={{ padding: 3, border: '1px solid var(--border, #cbd5e1)', background: 'rgba(59, 130, 246, 0.1)' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                                <input
+                                  type="text"
+                                  value={h}
+                                  placeholder={`कॉलम ${cIdx + 1}`}
+                                  onChange={(e) => {
+                                    const nextH = headers.map((v, i) => (i === cIdx ? e.target.value : v))
+                                    updateTable({ headers: nextH })
+                                  }}
+                                  style={{ width: '100%', fontWeight: 700, fontSize: '0.8rem', padding: '4px 6px' }}
+                                />
+                                {headers.length > 1 ? (
+                                  <button
+                                    type="button"
+                                    className="admin-icon-btn"
+                                    title="कॉलम हटाएं"
+                                    onClick={() => removeCol(cIdx)}
+                                    style={{ padding: 2 }}
+                                  >
+                                    <X size={12} />
+                                  </button>
+                                ) : null}
+                              </div>
+                            </th>
+                          ))}
+                          <th style={{ width: 28 }} />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.map((row, rIdx) => (
+                          <tr key={rIdx}>
+                            {headers.map((_, cIdx) => (
+                              <td key={cIdx} style={{ padding: 3, border: '1px solid var(--border, #cbd5e1)' }}>
+                                <input
+                                  type="text"
+                                  value={row[cIdx] ?? ''}
+                                  placeholder="..."
+                                  onChange={(e) => {
+                                    const nextRows = rows.map((r, ri) =>
+                                      ri === rIdx ? r.map((cell, ci) => (ci === cIdx ? e.target.value : cell)) : r,
+                                    )
+                                    updateTable({ rows: nextRows })
+                                  }}
+                                  style={{ width: '100%', fontSize: '0.8rem', padding: '4px 6px' }}
+                                />
+                              </td>
+                            ))}
+                            <td style={{ textAlign: 'center', padding: 2 }}>
+                              <button
+                                type="button"
+                                className="admin-icon-btn"
+                                title="पंक्ति हटाएं"
+                                onClick={() => removeRow(rIdx)}
+                              >
+                                <X size={12} />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  )}
+
+                  {/* Buttons Below Table */}
+                  {(() => {
+                    const tblButtons = Array.isArray(tbl.buttons) ? tbl.buttons : []
+                    return (
+                      <div
+                        style={{
+                          borderTop: '1px dashed var(--border, #cbd5e1)',
+                          paddingTop: 8,
+                          marginTop: 4,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '0.8rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                            <Link2 size={13} /> टेबल के नीचे के बटन ({tblButtons.length})
+                          </span>
+                          <button
+                            type="button"
+                            className="admin-secondary-btn"
+                            style={{ padding: '3px 9px', fontSize: '0.76rem' }}
+                            onClick={() =>
+                              updateTable({
+                                buttons: [
+                                  ...tblButtons,
+                                  {
+                                    label: '',
+                                    url: '',
+                                    description: '',
+                                    tone: 'primary',
+                                    styleVariant: 'solid',
+                                    icon: 'external',
+                                    shimmer: false,
+                                    liveDot: false,
+                                    liveBadge: false,
+                                  },
+                                ],
+                              })
+                            }
+                          >
+                            <Plus size={13} /> बटन जोड़ें
+                          </button>
+                        </div>
+                        {tblButtons.map((tb, bIdx) => (
+                          <div
+                            key={bIdx}
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 5,
+                              padding: 6,
+                              borderRadius: 8,
+                              border: '1px solid var(--border, #cbd5e1)',
+                              background: 'var(--card-bg, #ffffff)',
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: '1fr 1.1fr 0.7fr 0.7fr 0.7fr auto',
+                                gap: 5,
+                                alignItems: 'center',
+                              }}
+                            >
+                              <input
+                                type="text"
+                                placeholder="बटन का नाम"
+                                value={tb.label || ''}
+                                onChange={(e) => {
+                                  const next = [...tblButtons]
+                                  next[bIdx] = { ...tb, label: e.target.value }
+                                  updateTable({ buttons: next })
+                                }}
+                              />
+                              <input
+                                type="url"
+                                placeholder="https://..."
+                                value={tb.url || ''}
+                                onChange={(e) => {
+                                  const next = [...tblButtons]
+                                  next[bIdx] = { ...tb, url: e.target.value }
+                                  updateTable({ buttons: next })
+                                }}
+                              />
+                              <select
+                                value={tb.icon || 'external'}
+                                onChange={(e) => {
+                                  const next = [...tblButtons]
+                                  next[bIdx] = { ...tb, icon: e.target.value }
+                                  updateTable({ buttons: next })
+                                }}
+                              >
+                                <option value="download">⬇ डाउनलोड</option>
+                                <option value="external">↗ लिंक</option>
+                                <option value="file">📄 PDF</option>
+                                <option value="check">✓ आवेदन</option>
+                                <option value="book">📖 सिलेबस</option>
+                                <option value="sparkles">✨ नया</option>
+                                <option value="link">🔗 URL</option>
+                                <option value="none">कोई नहीं</option>
+                              </select>
+                              <select
+                                value={tb.tone === 'primary' ? 'indigo' : tb.tone === 'success' ? 'emerald' : (tb.tone || 'indigo')}
+                                onChange={(e) => {
+                                  const next = [...tblButtons]
+                                  next[bIdx] = { ...tb, tone: e.target.value }
+                                  updateTable({ buttons: next })
+                                }}
+                              >
+                                {THEME_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                ))}
+                                <option value="secondary">ग्लास (Glass)</option>
+                              </select>
+                              <select
+                                value={tb.styleVariant || 'solid'}
+                                onChange={(e) => {
+                                  const next = [...tblButtons]
+                                  next[bIdx] = { ...tb, styleVariant: e.target.value }
+                                  updateTable({ buttons: next })
+                                }}
+                              >
+                                <option value="solid">सॉलिड</option>
+                                <option value="outline">आउटलाइन</option>
+                                <option value="pill">गोल पिल</option>
+                                <option value="glass">ग्लास</option>
+                                <option value="aurora">✨ ऑरोरा Live</option>
+                              </select>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                                <button
+                                  type="button"
+                                  className="admin-icon-btn"
+                                  disabled={bIdx === 0}
+                                  onClick={() => updateTable({ buttons: reorderList(tblButtons, bIdx, bIdx - 1) })}
+                                >
+                                  <ArrowUp size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="admin-icon-btn"
+                                  disabled={bIdx === tblButtons.length - 1}
+                                  onClick={() => updateTable({ buttons: reorderList(tblButtons, bIdx, bIdx + 1) })}
+                                >
+                                  <ArrowDown size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="admin-icon-btn"
+                                  onClick={() => updateTable({ buttons: tblButtons.filter((_, i) => i !== bIdx) })}
+                                >
+                                  <X size={13} />
+                                </button>
+                              </div>
+                            </div>
+                            <input
+                              type="text"
+                              placeholder="बटन का संक्षिप्त विवरण (वैकल्पिक)..."
+                              value={tb.description || ''}
+                              style={{ fontSize: '0.78rem', padding: '4px 7px' }}
+                              onChange={(e) => {
+                                const next = [...tblButtons]
+                                next[bIdx] = { ...tb, description: e.target.value }
+                                updateTable({ buttons: next })
+                              }}
+                            />
+                            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 12, fontSize: '0.75rem' }}>
+                              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', margin: 0 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(tb.shimmer)}
+                                  onChange={(e) => {
+                                    const next = [...tblButtons]
+                                    next[bIdx] = { ...tb, shimmer: e.target.checked }
+                                    updateTable({ buttons: next })
+                                  }}
+                                />
+                                <span>✨ शिमर</span>
+                              </label>
+                              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', margin: 0 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(tb.liveDot)}
+                                  onChange={(e) => {
+                                    const next = [...tblButtons]
+                                    next[bIdx] = { ...tb, liveDot: e.target.checked }
+                                    updateTable({ buttons: next })
+                                  }}
+                                />
+                                <span>🟢 ब्लिंक डॉट</span>
+                              </label>
+                              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', margin: 0 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(tb.liveBadge)}
+                                  onChange={(e) => {
+                                    const next = [...tblButtons]
+                                    next[bIdx] = { ...tb, liveBadge: e.target.checked }
+                                    updateTable({ buttons: next })
+                                  }}
+                                />
+                                <span>Live बैज</span>
+                              </label>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  })()}
+                </div>
+              )
+            })}
+          </div>
         </div>
       ) : null}
     </div>

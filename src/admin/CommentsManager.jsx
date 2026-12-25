@@ -68,6 +68,7 @@ import {
   saveCommentSettings,
   toggleCommentFlag,
   togglePostCommentsEnabled,
+  updateCommentContent,
   updateCommentStatus,
 } from '../services/commentService.js'
 import { formatDate, toMillis } from '../utils/slugify.js'
@@ -125,6 +126,9 @@ export default function CommentsManager() {
   // Reply Management
   const [replyingId, setReplyingId] = useState('')
   const [replyDraft, setReplyDraft] = useState('')
+  const [editingCommentId, setEditingCommentId] = useState('')
+  const [editCommentDraft, setEditCommentDraft] = useState('')
+  const [editAuthorDraft, setEditAuthorDraft] = useState('')
   const [replySuggestCategory, setReplySuggestCategory] = useState('comment_based')
   const [replySuggestVariant, setReplySuggestVariant] = useState(0)
   const [replySuggestPositions, setReplySuggestPositions] = useState(() => readReplySuggestPositions())
@@ -392,6 +396,45 @@ export default function CommentsManager() {
       return next
     })
     setReplyDraft(generateSuggestedReply(comment, safeIdx, categoryId))
+  }
+
+  function openEditCommentBox(comment) {
+    setEditingCommentId(comment.id)
+    setEditCommentDraft(comment.content || '')
+    setEditAuthorDraft(comment.authorName || '')
+  }
+
+  async function handleSaveEditedComment(comment) {
+    if (!editCommentDraft.trim()) return
+    setBusyId(comment.id)
+    setBanner(null)
+    try {
+      const updated = await updateCommentContent(
+        comment.id,
+        editCommentDraft,
+        editAuthorDraft,
+      )
+      setComments((prev) =>
+        prev.map((c) =>
+          c.id === comment.id
+            ? {
+                ...c,
+                content: updated.content,
+                ...(updated.authorName ? { authorName: updated.authorName } : {}),
+                isNew: false,
+              }
+            : c,
+        ),
+      )
+      setEditingCommentId('')
+      setEditCommentDraft('')
+      setEditAuthorDraft('')
+      setBanner({ type: 'success', text: 'User comment updated.' })
+    } catch (error) {
+      setBanner({ type: 'error', text: error?.message || 'Failed to update comment.' })
+    } finally {
+      setBusyId('')
+    }
   }
 
   function openReplyBox(comment) {
@@ -922,7 +965,46 @@ export default function CommentsManager() {
                               </div>
                             )
                           })() : null}
-                          <p className="cmt-body-text">{comment.content}</p>
+                          {editingCommentId === comment.id ? (
+                            <div className="cmt-reply-box" style={{ marginBottom: 8 }}>
+                              <input
+                                type="text"
+                                value={editAuthorDraft}
+                                onChange={(e) => setEditAuthorDraft(e.target.value)}
+                                placeholder="Author Name"
+                                style={{ marginBottom: 6 }}
+                              />
+                              <textarea
+                                rows={3}
+                                value={editCommentDraft}
+                                onChange={(e) => setEditCommentDraft(e.target.value)}
+                                placeholder="Edit comment text..."
+                              />
+                              <div className="cms-form-actions" style={{ marginTop: 6 }}>
+                                <button
+                                  type="button"
+                                  className="admin-btn-primary"
+                                  onClick={() => handleSaveEditedComment(comment)}
+                                  disabled={isRowBusy || !editCommentDraft.trim()}
+                                >
+                                  Save Comment
+                                </button>
+                                <button
+                                  type="button"
+                                  className="admin-btn-secondary"
+                                  onClick={() => {
+                                    setEditingCommentId('')
+                                    setEditCommentDraft('')
+                                    setEditAuthorDraft('')
+                                  }}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="cmt-body-text">{comment.content}</p>
+                          )}
 
                           {/* D. Admin Reply Display */}
                           {comment.adminReply ? (
@@ -1107,6 +1189,16 @@ export default function CommentsManager() {
                                 <XCircle size={14} />
                               </button>
                             ) : null}
+
+                            <button
+                              type="button"
+                              className="cmt-action-btn"
+                              title="Edit comment"
+                              onClick={() => openEditCommentBox(comment)}
+                              disabled={isRowBusy}
+                            >
+                              <Edit3 size={14} />
+                            </button>
 
                             <button
                               type="button"

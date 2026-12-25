@@ -36,7 +36,6 @@ function isItemActive(item, view, routeSlug) {
   if (view === 'kvs' && (target === '/kvs-nvs' || target === '/kvs')) return true
   if (view === 'emrs' && target === '/emrs') return true
   if (view === 'upessc' && target === '/upessc') return true
-  if (view === 'ncert' && (target === '/ncert' || target === '/page/ncert')) return true
   if (
     view === 'timer' &&
     (target === '/timer' ||
@@ -96,8 +95,8 @@ export default function Navigation({
       }
 
       // 2. If the link points to a CMS page, hide if page is draft or not in published list
-      // (built-in views like /page/ncert and /page/practice stay visible)
-      if (!isExamUpdate && norm.startsWith('/page/') && norm !== '/page/ncert' && norm !== '/page/practice') {
+      // (built-in views like /page/practice stay visible)
+      if (!isExamUpdate && norm.startsWith('/page/') && norm !== '/page/practice') {
         const slug = norm.replace(/^\/page\//, '').split('/')[0].toLowerCase()
         const page = publishedPages.find(
           (p) => String(p.slug || p.id || '').toLowerCase() === slug,
@@ -119,41 +118,6 @@ export default function Navigation({
 
       return true
     })
-
-    // Ensure NCERT built-in page is visible in the header navigation
-    const hasNcert = enabledHeaderItems.some((item) => {
-      const norm = normalizeMenuPath(item.url)
-      return (
-        item.id === 'ncert' ||
-        item.routeId === 'ncert' ||
-        norm === '/ncert' ||
-        norm === '/page/ncert'
-      )
-    })
-    if (!hasNcert) {
-      const practiceOrQuiz =
-        enabledHeaderItems.find((item) => {
-          const norm = normalizeMenuPath(item.url)
-          return item.routeId === 'practice' || norm === '/practice' || norm === '/page/practice'
-        }) ||
-        enabledHeaderItems.find((item) => {
-          const norm = normalizeMenuPath(item.url)
-          return item.routeId === 'quiz' || norm === '/quiz'
-        })
-      enabledHeaderItems.push({
-        id: 'ncert',
-        routeId: 'ncert',
-        labelEn: 'NCERT',
-        labelHi: 'एनसीईआरटी',
-        url: '/ncert',
-        icon: '',
-        parentId: '',
-        location: 'header',
-        openInNewTab: false,
-        enabled: true,
-        order: practiceOrQuiz ? Number(practiceOrQuiz.order ?? 2) + 0.5 : 3,
-      })
-    }
 
     return buildMenuTree(enabledHeaderItems, 'header')
   }, [menuItems, publishedPages, publishedPosts])

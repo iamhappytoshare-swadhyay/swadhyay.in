@@ -1,7 +1,6 @@
 export const NAV_ITEMS = [
   { id: 'home', path: '/home' },
   { id: 'quiz', path: '/quiz' },
-  { id: 'ncert', path: '/ncert' },
   { id: 'pyq', path: '/pyq' },
   { id: 'history', path: '/history' },
   { id: 'geography', path: '/geography' },
@@ -57,8 +56,6 @@ const PATH_TO_VIEW = {
   '/page/exam-updates': 'timer',
   '/practice': 'practice',
   '/page/practice': 'practice',
-  '/ncert': 'ncert',
-  '/page/ncert': 'ncert',
 }
 
 for (const item of [...NAV_ITEMS, ...STUDENT_ITEMS]) {
@@ -164,8 +161,11 @@ export function readHash() {
   // Special exam routes support aliases and direct paths
   if (
     lowerPath === '/kvs' ||
+    lowerPath.startsWith('/kvs/') ||
     lowerPath === '/kvs-nvs' ||
+    lowerPath.startsWith('/kvs-nvs/') ||
     lowerPath === '/kvs_nvs' ||
+    lowerPath.startsWith('/kvs_nvs/') ||
     lowerPath === '/post/kvs' ||
     lowerPath === '/post/kvs-nvs' ||
     lowerPath === '/post/kvs_nvs' ||
@@ -175,18 +175,23 @@ export function readHash() {
   ) {
     return 'kvs'
   }
-  if (lowerPath === '/emrs' || lowerPath === '/post/emrs' || lowerPath === '/page/emrs') {
+  if (lowerPath === '/emrs' || lowerPath.startsWith('/emrs/') || lowerPath === '/post/emrs' || lowerPath === '/page/emrs') {
     return 'emrs'
   }
-  if (lowerPath === '/upessc' || lowerPath === '/post/upessc' || lowerPath === '/page/upessc') {
+  if (lowerPath === '/upessc' || lowerPath.startsWith('/upessc/') || lowerPath === '/post/upessc' || lowerPath === '/page/upessc') {
     return 'upessc'
   }
   if (
     lowerPath === '/timer' ||
+    lowerPath.startsWith('/timer/') ||
     lowerPath === '/page/timer' ||
+    lowerPath.startsWith('/page/timer/') ||
     lowerPath === '/exam-dates' ||
+    lowerPath.startsWith('/exam-dates/') ||
     lowerPath === '/exam-update' ||
+    lowerPath.startsWith('/exam-update/') ||
     lowerPath === '/exam-updates' ||
+    lowerPath.startsWith('/exam-updates/') ||
     lowerPath === '/page/exam-update' ||
     lowerPath === '/page/exam-updates'
   ) {
@@ -197,21 +202,19 @@ export function readHash() {
     return 'practice'
   }
   if (lowerPath.startsWith('/practice/') && path.length > 10) return 'practice'
-  if (lowerPath === '/ncert' || lowerPath === '/ncert/' || lowerPath === '/page/ncert') {
-    return 'ncert'
-  }
-  if (lowerPath.startsWith('/ncert/') && path.length > 7) return 'ncert'
   if (lowerPath.startsWith('/post/')) return 'post'
   if (lowerPath.startsWith('/page/')) return 'page'
   if (lowerPath.startsWith('/category/')) return 'category'
   if (lowerPath.startsWith('/quiz/') && path.length > 6) return 'quiz'
   const normalizedLower = lowerPath.length > 1 ? lowerPath.replace(/\/+$/, '') : lowerPath
-  return PATH_TO_VIEW[normalizedLower] || 'notfound'
+  if (PATH_TO_VIEW[normalizedLower]) return PATH_TO_VIEW[normalizedLower]
+  const firstSeg = `/${normalizedLower.split('/').filter(Boolean)[0] || ''}`
+  return PATH_TO_VIEW[firstSeg] || 'notfound'
 }
 
 export function readDynamicSlug() {
   const path = extractHashPath()
-  for (const prefix of ['/post/', '/page/', '/category/', '/quiz/', '/practice/', '/ncert/']) {
+  for (const prefix of ['/post/', '/page/', '/category/', '/quiz/', '/practice/']) {
     if (path.startsWith(prefix)) {
       return path.slice(prefix.length).split('/')[0] || ''
     }

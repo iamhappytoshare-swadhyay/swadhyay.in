@@ -4,9 +4,9 @@ import Icon from './Icon.jsx'
 import ErrorBoundary from './ErrorBoundary.jsx'
 import PostCommentsSection from './PostCommentsSection.jsx'
 import UniversalPostRenderer from './UniversalPostRenderer.jsx'
-import NcertExplorer from './NcertExplorer.jsx'
 import ExamDatesPage from './ExamDatesPage.jsx'
 import InteractiveInfoCard from './InteractiveInfoCard.jsx'
+import PageMenuBar from './PageMenuBar.jsx'
 
 const QuizRunnerModal = lazy(() => import('./QuizRunnerModal.jsx'))
 const QuizLeaderboardModal = lazy(() => import('./QuizLeaderboardModal.jsx'))
@@ -40,7 +40,6 @@ import {
   updateStudentProfile,
 } from '../services/studentService.js'
 import {
-  DEFAULT_NCERT_FILTER_CHIPS,
   DEFAULT_PRACTICE_FILTER_CHIPS,
   DEFAULT_QUIZ_FILTER_CHIPS,
   getQuizSubChips,
@@ -52,6 +51,7 @@ import { isStudentView, navigateToPath } from '../routes.js'
 import { toMillis } from '../utils/slugify.js'
 import { getOrCreateStudentCode, getStoredStudentCode, getStoredStudentName, saveStudentCode, saveStudentName } from '../utils/studentCode.js'
 import { formatExplanationText, renderMathInHtml } from '../utils/renderMathHtml.js'
+import { translatePostToEnglish } from '../utils/translateHtml.js'
 import { useArticleReader } from '../utils/useArticleReader.jsx'
 import { usePinchZoom } from '../utils/usePinchZoom.js'
 import { enterFullscreenHideBars } from '../utils/fullscreen.js'
@@ -1434,10 +1434,8 @@ function SectionPage({
         if (f) return f
       }
     } catch {}
-    return view === 'practice' ? 'civics' : view === 'ncert' ? 'geography' : 'history'
+    return view === 'practice' ? 'civics' : 'history'
   })
-  const [selectedNcertClass, setSelectedNcertClass] = useState('all')
-  const [ncertSearch, setNcertSearch] = useState('')
   const [quizFilterChips, setQuizFilterChips] = useState(DEFAULT_QUIZ_FILTER_CHIPS)
   const [selectedQuizSubCategory, setSelectedQuizSubCategory] = useState(() => {
     try {
@@ -1451,20 +1449,18 @@ function SectionPage({
         if (f) return getQuizSubChips(f)[0]?.id || 'all'
       }
     } catch {}
-    const initCat = view === 'practice' ? 'civics' : view === 'ncert' ? 'geography' : 'history'
+    const initCat = view === 'practice' ? 'civics' : 'history'
     return getQuizSubChips(initCat)[0]?.id || 'all'
   })
 
   useEffect(() => {
-    if (view !== 'quiz' && view !== 'practice' && view !== 'ncert') return undefined
-    const defaultCat = view === 'ncert' ? 'geography' : view === 'practice' ? 'civics' : 'history'
-    const chipMode = view === 'ncert' ? 'ncert' : 'quiz'
+    if (view !== 'quiz' && view !== 'practice') return undefined
+    const defaultCat = view === 'practice' ? 'civics' : 'history'
+    const chipMode = 'quiz'
     const fallbackChips =
-      view === 'ncert'
-        ? DEFAULT_NCERT_FILTER_CHIPS
-        : view === 'practice'
-          ? DEFAULT_PRACTICE_FILTER_CHIPS
-          : DEFAULT_QUIZ_FILTER_CHIPS
+      view === 'practice'
+        ? DEFAULT_PRACTICE_FILTER_CHIPS
+        : DEFAULT_QUIZ_FILTER_CHIPS
     function syncFilterFromRoute() {
       try {
         const searchStr = window.location.search || ''
@@ -1498,9 +1494,7 @@ function SectionPage({
   const filterChipsDocId =
     view === 'practice'
       ? 'practice_filter_chips'
-      : view === 'ncert'
-        ? 'ncert_filter_chips'
-        : 'quiz_filter_chips'
+      : 'quiz_filter_chips'
   useEffect(() => {
     return subscribeQuizFilterChips((chips) => {
       setQuizFilterChips(chips)
@@ -1556,20 +1550,18 @@ function SectionPage({
   const matchingNotes = publishedNotes.filter(
     (n) => postMatchesCategory(n, view) || isSectionSlugMatch(n.category, view) || isSectionSlugMatch(n.examName, view),
   )
-  const isQuizOrPracticeView = view === 'quiz' || view === 'practice' || view === 'ncert'
-  const quizFilterMode = view === 'ncert' ? 'ncert' : 'quiz'
+  const isQuizOrPracticeView = view === 'quiz' || view === 'practice'
+  const quizFilterMode = 'quiz'
   const fallbackFilterChips =
-    view === 'ncert'
-      ? DEFAULT_NCERT_FILTER_CHIPS
-      : view === 'practice'
-        ? DEFAULT_PRACTICE_FILTER_CHIPS
-        : DEFAULT_QUIZ_FILTER_CHIPS
+    view === 'practice'
+      ? DEFAULT_PRACTICE_FILTER_CHIPS
+      : DEFAULT_QUIZ_FILTER_CHIPS
   const activeSubChips =
-    view === 'quiz' || view === 'ncert'
+    view === 'quiz'
       ? getQuizSubChips(selectedQuizCategory, quizFilterChips, quizFilterMode)
       : []
   const activeQuizFilter =
-    (view === 'quiz' || view === 'ncert') && selectedQuizSubCategory !== 'all'
+    view === 'quiz' && selectedQuizSubCategory !== 'all'
       ? selectedQuizSubCategory
       : selectedQuizCategory
   const sourceQuizList =
@@ -1588,15 +1580,15 @@ function SectionPage({
                 q && arr.findIndex((x) => x && (x.id || x.slug) === (q.id || q.slug)) === idx,
             )
           : publishedPracticeSets
-      : view === 'ncert'
-        ? publishedNcertQuizzes
-        : publishedQuizzes
+      : publishedQuizzes
   const matchingQuizzes =
     isQuizOrPracticeView
       ? sourceQuizList.filter((q) =>
           q && matchesQuizCategory(q, activeQuizFilter, quizFilterChips, quizFilterMode),
         )
-      : publishedQuizzes.filter((q) => q && (matchesQuizCategory(q, view, quizFilterChips) || isSectionSlugMatch(q.category, view)))
+      : view === 'upessc'
+        ? []
+        : publishedQuizzes.filter((q) => q && (matchesQuizCategory(q, view, quizFilterChips) || isSectionSlugMatch(q.category, view)))
 
   const matchingPyq =
     view === 'pyq'
@@ -1610,7 +1602,6 @@ function SectionPage({
     Boolean(featuredArticle) ||
     matchingPosts.length > 0 ||
     isQuizOrPracticeView ||
-    view === 'ncert' ||
     matchingPyq.length > 0 ||
     matchingQuizzes.length > 0 ||
     matchingNotes.length > 0
@@ -1623,20 +1614,26 @@ function SectionPage({
 
   return (
     <>
+      {cmsPage ? (
+        <PageMenuBar
+          page={cmsPage}
+          lang={t?.locale === 'hi' || t?.lang === 'hi' || t?.nav?.home === 'होम' ? 'hi' : 'en'}
+          onOpenPath={onOpenPath}
+          showPageCard={true}
+        />
+      ) : null}
       {isQuizOrPracticeView ? (
         <>
           <nav
             aria-label="Quiz Subject Categories"
             className="quiz-filter-chips-nav"
             style={{
-              '--filter-chip-count': view === 'ncert' ? 2 : view === 'practice' ? 4 : 3,
+              '--filter-chip-count': view === 'practice' ? 4 : 3,
             }}
           >
-            {(view === 'ncert'
-              ? ['geography', 'history']
-              : view === 'practice'
-                ? ['civics', 'history', 'geography', 'gk']
-                : ['history', 'geography', 'gk']
+            {(view === 'practice'
+              ? ['civics', 'history', 'geography', 'gk']
+              : ['history', 'geography', 'gk']
             )
               .map(
                 (id) =>
@@ -1657,7 +1654,7 @@ function SectionPage({
                     onClick={() => {
                       const nextCat = selectedQuizCategory === chip.id ? 'all' : chip.id
                       setSelectedQuizCategory(nextCat)
-                      if (view === 'quiz' || view === 'ncert') {
+                      if (view === 'quiz') {
                         const nextSubs = getQuizSubChips(nextCat, quizFilterChips, quizFilterMode)
                         setSelectedQuizSubCategory(nextSubs[0]?.id || 'all')
                       } else {
@@ -1678,8 +1675,7 @@ function SectionPage({
               aria-label="Quiz Sub Categories"
               className={`quiz-subchips-nav quiz-chip-theme-${selectedQuizCategory || 'history'}`}
               style={{
-                '--subchip-count':
-                  view === 'ncert' && activeSubChips.length > 3 ? 3 : activeSubChips.length,
+                '--subchip-count': activeSubChips.length,
               }}
             >
               {activeSubChips.map((sub) => {
@@ -1704,7 +1700,7 @@ function SectionPage({
       ) : null}
 
       {/* Section Header if no featured article banner */}
-      {!featuredArticle && view !== 'quiz' && view !== 'practice' && view !== 'ncert' ? (
+      {!featuredArticle && view !== 'quiz' && view !== 'practice' ? (
         <header className="page-head" style={{ marginBottom: 20 }}>
           <h1 style={{ margin: '0 0 6px' }}>
             {t.nav?.[view] || (view === 'kvs' ? 'KVS - NVS' : view === 'emrs' ? 'EMRS' : view.toUpperCase())}
@@ -1717,11 +1713,13 @@ function SectionPage({
         </header>
       ) : null}
 
-      {/* Admin-authored CMS Page Content (shown at the top when present) */}
-      {cmsPage && cmsPage.interactiveCard?.enabled && view !== 'ncert' ? (
-        <InteractiveInfoCard title={cmsPage.title} card={cmsPage.interactiveCard} />
+      {/* Admin-authored CMS Page Content (shown at the top when present; card is rendered inside PageMenuBar if pageMenus exist) */}
+      {cmsPage &&
+      cmsPage.interactiveCard?.enabled &&
+      !(Array.isArray(cmsPage.pageMenus) && cmsPage.pageMenus.length > 0) ? (
+        <InteractiveInfoCard card={cmsPage.interactiveCard} />
       ) : null}
-      {cmsPage && cmsPage.content && cmsPage.content.replace(/<[^>]+>/g, '').trim() && view !== 'ncert' ? (
+      {cmsPage && cmsPage.content && cmsPage.content.replace(/<[^>]+>/g, '').trim() ? (
         <section className="panel article-panel" style={{ marginBottom: 18 }}>
           <div
             className="article-prose"
@@ -2031,7 +2029,7 @@ function SectionPage({
           </section>
         )
       ) : null}
-      {cmsPage && cmsPage.allowComments === 'allow' && view !== 'ncert' ? (
+      {cmsPage && cmsPage.allowComments === 'allow' ? (
         <PostCommentsSection
           post={{ id: `page_${cmsPage.id}`, title: cmsPage.title, slug: cmsPage.slug }}
         />
@@ -2164,9 +2162,12 @@ function PostDetailView({
 }) {
   const [directPost, setDirectPost] = useState(null)
   const [fetchingDirect, setFetchingDirect] = useState(false)
+  const [translatedPost, setTranslatedPost] = useState(null)
+  const [translatingEn, setTranslatingEn] = useState(false)
 
   useEffect(() => {
     setDirectPost(null)
+    setTranslatedPost(null)
   }, [slug])
 
   const matchedDirect =
@@ -2179,10 +2180,40 @@ function PostDetailView({
   const hasPostContent = Boolean(post && typeof post.content === 'string' && post.content.trim().length > 0)
   const fallbackPage = !post && publishedPages ? publishedPages.find((p) => (p.slug === slug || p.id === slug) && p.status === 'published') : null
 
+  const isEnglishLang = t?.locale === 'en' || t?.lang === 'en' || t?.nav?.home === 'Home'
+
+  useEffect(() => {
+    if (!isEnglishLang || !post || post.interactiveTool) {
+      setTranslatedPost(null)
+      setTranslatingEn(false)
+      return undefined
+    }
+    let cancelled = false
+    setTranslatingEn(true)
+    translatePostToEnglish({
+      id: post.id || slug,
+      title: post.title || '',
+      html: post.content || '',
+    })
+      .then((res) => {
+        if (!cancelled && res) setTranslatedPost(res)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setTranslatingEn(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isEnglishLang, post?.id, post?.title, post?.content, post?.interactiveTool, slug])
+
+  const displayTitle = isEnglishLang && translatedPost?.title ? translatedPost.title : post?.title || ''
+  const displayHtml = isEnglishLang && translatedPost?.html !== undefined ? translatedPost.html : post?.content || ''
+
   const postReader = useArticleReader({
-    title: post?.title || '',
-    html: post?.content || '',
-    contentKey: post?.id || slug,
+    title: displayTitle,
+    html: displayHtml,
+    contentKey: `${post?.id || slug}_${isEnglishLang ? 'en' : 'hi'}`,
     ttsEnabled: post?.showTts !== false,
   })
 
@@ -2291,10 +2322,15 @@ function PostDetailView({
       <header className="article-head" style={{ marginTop: 0 }}>
         <div className="article-head-top-row">
           <h1 style={{ margin: '0 0 8px', fontSize: 'clamp(1.3rem, 2.3vw, 1.85rem)', flex: 1, minWidth: 0 }}>
-            {post.title}
+            {displayTitle}
           </h1>
           {postReader.headerActions}
         </div>
+        {translatingEn ? (
+          <div style={{ fontSize: '0.78rem', color: 'var(--accent-text, #3b82f6)', marginBottom: 6, fontWeight: 600 }}>
+            Loading English Post....
+          </div>
+        ) : null}
         {(post.showAuthor && post.author) || post.showDate !== false ? (
           <p className="article-meta">
             {post.showAuthor && post.author ? <span>{post.author}</span> : null}
@@ -2355,10 +2391,10 @@ function PostDetailView({
           </div>
         ) : (
           <UniversalPostRenderer
-            html={post.content || ''}
+            html={displayHtml}
             customCss={post.customCss || ''}
             interactiveTool={Boolean(post.interactiveTool)}
-            title={post.title || 'Post content'}
+            title={displayTitle || 'Post content'}
             theme={theme}
           />
         )}
@@ -2462,8 +2498,14 @@ function PageDetailView({
 
   return (
     <>
-      {page.interactiveCard?.enabled ? (
-        <InteractiveInfoCard title={page.title} card={page.interactiveCard} />
+      <PageMenuBar
+        page={page}
+        lang={t?.locale === 'hi' || t?.lang === 'hi' || t?.nav?.home === 'होम' ? 'hi' : 'en'}
+        onOpenPath={onOpenPath}
+      />
+      {page.interactiveCard?.enabled &&
+      !(Array.isArray(page.pageMenus) && page.pageMenus.length > 0) ? (
+        <InteractiveInfoCard card={page.interactiveCard} />
       ) : null}
       {(hasPageHtml || !page.interactiveCard?.enabled) ? (
         <article
@@ -4201,9 +4243,13 @@ function renderBody({
       .replace(/^\/+/, '')
       .split('?')[0]
       .replace(/\/+$/, '')
+    const rawFirstSeg = rawSlug.split('/')[0] || ''
     const fallbackPage = rawSlug
       ? publishedPages.find(
-          (p) => String(p.slug || '').toLowerCase() === rawSlug.toLowerCase() && p.status === 'published',
+          (p) =>
+            p.status === 'published' &&
+            (String(p.slug || '').toLowerCase() === rawSlug.toLowerCase() ||
+              (rawFirstSeg && String(p.slug || '').toLowerCase() === rawFirstSeg.toLowerCase())),
         )
       : null
     if (fallbackPage) {

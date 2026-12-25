@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { adminConfirm } from './adminDialog.jsx'
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   CheckCircle2,
   Compass,
@@ -19,7 +20,6 @@ import {
   Search,
   Send,
   Trash2,
-  X,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
 import {
@@ -39,9 +39,11 @@ import {
   deleteMenuItem,
   deleteMenuItemWithChildren,
 } from '../services/menuService.js'
-import { formatDateTime, slugify } from '../utils/slugify.js'
+import { slugify, toShortAsciiSlug } from '../utils/slugify.js'
+import { navigateToPath } from '../routes.js'
 import RichTextEditor from './components/RichTextEditor.jsx'
 import InteractiveCardBuilder from './components/InteractiveCardBuilder.jsx'
+import PageMenusBuilder from './components/PageMenusBuilder.jsx'
 
 const BUILTIN_ROUTES = new Set(['/home', '/quiz', '/pyq', '/history', '/geography', '/ncert'])
 
@@ -117,9 +119,28 @@ const EMPTY_UNIFIED_FORM = {
   order: 10,
   content: '',
   interactiveCard: null,
+  pageMenus: [],
+  defaultPageMenuId: '',
+  defaultPageSubmenuId: '',
   allowComments: 'allow',
   seoTitle: '',
   metaDescription: '',
+}
+
+function readUrlEditParam() {
+  try {
+    const searchParams = new URLSearchParams(window.location.search)
+    if (searchParams.get('edit')) return { mode: 'edit', key: searchParams.get('edit') }
+    if (searchParams.get('create')) return { mode: 'create', key: null }
+    const hash = window.location.hash || ''
+    const qIdx = hash.indexOf('?')
+    if (qIdx !== -1) {
+      const hashParams = new URLSearchParams(hash.slice(qIdx + 1))
+      if (hashParams.get('edit')) return { mode: 'edit', key: hashParams.get('edit') }
+      if (hashParams.get('create')) return { mode: 'create', key: null }
+    }
+  } catch {}
+  return { mode: 'list', key: null }
 }
 
 export default function PagesNavManager() {
@@ -135,7 +156,9 @@ export default function PagesNavManager() {
   const [viewFilter, setViewFilter] = useState('header')
   const [searchQuery, setSearchQuery] = useState('')
 
-  // Unified Editor Modal Box
+  // Full-page editor state (driven by URL ?edit=... or ?create=1, or inline fallback)
+  const [urlEditor, setUrlEditor] = useState(() => readUrlEditParam())
+  const [initializedKey, setInitializedKey] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
   const [editingRow, setEditingRow] = useState(null) // { menuItem, page }
   const [form, setForm] = useState(EMPTY_UNIFIED_FORM)
@@ -173,19 +196,24 @@ export default function PagesNavManager() {
     setStatusMessage(msg)
   }
 
-  // Build unified rows based on viewFilter
-  const unifiedRows = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase()
-    const rows = []
+  useEffect(() => {
+    const syncFromUrl = () => setUrlEditor(readUrlEditParam())
+    window.addEventListener('popstate', syncFromUrl)
+    window.addEventListener('hashchange', syncFromUrl)
+  return () => {
+      window.removeEventListener('popstate', syncFromUrl)
+      window.removeEventListener('hashchange', syncFromUrl)
+    }
+  }, [])
 
+  // Build all rows (used for deep-link ?edit= lookup across all locations)
+  const allUnifiedRows = useMemo(() => {
+    const rows = []
     const sortedMenus = [...menuItems].sort((a, b) => (a.order || 0) - (b.order || 0))
     const matchedPageIds = new Set()
 
     for (const m of sortedMenus) {
       const loc = m.location || 'header'
-      if (viewFilter === 'header' && loc !== 'header') continue
-      if (viewFilter === 'footer' && loc !== 'footer') continue
-
       const linkedPage = findMatchingPage(m, pages)
       if (linkedPage?.id) matchedPageIds.add(linkedPage.id)
 
@@ -207,30 +235,40 @@ export default function PagesNavManager() {
       })
     }
 
-    if (viewFilter === 'all') {
-      for (const p of pages) {
-        if (matchedPageIds.has(p.id)) continue
-        const linkedMenus = findMatchingMenus(p, menuItems)
-        if (linkedMenus.length > 0) continue
+    for (const p of pages) {
+      if (matchedPageIds.has(p.id)) continue
+      const linkedMenus = findMatchingMenus(p, menuItems)
+      if (linkedMenus.length > 0) continue
 
-        rows.push({
-          key: `page_${p.id}`,
-          kind: 'page',
-          menuItem: null,
-          page: p,
-          titleEn: p.title || p.slug || 'Untitled',
-          titleHi: p.title || p.slug || 'Untitled',
-          url: `/page/${p.slug}`,
-          location: 'none',
-          enabled: false,
-          status: p.status || 'draft',
-          order: p.order ?? 999,
-          updatedAt: p.updatedAt || p.createdAt || null,
-          isBuiltin: false,
-          hasContent: Boolean(p.content && p.content.replace(/<[^>]+>/g, '').trim()),
-        })
-      }
+      rows.push({
+        key: `page_${p.id}`,
+        kind: 'page',
+        menuItem: null,
+        page: p,
+        titleEn: p.title || p.slug || 'Untitled',
+        titleHi: p.title || p.slug || 'Untitled',
+        url: `/page/${p.slug}`,
+        location: 'none',
+        enabled: false,
+        status: p.status || 'draft',
+        order: p.order ?? 999,
+        updatedAt: p.updatedAt || p.createdAt || null,
+        isBuiltin: false,
+        hasContent: Boolean(p.content && p.content.replace(/<[^>]+>/g, '').trim()),
+      })
     }
+
+    return rows
+  }, [menuItems, pages])
+
+  // Build filtered rows based on viewFilter & searchQuery
+  const unifiedRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    const rows = allUnifiedRows.filter((r) => {
+      if (viewFilter === 'header') return r.kind === 'menu' && r.location === 'header'
+      if (viewFilter === 'footer') return r.kind === 'menu' && r.location === 'footer'
+      return true
+    })
 
     if (!q) return rows
     return rows.filter(
@@ -239,7 +277,7 @@ export default function PagesNavManager() {
         r.titleHi.toLowerCase().includes(q) ||
         r.url.toLowerCase().includes(q),
     )
-  }, [menuItems, pages, viewFilter, searchQuery])
+  }, [allUnifiedRows, viewFilter, searchQuery])
 
   const stats = useMemo(() => {
     const headerCount = menuItems.filter((m) => (m.location || 'header') === 'header' && m.enabled !== false).length
@@ -253,19 +291,7 @@ export default function PagesNavManager() {
     }
   }, [menuItems, pages])
 
-  function openCreateModal() {
-    setEditingRow(null)
-    setUrlTouched(false)
-    const maxOrder = menuItems.reduce((max, m) => Math.max(max, m.order || 0), 0)
-    setForm({
-      ...EMPTY_UNIFIED_FORM,
-      location: viewFilter === 'footer' ? 'footer' : 'header',
-      order: maxOrder + 10,
-    })
-    setModalOpen(true)
-  }
-
-  function openEditModal(row) {
+  function populateEditForm(row) {
     setEditingRow(row)
     setUrlTouched(true)
     const m = row.menuItem
@@ -286,16 +312,63 @@ export default function PagesNavManager() {
       order: m?.order ?? p?.order ?? 10,
       content: p?.content || '',
       interactiveCard: p?.interactiveCard || null,
+      pageMenus: Array.isArray(p?.pageMenus) ? p.pageMenus : [],
+      defaultPageMenuId: p?.defaultPageMenuId || '',
+      defaultPageSubmenuId: p?.defaultPageSubmenuId || '',
       allowComments: p?.allowComments || 'allow',
       seoTitle: p?.seoTitle || '',
       metaDescription: p?.metaDescription || '',
     })
+  }
+
+  useEffect(() => {
+    if (loading) return
+    if (urlEditor.mode === 'edit' && urlEditor.key) {
+      if (initializedKey === urlEditor.key) return
+      const target = allUnifiedRows.find((r) => r.key === urlEditor.key)
+      if (target) {
+        populateEditForm(target)
+        setInitializedKey(urlEditor.key)
+        setModalOpen(true)
+      }
+    } else if (urlEditor.mode === 'create' && initializedKey !== '__create__') {
+      setEditingRow(null)
+      setUrlTouched(false)
+      const maxOrder = menuItems.reduce((max, m) => Math.max(max, m.order || 0), 0)
+      setForm({
+        ...EMPTY_UNIFIED_FORM,
+        location: viewFilter === 'footer' ? 'footer' : 'header',
+        order: maxOrder + 10,
+      })
+      setInitializedKey('__create__')
+      setModalOpen(true)
+    }
+  }, [loading, urlEditor, allUnifiedRows, initializedKey, menuItems, viewFilter])
+
+  function openCreateModal() {
+    setEditingRow(null)
+    setUrlTouched(false)
+    const maxOrder = menuItems.reduce((max, m) => Math.max(max, m.order || 0), 0)
+    setForm({
+      ...EMPTY_UNIFIED_FORM,
+      location: viewFilter === 'footer' ? 'footer' : 'header',
+      order: maxOrder + 10,
+    })
+    setInitializedKey('__create__')
+    setUrlEditor({ mode: 'create', key: null })
     setModalOpen(true)
+  }
+
+  function closeFullPageEditor() {
+    setModalOpen(false)
+    setInitializedKey('')
+    setUrlEditor({ mode: 'list', key: null })
+    navigateToPath('/admin/pages')
   }
 
   function handleTitleEnChange(val) {
     setForm((prev) => {
-      const nextSlug = !urlTouched ? slugify(val, 'page') : prev.slug
+      const nextSlug = !urlTouched ? toShortAsciiSlug(val, 'page') : prev.slug
       const nextUrl = !urlTouched ? (val.trim() ? `/page/${nextSlug}` : '') : prev.url
       return {
         ...prev,
@@ -323,13 +396,15 @@ export default function PagesNavManager() {
     setSaving(true)
     setStatusMessage('')
     try {
+      let savedPageId = editingRow?.page?.id || null
+      let savedPageSlug = form.slug || cleanSlug
       // 1. Save Page content (unless external URL)
       if (!external) {
         const pageSlug = finalUrl.startsWith('/page/')
           ? finalUrl.replace(/^\/page\//, '').split('/')[0]
           : extractSlugFromMenuItem({ url: finalUrl }) || cleanSlug
 
-        await savePage({
+        const pageRes = await savePage({
           id: editingRow?.page?.id || null,
           existingPage: editingRow?.page || null,
           data: {
@@ -337,6 +412,9 @@ export default function PagesNavManager() {
             slug: pageSlug,
             content: form.content || '',
             interactiveCard: form.interactiveCard || null,
+            pageMenus: form.pageMenus || [],
+            defaultPageMenuId: form.defaultPageMenuId || '',
+            defaultPageSubmenuId: form.defaultPageSubmenuId || '',
             seoTitle: form.seoTitle || cleanTitle,
             metaDescription: form.metaDescription || '',
             allowComments: form.allowComments || 'allow',
@@ -346,11 +424,14 @@ export default function PagesNavManager() {
           user,
           status: targetStatus,
         })
+        if (pageRes?.id) savedPageId = pageRes.id
+        if (pageRes?.slug) savedPageSlug = pageRes.slug
       }
 
       // 2. Save or update Menu Item
+      let savedMenuId = editingRow?.menuItem?.id || null
       if (form.location !== 'none') {
-        await saveMenuItem({
+        const menuRes = await saveMenuItem({
           id: editingRow?.menuItem?.id || undefined,
           data: {
             labelEn: (form.labelEn || cleanTitle).trim(),
@@ -366,12 +447,45 @@ export default function PagesNavManager() {
           user,
           allItems: menuItems,
         })
+        if (menuRes?.id) savedMenuId = menuRes.id
       } else if (editingRow?.menuItem?.id) {
         await toggleMenuItemEnabled(editingRow.menuItem.id, false, user)
       }
 
       await loadData()
-      setModalOpen(false)
+      setForm((prev) => ({ ...prev, status: targetStatus, slug: savedPageSlug }))
+      setEditingRow((prev) => ({
+        ...(prev || {}),
+        titleEn: (form.labelEn || cleanTitle).trim(),
+        titleHi: (form.labelHi || form.labelEn || cleanTitle).trim(),
+        page: !external
+          ? {
+              ...(prev?.page || {}),
+              id: savedPageId,
+              slug: savedPageSlug,
+              title: (form.labelHi || form.labelEn || cleanTitle).trim(),
+              content: form.content || '',
+              interactiveCard: form.interactiveCard || null,
+              pageMenus: form.pageMenus || [],
+              defaultPageMenuId: form.defaultPageMenuId || '',
+              defaultPageSubmenuId: form.defaultPageSubmenuId || '',
+              status: targetStatus,
+            }
+          : prev?.page || null,
+        menuItem:
+          form.location !== 'none'
+            ? {
+                ...(prev?.menuItem || {}),
+                id: savedMenuId,
+                labelEn: (form.labelEn || cleanTitle).trim(),
+                labelHi: (form.labelHi || form.labelEn || cleanTitle).trim(),
+                url: finalUrl,
+                location: form.location,
+                enabled: menuEnabled,
+                order: Number(form.order) || 10,
+              }
+            : prev?.menuItem || null,
+      }))
       notify(
         isPublished
           ? `"${cleanTitle}" सफलतापूर्वक सेव और वेबसाइट पर प्रकाशित हो गया!`
@@ -470,6 +584,339 @@ export default function PagesNavManager() {
     } finally {
       setLoading(false)
     }
+  }
+
+  const isFullPageMode = modalOpen || urlEditor.mode === 'edit' || urlEditor.mode === 'create'
+  const livePreviewUrl = isExternalUrl(form.url)
+    ? form.url
+    : `/#${normalizeMenuPath(form.url || `/page/${slugify(form.labelEn || form.labelHi || 'page', 'page')}`)}`
+
+  if (isFullPageMode) {
+    if (loading && urlEditor.mode === 'edit' && !editingRow) {
+      return (
+        <div className="admin-page mnu-page">
+          <div className="mnu-table-card" style={{ padding: 32, textAlign: 'center' }}>
+            पेज संपादक लोड हो रहा है...
+          </div>
+        </div>
+      )
+    }
+
+    return (
+      <div className="admin-page mnu-page mnu-full-page-editor">
+        {/* Sticky Full-Page Top Bar */}
+        <div
+          className="mnu-top-bar"
+          style={{
+            position: 'sticky',
+            top: 0,
+            zIndex: 20,
+            background: 'var(--card-bg, #ffffff)',
+            border: '1px solid var(--border, #cbd5e1)',
+            borderRadius: 12,
+            padding: '12px 16px',
+            marginBottom: 14,
+            boxShadow: '0 6px 20px rgba(15, 23, 42, 0.08)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="adm-btn-secondary"
+              disabled={saving}
+              onClick={closeFullPageEditor}
+              title="सभी पेजेस की सूची पर वापस जाएं"
+            >
+              <ArrowLeft size={15} />
+              <span>सभी पेजेस</span>
+            </button>
+            <div>
+              <h1 className="mnu-page-title" style={{ margin: 0, fontSize: '1.15rem' }}>
+                {editingRow
+                  ? `पेज संपादित करें: ${editingRow.titleHi || editingRow.titleEn}`
+                  : 'नया मेन मेन्यू / नेविगेशन पेज जोड़ें'}
+              </h1>
+              <p className="mnu-page-subtitle" style={{ margin: '2px 0 0', fontSize: '0.8rem' }}>
+                यहाँ किया गया बदलाव सीधे वेबसाइट के संबंधित पेज पर दिखाई देगा।
+              </p>
+            </div>
+          </div>
+
+          <div className="mnu-top-actions">
+            <a
+              href={livePreviewUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="adm-btn-secondary"
+              style={{ textDecoration: 'none' }}
+            >
+              <ExternalLink size={15} />
+              <span>पेज देखें</span>
+            </a>
+            <button
+              type="button"
+              className="adm-btn-secondary"
+              disabled={saving}
+              onClick={() => handleSaveUnified('draft')}
+            >
+              <Save size={15} />
+              <span>ड्राफ्ट सहेजें</span>
+            </button>
+            <button
+              type="button"
+              className="adm-btn-primary"
+              disabled={saving}
+              onClick={() => handleSaveUnified('published')}
+            >
+              <Send size={15} />
+              <span>{saving ? 'सेव हो रहा है...' : 'सेव एवं प्रकाशित करें'}</span>
+            </button>
+          </div>
+        </div>
+
+        {statusMessage ? (
+          <div
+            style={{
+              marginBottom: 12,
+              padding: '10px 14px',
+              borderRadius: 10,
+              fontSize: '0.86rem',
+              fontWeight: 600,
+              border: `1px solid ${statusError ? '#ef4444' : '#22c55e'}`,
+              background: statusError ? 'rgba(239, 68, 68, 0.1)' : 'rgba(34, 197, 94, 0.12)',
+              color: statusError ? '#f87171' : '#16a34a',
+            }}
+          >
+            {statusMessage}
+          </div>
+        ) : null}
+
+        {/* Top Menu Settings: Left & Right Sections */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+            gap: 14,
+            marginBottom: 16,
+          }}
+        >
+          {/* Left Section: Identity & URL */}
+          <div
+            style={{
+              background: 'var(--card-bg, #ffffff)',
+              border: '1px solid var(--border, #cbd5e1)',
+              borderRadius: 12,
+              padding: 14,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+              <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>मेन्यू का नाम (English) *</span>
+                <input
+                  type="text"
+                  value={form.labelEn}
+                  onChange={(e) => handleTitleEnChange(e.target.value)}
+                  placeholder="जैसे: UPTET, SSC CGL, About Us"
+                  style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
+                />
+              </label>
+
+              <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>मेन्यू का नाम (हिंदी में)</span>
+                <input
+                  type="text"
+                  value={form.labelHi}
+                  onChange={(e) => setForm((p) => ({ ...p, labelHi: e.target.value }))}
+                  placeholder="जैसे: यूपीटेट, इतिहास, हमारे बारे में"
+                  style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
+                />
+              </label>
+            </div>
+
+            <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>URL पाथ (यह मेन्यू कहाँ खुलेगा)</span>
+              <input
+                type="text"
+                value={form.url}
+                onChange={(e) => {
+                  setUrlTouched(true)
+                  setForm((p) => ({ ...p, url: e.target.value }))
+                }}
+                placeholder="/page/uptet"
+                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
+              />
+              <div style={{ fontSize: '0.75rem', opacity: 0.78, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span>
+                  लिंक:{' '}
+                  <code>
+                    {isExternalUrl(form.url)
+                      ? form.url
+                      : `swadhyay.in/#${normalizeMenuPath(form.url || `/page/${slugify(form.labelEn || form.labelHi || 'page', 'page')}`)}`}
+                  </code>
+                </span>
+                <a
+                  href={livePreviewUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ color: '#60a5fa', textDecoration: 'underline' }}
+                >
+                  अभी खोलें ↗
+                </a>
+              </div>
+            </label>
+          </div>
+
+          {/* Right Section: Display & Publish Settings */}
+          <div
+            style={{
+              background: 'var(--card-bg, #ffffff)',
+              border: '1px solid var(--border, #cbd5e1)',
+              borderRadius: 12,
+              padding: 14,
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+              gap: 10,
+              alignContent: 'start',
+            }}
+          >
+            <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>कहाँ दिखाएं (Location)</span>
+              <select
+                value={form.location}
+                onChange={(e) => setForm((p) => ({ ...p, location: e.target.value, enabled: e.target.value !== 'none' }))}
+                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
+              >
+                <option value="header">हेडर मेन मेन्यू (Title Bar)</option>
+                <option value="footer">फुटर मेन्यू (Footer)</option>
+                <option value="none">मेन्यू से छिपाएं (Hidden)</option>
+              </select>
+            </label>
+
+            <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>स्थिति (Status)</span>
+              <select
+                value={form.status}
+                onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
+                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
+              >
+                <option value="published">प्रकाशित (Published)</option>
+                <option value="draft">ड्राफ्ट (Draft)</option>
+              </select>
+            </label>
+
+            <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>आइकन (Optional)</span>
+              <select
+                value={form.icon}
+                onChange={(e) => setForm((p) => ({ ...p, icon: e.target.value }))}
+                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
+              >
+                {ICON_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>क्रम (Order)</span>
+              <input
+                type="number"
+                value={form.order}
+                onChange={(e) => setForm((p) => ({ ...p, order: Number(e.target.value) || 0 }))}
+                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
+              />
+            </label>
+          </div>
+        </div>
+
+        {BUILTIN_ROUTES.has(normalizeMenuPath(form.url || '')) ? (
+          <div
+            style={{
+              padding: '8px 12px',
+              borderRadius: 8,
+              background: 'rgba(59, 130, 246, 0.12)',
+              border: '1px solid rgba(59, 130, 246, 0.35)',
+              fontSize: '0.84rem',
+              marginBottom: 14,
+            }}
+          >
+            नोट: यह एक बिल्ट-इन सेक्शन ({form.url}) है। आप यहाँ से इसका नाम, क्रम और दृश्यता बदल सकते हैं, तथा नीचे दिया गया विवरण भी इस सेक्शन पर दिखाई देगा।
+          </div>
+        ) : null}
+
+        {/* Full-Width Interactive Card, Page Top Menu & Submenu, and Rich Text Content */}
+        {!isExternalUrl(form.url) ? (
+          <div style={{ marginBottom: 16 }}>
+            <InteractiveCardBuilder
+              value={form.interactiveCard}
+              onChange={(val) => setForm((p) => ({ ...p, interactiveCard: val }))}
+            />
+            <PageMenusBuilder
+              value={form.pageMenus}
+              onChange={(val) => setForm((p) => ({ ...p, pageMenus: val }))}
+              defaultMenuId={form.defaultPageMenuId}
+              defaultSubmenuId={form.defaultPageSubmenuId}
+              onChangeDefault={({ menuId, submenuId }) =>
+                setForm((p) => ({
+                  ...p,
+                  defaultPageMenuId: menuId || '',
+                  defaultPageSubmenuId: submenuId || '',
+                }))
+              }
+            />
+            <div style={{ fontSize: '0.9rem', fontWeight: 600, marginBottom: 8 }}>
+              विवरण / पेज सामग्री (Page Content — क्लिक करने पर यही दिखेगा)
+            </div>
+            <RichTextEditor
+              value={form.content}
+              onChange={(val) => setForm((p) => ({ ...p, content: val }))}
+              placeholder="यहाँ मेन्यू पेज का पूरा विवरण, लिंक, टेबल, नोट्स या HTML लिखें..."
+            />
+          </div>
+        ) : null}
+
+        {/* Bottom Action Bar */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'flex-end',
+            gap: 10,
+            paddingTop: 14,
+            borderTop: '1px solid var(--border, #cbd5e1)',
+          }}
+        >
+          <button
+            type="button"
+            className="adm-btn-secondary"
+            disabled={saving}
+            onClick={closeFullPageEditor}
+          >
+            वापस जाएं
+          </button>
+          <button
+            type="button"
+            className="adm-btn-secondary"
+            disabled={saving}
+            onClick={() => handleSaveUnified('draft')}
+          >
+            <Save size={15} />
+            <span>ड्राफ्ट सहेजें</span>
+          </button>
+          <button
+            type="button"
+            className="adm-btn-primary"
+            disabled={saving}
+            onClick={() => handleSaveUnified('published')}
+          >
+            <Send size={15} />
+            <span>{saving ? 'सेव हो रहा है...' : 'सेव एवं प्रकाशित करें'}</span>
+          </button>
+        </div>
+      </div>
+    )
   }
 
   return (
@@ -596,7 +1043,6 @@ export default function PagesNavManager() {
                   <th>मेन मेन्यू / पेज नाम</th>
                   <th>URL पाथ</th>
                   <th>स्थिति</th>
-                  <th>अंतिम अपडेट</th>
                   <th style={{ textAlign: 'right' }}>क्रियाएं</th>
                 </tr>
               </thead>
@@ -630,16 +1076,18 @@ export default function PagesNavManager() {
                       )}
                     </td>
                     <td>
-                      <button
-                        type="button"
+                      <a
+                        href={`/admin/pages?edit=${encodeURIComponent(row.key)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
                         className="mnu-title-btn"
-                        onClick={() => openEditModal(row)}
+                        style={{ textDecoration: 'none', display: 'inline-block' }}
                       >
                         <strong>{row.titleHi}</strong>
                         {row.titleEn && row.titleEn !== row.titleHi ? (
                           <span style={{ opacity: 0.7, fontWeight: 400 }}> ({row.titleEn})</span>
                         ) : null}
-                      </button>
+                      </a>
                       <div style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
                         {row.hasContent ? (
                           <span className="mnu-badge mnu-badge-blue" style={{ fontSize: '0.72rem' }}>
@@ -684,19 +1132,18 @@ export default function PagesNavManager() {
                         )}
                       </button>
                     </td>
-                    <td className="mnu-date-cell">
-                      {row.updatedAt ? formatDateTime(row.updatedAt) : '—'}
-                    </td>
                     <td>
                       <div className="mnu-row-actions">
-                        <button
-                          type="button"
+                        <a
+                          href={`/admin/pages?edit=${encodeURIComponent(row.key)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
                           className="mnu-icon-btn"
-                          onClick={() => openEditModal(row)}
-                          title="संपादित करें (बॉक्स खोलें)"
+                          title="नए टैब में संपादित करें (फुल पेज)"
+                          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
                         >
                           <Edit3 size={15} />
-                        </button>
+                        </a>
                         <button
                           type="button"
                           className="mnu-icon-btn mnu-icon-danger"
@@ -714,238 +1161,6 @@ export default function PagesNavManager() {
           </div>
         )}
       </div>
-
-      {/* Unified Modal Editor Box (Just like Post Editor Box) */}
-      {modalOpen ? (
-        <div
-          className="mnu-modal-backdrop"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 1200,
-            background: 'rgba(2, 6, 23, 0.75)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 16,
-          }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !saving) setModalOpen(false)
-          }}
-        >
-          <div
-            className="mnu-modal-card"
-            style={{
-              width: '100%',
-              maxWidth: 940,
-              maxHeight: '92vh',
-              overflowY: 'auto',
-              background: 'var(--card-bg, #ffffff)', color: 'var(--text, #0f172a)',
-              border: '1px solid var(--border, #cbd5e1)',
-              borderRadius: 16,
-              padding: 20,
-              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.5)',
-            }}
-          >
-            {/* Modal Header */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, gap: 12 }}>
-              <div>
-                <h2 style={{ margin: 0, fontSize: '1.2rem' }}>
-                  {editingRow
-                    ? `मेन मेन्यू / पेज संपादित करें: ${editingRow.titleHi || editingRow.titleEn}`
-                    : 'नया मेन मेन्यू / नेविगेशन पेज जोड़ें'}
-                </h2>
-                <p style={{ margin: '4px 0 0', fontSize: '0.85rem', opacity: 0.75 }}>
-                  यहाँ जो विवरण (Content) लिखेंगे, वही वेबसाइट पर इस मेन मेन्यू पर क्लिक करने पर यूज़र को दिखाई देगा।
-                </p>
-              </div>
-              <button
-                type="button"
-                className="mnu-icon-btn"
-                onClick={() => !saving && setModalOpen(false)}
-                aria-label="Close"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            {/* Form Fields */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginBottom: 14 }}>
-              <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>मेन्यू का नाम (English) *</span>
-                <input
-                  type="text"
-                  value={form.labelEn}
-                  onChange={(e) => handleTitleEnChange(e.target.value)}
-                  placeholder="जैसे: UPTET, SSC CGL, About Us"
-                  style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
-                />
-              </label>
-
-              <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>मेन्यू का नाम (हिंदी में)</span>
-                <input
-                  type="text"
-                  value={form.labelHi}
-                  onChange={(e) => setForm((p) => ({ ...p, labelHi: e.target.value }))}
-                  placeholder="जैसे: यूपीटेट, इतिहास, हमारे बारे में"
-                  style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
-                />
-              </label>
-
-              <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>URL पाथ (यह मेन्यू कहाँ खुलेगा)</span>
-                <input
-                  type="text"
-                  value={form.url}
-                  onChange={(e) => {
-                    setUrlTouched(true)
-                    setForm((p) => ({ ...p, url: e.target.value }))
-                  }}
-                  placeholder="/page/uptet"
-                  style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
-                />
-                <div style={{ fontSize: '0.75rem', opacity: 0.78, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <span>
-                    लिंक:{' '}
-                    <code>
-                      {isExternalUrl(form.url)
-                        ? form.url
-                        : `swadhyay.in/#${normalizeMenuPath(form.url || `/page/${slugify(form.labelEn || form.labelHi || 'page', 'page')}`)}`}
-                    </code>
-                  </span>
-                  <a
-                    href={
-                      isExternalUrl(form.url)
-                        ? form.url
-                        : `/#${normalizeMenuPath(form.url || `/page/${slugify(form.labelEn || form.labelHi || 'page', 'page')}`)}`
-                    }
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ color: '#60a5fa', textDecoration: 'underline' }}
-                  >
-                    अभी खोलें ↗
-                  </a>
-                </div>
-              </label>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginBottom: 16 }}>
-              <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>कहाँ दिखाएं (Location)</span>
-                <select
-                  value={form.location}
-                  onChange={(e) => setForm((p) => ({ ...p, location: e.target.value, enabled: e.target.value !== 'none' }))}
-                  style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
-                >
-                  <option value="header">हेडर मेन मेन्यू (Title Bar)</option>
-                  <option value="footer">फुटर मेन्यू (Footer)</option>
-                  <option value="none">मेन्यू से छिपाएं (Hidden)</option>
-                </select>
-              </label>
-
-              <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>स्थिति (Status)</span>
-                <select
-                  value={form.status}
-                  onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
-                  style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
-                >
-                  <option value="published">प्रकाशित (Published - सबको दिखेगा)</option>
-                  <option value="draft">ड्राफ्ट (Draft - छिपा रहेगा)</option>
-                </select>
-              </label>
-
-              <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>आइकन (Optional)</span>
-                <select
-                  value={form.icon}
-                  onChange={(e) => setForm((p) => ({ ...p, icon: e.target.value }))}
-                  style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
-                >
-                  {ICON_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>क्रम (Order)</span>
-                <input
-                  type="number"
-                  value={form.order}
-                  onChange={(e) => setForm((p) => ({ ...p, order: Number(e.target.value) || 0 }))}
-                  style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
-                />
-              </label>
-            </div>
-
-            {BUILTIN_ROUTES.has(normalizeMenuPath(form.url || '')) ? (
-              <div
-                style={{
-                  padding: '8px 12px',
-                  borderRadius: 8,
-                  background: 'rgba(59, 130, 246, 0.12)',
-                  border: '1px solid rgba(59, 130, 246, 0.35)',
-                  fontSize: '0.84rem',
-                  marginBottom: 12,
-                }}
-              >
-                नोट: यह एक बिल्ट-इन सेक्शन ({form.url}) है। आप यहाँ से इसका नाम, क्रम और दृश्यता बदल सकते हैं, तथा नीचे दिया गया विवरण भी इस सेक्शन पर दिखाई देगा।
-              </div>
-            ) : null}
-
-            {/* Interactive Exam / Info Card Builder + Rich Text Content Box */}
-            {!isExternalUrl(form.url) ? (
-              <div style={{ marginBottom: 16 }}>
-                <InteractiveCardBuilder
-                  value={form.interactiveCard}
-                  onChange={(val) => setForm((p) => ({ ...p, interactiveCard: val }))}
-                />
-                <div style={{ fontSize: '0.9rem', fontWeight: 600, marginBottom: 8 }}>
-                  विवरण / पेज सामग्री (Page Content — क्लिक करने पर यही दिखेगा)
-                </div>
-                <RichTextEditor
-                  value={form.content}
-                  onChange={(val) => setForm((p) => ({ ...p, content: val }))}
-                  placeholder="यहाँ मेन्यू पेज का पूरा विवरण, लिंक, टेबल, नोट्स या HTML लिखें..."
-                />
-              </div>
-            ) : null}
-
-            {/* Modal Footer */}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 12, borderTop: '1px solid var(--border, #cbd5e1)' }}>
-              <button
-                type="button"
-                className="adm-btn-secondary"
-                disabled={saving}
-                onClick={() => setModalOpen(false)}
-              >
-                रद्द करें
-              </button>
-              <button
-                type="button"
-                className="adm-btn-secondary"
-                disabled={saving}
-                onClick={() => handleSaveUnified('draft')}
-              >
-                <Save size={15} />
-                <span>ड्राफ्ट सहेजें</span>
-              </button>
-              <button
-                type="button"
-                className="adm-btn-primary"
-                disabled={saving}
-                onClick={() => handleSaveUnified('published')}
-              >
-                <Send size={15} />
-                <span>{saving ? 'सेव हो रहा है...' : 'सेव एवं प्रकाशित करें'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
     </div>
   )
 }

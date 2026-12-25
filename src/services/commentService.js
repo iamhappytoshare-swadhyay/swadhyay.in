@@ -433,6 +433,33 @@ export async function deleteAdminReply(commentId) {
   })
 }
 
+export async function updateCommentContent(commentId, content, authorName = undefined) {
+  const cleanContent = String(content || '').trim()
+  if (!cleanContent) {
+    throw new Error('Comment text cannot be empty.')
+  }
+  const cleanAuthor = authorName !== undefined ? String(authorName || '').trim() : undefined
+
+  if (WORKER_API_URL && auth?.currentUser) {
+    await callAdminCommentsAction({
+      action: 'editContent',
+      id: commentId,
+      content: cleanContent,
+      ...(cleanAuthor ? { authorName: cleanAuthor } : {}),
+    })
+    return { content: cleanContent, ...(cleanAuthor ? { authorName: cleanAuthor } : {}) }
+  }
+
+  const firestore = ensureDb()
+  await updateDoc(doc(firestore, 'comments', commentId), {
+    content: cleanContent,
+    ...(cleanAuthor ? { authorName: cleanAuthor } : {}),
+    isNew: false,
+    updatedAt: serverTimestamp(),
+  })
+  return { content: cleanContent, ...(cleanAuthor ? { authorName: cleanAuthor } : {}) }
+}
+
 export async function togglePostCommentsEnabled(postId, enabled) {
   const firestore = ensureDb()
   await updateDoc(doc(firestore, 'posts', postId), {

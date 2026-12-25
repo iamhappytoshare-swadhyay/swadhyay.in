@@ -20,6 +20,127 @@ export function renderLatexPreview(expression, displayMode = false) {
   })
 }
 
+const NAMED_DARK_RGB = {
+  black: [0, 0, 0],
+  red: [220, 38, 38],
+  darkred: [139, 0, 0],
+  maroon: [128, 0, 0],
+  crimson: [220, 20, 60],
+  brown: [165, 42, 42],
+  blue: [0, 0, 255],
+  darkblue: [0, 0, 139],
+  navy: [0, 0, 128],
+  mediumblue: [0, 0, 205],
+  royalblue: [65, 105, 225],
+  indigo: [75, 0, 130],
+  purple: [128, 0, 128],
+  darkmagenta: [139, 0, 139],
+  green: [0, 128, 0],
+  darkgreen: [0, 100, 0],
+  teal: [0, 128, 128],
+  olive: [128, 128, 0],
+  darkorange: [255, 140, 0],
+  gray: [128, 128, 128],
+  grey: [128, 128, 128],
+  dimgray: [105, 105, 105],
+  darkslategray: [47, 79, 79],
+}
+
+function parseCssColorToRgb(raw) {
+  const c = String(raw || '').trim().toLowerCase().replace(/!important/g, '').trim()
+  if (!c) return null
+  if (NAMED_DARK_RGB[c]) return NAMED_DARK_RGB[c]
+  const hex3 = c.match(/^#([0-9a-f]{3})$/i)
+  if (hex3) {
+    const [r, g, b] = hex3[1].split('').map((ch) => parseInt(ch + ch, 16))
+    return [r, g, b]
+  }
+  const hex6 = c.match(/^#([0-9a-f]{6})$/i)
+  if (hex6) {
+    const h = hex6[1]
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]
+  }
+  const rgbMatch = c.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i)
+  if (rgbMatch) {
+    return [Number(rgbMatch[1]), Number(rgbMatch[2]), Number(rgbMatch[3])]
+  }
+  return null
+}
+
+function brightenForDarkMode(rawColor) {
+  const rgb = parseCssColorToRgb(rawColor)
+  if (!rgb) return null
+  const [r, g, b] = rgb
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255
+  if (lum >= 0.58) return null
+
+  const rn = r / 255
+  const gn = g / 255
+  const bn = b / 255
+  const max = Math.max(rn, gn, bn)
+  const min = Math.min(rn, gn, bn)
+  const d = max - min
+  const l = (max + min) / 2
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1))
+
+  if (s < 0.2) {
+    return '#e2e8f0'
+  }
+
+  let h = 0
+  if (d !== 0) {
+    if (max === rn) h = ((gn - bn) / d) % 6
+    else if (max === gn) h = (bn - rn) / d + 2
+    else h = (rn - gn) / d + 4
+    h *= 60
+    if (h < 0) h += 360
+  }
+
+  const targetL = 0.74
+  const targetS = Math.min(1, Math.max(s, 0.75))
+  const c = (1 - Math.abs(2 * targetL - 1)) * targetS
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1))
+  const m = targetL - c / 2
+  let r1 = 0
+  let g1 = 0
+  let b1 = 0
+  if (h < 60) [r1, g1, b1] = [c, x, 0]
+  else if (h < 120) [r1, g1, b1] = [x, c, 0]
+  else if (h < 180) [r1, g1, b1] = [0, c, x]
+  else if (h < 240) [r1, g1, b1] = [0, x, c]
+  else if (h < 300) [r1, g1, b1] = [x, 0, c]
+  else [r1, g1, b1] = [c, 0, x]
+
+  return `rgb(${Math.round((r1 + m) * 255)}, ${Math.round((g1 + m) * 255)}, ${Math.round((b1 + m) * 255)})`
+}
+
+function injectDarkModeColors(html) {
+  if (!html) return ''
+  let out = String(html).replace(
+    /style\s*=\s*(["'])([\s\S]*?)\1/gi,
+    (full, quote, styleBody) => {
+      if (styleBody.includes('--dark-fg')) return full
+      const colorMatch = styleBody.match(/(?:^|;)\s*color\s*:\s*([^;]+)/i)
+      if (!colorMatch) return full
+      const bright = brightenForDarkMode(colorMatch[1])
+      if (!bright) return full
+      const trimmed = styleBody.trim()
+      const sep = trimmed && !trimmed.endsWith(';') ? '; ' : ' '
+      return `style=${quote}${trimmed}${sep}--dark-fg: ${bright};${quote}`
+    },
+  )
+  out = out.replace(
+    /<font\b([^>]*?)\bcolor\s*=\s*(["']?)([^"'\s>]+)\2([^>]*)>/gi,
+    (full, before, _q, colorVal, after) => {
+      if (/style\s*=/i.test(before + after)) return full
+      const bright = brightenForDarkMode(colorVal)
+      if (!bright) return full
+      return `<font${before} color="${colorVal}" style="--dark-fg: ${bright};"${after}>`
+    },
+  )
+  return out
+}
+
 export function renderMathInHtml(rawHtml) {
   const safe = sanitizeBasicHtml(rawHtml)
   if (!safe) return ''
@@ -32,11 +153,13 @@ export function renderMathInHtml(rawHtml) {
   })
 
   // Then replace inline math $...$ when not preceded/followed by another $.
-  return withDisplayMath.replace(/(^|[^$])\$(?!\$)([^$\n<>]+?)\$(?!\$)/g, (_, prefix, expr) => {
+  const withInlineMath = withDisplayMath.replace(/(^|[^$])\$(?!\$)([^$\n<>]+?)\$(?!\$)/g, (_, prefix, expr) => {
     const cleanExpr = expr.trim()
     if (!cleanExpr) return prefix
     return `${prefix}${renderLatexPreview(cleanExpr, false)}`
   })
+
+  return injectDarkModeColors(withInlineMath)
 }
 
 export function formatExplanationText(text) {
