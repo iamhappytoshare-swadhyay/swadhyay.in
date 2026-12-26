@@ -41,6 +41,7 @@ export default function PageMenusBuilder({
   defaultMenuId = '',
   defaultSubmenuId = '',
   onChangeDefault,
+  allowPdfUpload = false,
 }) {
   const menus = Array.isArray(value) ? value : []
   const [expanded, setExpanded] = useState(menus.length > 0)
@@ -467,8 +468,12 @@ export default function PageMenusBuilder({
                       <InteractiveCardBuilder
                         value={menu.interactiveCard || null}
                         onChange={(val) => handleUpdateMenu(mIdx, { interactiveCard: val })}
+                        allowPdfUpload={allowPdfUpload}
                       />
                       <RichTextEditor
+                        collapsible
+                        toggleLabel="मेन्यू विवरण सामग्री (Rich Text / HTML)"
+                        toggleHint="मेन्यू पर विस्तृत लेख, टेबल या नोट्स लिखने के लिए चालू करें"
                         value={menu.content || ''}
                         onChange={(val) => handleUpdateMenu(mIdx, { content: val })}
                         placeholder="इस मेन्यू पर क्लिक करने पर दिखने वाली सामग्री यहाँ लिखें..."
@@ -664,8 +669,12 @@ export default function PageMenusBuilder({
                                 onChange={(val) =>
                                   handleUpdateSubmenu(mIdx, sIdx, { interactiveCard: val })
                                 }
+                                allowPdfUpload={allowPdfUpload}
                               />
                               <RichTextEditor
+                                collapsible
+                                toggleLabel="सबमेन्यू विवरण सामग्री (Rich Text / HTML)"
+                                toggleHint="सबमेन्यू पर विस्तृत लेख, टेबल या नोट्स लिखने के लिए चालू करें"
                                 value={sub.content || ''}
                                 onChange={(val) =>
                                   handleUpdateSubmenu(mIdx, sIdx, { content: val })

@@ -138,7 +138,7 @@ function buildEmptyQuizForm(defaultItemType = 'quiz') {
   }
 }
 
-export default function QuizManager({ mode = 'quizzes' }) {
+export default function QuizManager({ mode = 'quizzes', onQuizSaved = null, hideCategory = false }) {
   const isPracticeMode = mode === 'practice'
   const isNcertMode = mode === 'ncert'
   const chipMode = isNcertMode ? 'ncert' : 'quiz'
@@ -887,7 +887,7 @@ export default function QuizManager({ mode = 'quizzes' }) {
       return
     }
 
-    if (!quizForm.category || !quizForm.category.trim()) {
+    if (!hideCategory && (!quizForm.category || !quizForm.category.trim())) {
       setSaveFeedback({
         type: 'error',
         text: 'कृपया क्विज़ की श्रेणी (Category) चुनें। श्रेणी चुनना अनिवार्य है।',
@@ -939,7 +939,7 @@ export default function QuizManager({ mode = 'quizzes' }) {
 
     setSaving(true)
     try {
-      const selectedCat = quizForm.category.trim()
+      const selectedCat = (quizForm.category || (hideCategory ? 'ncert' : '')).trim()
       const selectedSubCat = String(quizForm.subCategory || '').trim()
       const cleanTitle = quizForm.title.trim()
       const minOrder = quizzes.reduce(
@@ -1014,6 +1014,16 @@ export default function QuizManager({ mode = 'quizzes' }) {
           title: savedTitle || 'Quiz',
           itemType: targetItemType,
         })
+        if (typeof onQuizSaved === 'function') {
+          const routePrefix = targetItemType === 'practice' ? 'practice' : 'quiz'
+          onQuizSaved({
+            id: finalSavedId,
+            title: savedTitle || 'Quiz',
+            itemType: targetItemType,
+            url: `/${routePrefix}/${finalSavedId}`,
+            questionCount: savedCount,
+          })
+        }
         const nowMs = Date.now()
         const updatedQuizItem = {
           ...(existingQuiz || {}),
@@ -1672,6 +1682,7 @@ export default function QuizManager({ mode = 'quizzes' }) {
               </select>
             </div>
 
+            {!hideCategory ? (
             <div className="cms-field">
               <label htmlFor="quiz-category">Category (Subject) * (अनिवार्य)</label>
               <select
@@ -1712,8 +1723,9 @@ export default function QuizManager({ mode = 'quizzes' }) {
                   )}
               </select>
             </div>
+            ) : null}
 
-            {(() => {
+            {!hideCategory && (() => {
               const formSubChips = getQuizSubChips(quizForm.category, filterChips, chipMode)
               if (!formSubChips.length) return null
               return (

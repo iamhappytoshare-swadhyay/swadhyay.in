@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import {
   BookOpen,
   Calendar,
@@ -9,6 +10,7 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { renderMathInHtml } from '../utils/renderMathHtml.js'
+import { hasDevanagari, translateInteractiveCardToEnglish } from '../utils/translateHtml.js'
 
 const MONTHS_HI = [
   'जनवरी',
@@ -239,7 +241,7 @@ function TableItemsList({ tables }) {
             <div key={tbl.id || tIdx} className="interactive-info-table-block">
               {tbl.title ? <h3 className="interactive-info-table-title">{tbl.title}</h3> : null}
               <div
-                className={`interactive-info-table-scroll interactive-info-pasted-table${themeClass}`}
+                className={`interactive-info-table-scroll interactive-info-pasted-table is-align-${tbl.align || 'left'}${hasCustomWidths ? ' has-custom-col-widths' : ''}${themeClass}`}
                 dangerouslySetInnerHTML={{ __html: renderedTable }}
               />
               {Array.isArray(tbl.buttons) && tbl.buttons.length > 0 ? (
@@ -267,7 +269,7 @@ function TableItemsList({ tables }) {
         return (
           <div key={tbl.id || tIdx} className="interactive-info-table-block">
             {tbl.title ? <h3 className="interactive-info-table-title">{tbl.title}</h3> : null}
-            <div className={`interactive-info-table-scroll${themeClass}`}>
+            <div className={`interactive-info-table-scroll${hasCustomWidths ? ' has-custom-col-widths' : ''}${themeClass}`}>
               <table className={classes} style={hasCustomWidths ? { tableLayout: 'fixed', width: '100%' } : undefined}>
                 {hasCustomWidths ? (
                   <colgroup>
@@ -308,7 +310,46 @@ function TableItemsList({ tables }) {
   )
 }
 
-export default function InteractiveInfoCard({ title = '', card }) {
+export default function InteractiveInfoCard({ title = '', card: rawCard, lang: langProp = '' }) {
+  const [domLang, setDomLang] = useState(() =>
+    typeof document !== 'undefined' ? document.documentElement.lang || 'en' : 'en',
+  )
+  useEffect(() => {
+    if (langProp || typeof document === 'undefined') return undefined
+    const sync = () => setDomLang(document.documentElement.lang || 'en')
+    sync()
+    const obs = new MutationObserver(sync)
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
+    return () => obs.disconnect()
+  }, [langProp])
+
+  const activeLang = (langProp || domLang || 'en').toLowerCase()
+  const isEnglish = activeLang === 'en'
+  const [translatedCard, setTranslatedCard] = useState(null)
+  const [translatingCard, setTranslatingCard] = useState(false)
+
+  useEffect(() => {
+    if (!isEnglish || !rawCard || !rawCard.enabled || !hasDevanagari(JSON.stringify(rawCard))) {
+      setTranslatedCard(null)
+      setTranslatingCard(false)
+      return undefined
+    }
+    let cancelled = false
+    setTranslatingCard(true)
+    translateInteractiveCardToEnglish(rawCard, rawCard.title || title || 'card')
+      .then((res) => {
+        if (!cancelled && res) setTranslatedCard(res)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setTranslatingCard(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isEnglish, rawCard, title])
+
+  const card = isEnglish && translatedCard ? translatedCard : rawCard
   if (!card || !card.enabled) return null
   const dates = Array.isArray(card.dates) ? card.dates : []
   const buttons = Array.isArray(card.buttons) ? card.buttons : []
@@ -386,10 +427,14 @@ export default function InteractiveInfoCard({ title = '', card }) {
             className={`exam-timer-card interactive-info-card is-card-${seg.cardStyle}`}
             aria-label={seg.title || 'Interactive Info'}
           >
-            {(seg.title || seg.badge) && (
+            {(seg.title || seg.badge || (seg.isPrimary && translatingCard)) && (
               <div className="exam-timer-card-head">
                 {seg.title ? <h2 className="interactive-info-title">{seg.title}</h2> : null}
-                {seg.badge ? (
+                {seg.isPrimary && translatingCard ? (
+                  <span className="exam-timer-status-badge is-exam interactive-info-badge">
+                    Loading English...
+                  </span>
+                ) : seg.badge ? (
                   <span className="exam-timer-status-badge is-exam interactive-info-badge">
                     {seg.badge}
                   </span>

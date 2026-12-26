@@ -2432,14 +2432,46 @@ function PageDetailView({
       return toMillis(b.updatedAt || b.createdAt) - toMillis(a.updatedAt || a.createdAt)
     })[0] || null
 
+  const isEnglishLang = t?.locale === 'en' || t?.lang === 'en' || t?.nav?.home === 'Home'
+  const [translatedPage, setTranslatedPage] = useState(null)
+  const [translatingEn, setTranslatingEn] = useState(false)
+
+  useEffect(() => {
+    if (!isEnglishLang || !page) {
+      setTranslatedPage(null)
+      setTranslatingEn(false)
+      return undefined
+    }
+    let cancelled = false
+    setTranslatingEn(true)
+    translatePostToEnglish({
+      id: `page_${page.id || slug}`,
+      title: page.title || '',
+      html: page.content || '',
+    })
+      .then((res) => {
+        if (!cancelled && res) setTranslatedPage(res)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setTranslatingEn(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isEnglishLang, page?.id, page?.title, page?.content, slug])
+
+  const displayPageTitle = isEnglishLang && translatedPage?.title ? translatedPage.title : page?.title || ''
+  const displayPageContent = isEnglishLang && translatedPage?.html !== undefined ? translatedPage.html : page?.content || ''
+
   const renderedHtml = useMemo(
-    () => (page ? renderMathInHtml(page.content || '') : ''),
-    [page],
+    () => (page ? renderMathInHtml(displayPageContent) : ''),
+    [page, displayPageContent],
   )
 
   const pageReader = useArticleReader({
-    title: page?.title || '',
-    html: page?.content || '',
+    title: displayPageTitle,
+    html: displayPageContent,
     contentKey: page?.id || slug,
   })
 
@@ -2523,10 +2555,15 @@ function PageDetailView({
             <header className="article-head" style={{ marginTop: 0 }}>
               <div className="article-head-top-row">
                 <h1 style={{ margin: '0 0 8px', fontSize: 'clamp(1.3rem, 2.3vw, 1.85rem)', flex: 1, minWidth: 0 }}>
-                  {page.title}
+                  {displayPageTitle}
                 </h1>
                 {pageReader.headerActions}
               </div>
+              {translatingEn ? (
+                <div style={{ fontSize: '0.78rem', color: 'var(--accent-text, #3b82f6)', marginBottom: 6, fontWeight: 600 }}>
+                  Loading English Post....
+                </div>
+              ) : null}
             </header>
           ) : null}
           {hasPageHtml ? (

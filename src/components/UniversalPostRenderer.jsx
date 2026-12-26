@@ -499,11 +499,19 @@ function buildAutoResizeScript(frameId) {
     }
 
     // 3. Also scan significant content elements to guarantee nothing is cut off
-    var contentBlocks = body.querySelectorAll('form, table, footer, button, [role="main"], .emrs-card, .kvs-card, .card, main, .kvs-container, .emrs-container');
+    var contentBlocks = body.querySelectorAll('form, table, footer, button, [role="main"], .emrs-card, .kvs-card, .card, main, .kvs-container, .emrs-container, input, select');
     for (var m = 0; m < contentBlocks.length; m++) {
       var cRect = contentBlocks[m].getBoundingClientRect();
       var cBottom = cRect.bottom + scrollY;
       if (cBottom > maxBottom) maxBottom = cBottom;
+    }
+
+    var docScrollH = Math.max(
+      container.scrollHeight || 0,
+      body.scrollHeight || 0
+    );
+    if (docScrollH > maxBottom && docScrollH > (window.innerHeight || 0) + 4) {
+      maxBottom = docScrollH;
     }
 
     if (maxBottom <= 0) {
@@ -547,6 +555,7 @@ function buildAutoResizeScript(frameId) {
       var mo = new MutationObserver(function() {
         wrapTables();
         neutralizeFullHeightWrappers();
+        scheduleDarkContrastFix();
         postHeight();
       });
       mo.observe(document.body, { childList: true, subtree: true });
@@ -555,6 +564,7 @@ function buildAutoResizeScript(frameId) {
     setTimeout(postHeight, 150);
     setTimeout(postHeight, 500);
     setTimeout(postHeight, 1200);
+    setTimeout(postHeight, 2200);
   }
 
   if (document.readyState === 'loading') {
@@ -583,8 +593,158 @@ function buildAutoResizeScript(frameId) {
       var t = ev.data.theme || 'light';
       if (document.documentElement) document.documentElement.setAttribute('data-theme', t);
       if (document.body) document.body.setAttribute('data-theme', t);
+      scheduleDarkContrastFix();
     }
   });
+
+  function parseCssRgb(str) {
+    if (!str || str === 'transparent') return null;
+    var m = str.match(/rgba?\\(\\s*([\\d.]+)\\s*[,\\s]\\s*([\\d.]+)\\s*[,\\s]\\s*([\\d.]+)(?:\\s*[,\\/]\\s*([\\d.]+%?))?\\s*\\)/i);
+    if (m) {
+      var a = 1;
+      if (m[4] !== undefined) {
+        a = m[4].indexOf('%') !== -1 ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+      }
+      return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: a };
+    }
+    var s = str.match(/color\\(\\s*srgb\\s+([\\d.]+)\\s+([\\d.]+)\\s+([\\d.]+)(?:\\s*\\/\\s*([\\d.]+%?))?\\s*\\)/i);
+    if (s) {
+      var sa = 1;
+      if (s[4] !== undefined) {
+        sa = s[4].indexOf('%') !== -1 ? parseFloat(s[4]) / 100 : parseFloat(s[4]);
+      }
+      return {
+        r: Math.round(Number(s[1]) * 255),
+        g: Math.round(Number(s[2]) * 255),
+        b: Math.round(Number(s[3]) * 255),
+        a: sa
+      };
+    }
+    return null;
+  }
+
+  function rgbLum(c) {
+    return (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255;
+  }
+
+  function getEffectiveBgLum(el) {
+    var cur = el;
+    while (cur && cur.nodeType === 1) {
+      var cs = window.getComputedStyle(cur);
+      var bg = parseCssRgb(cs.backgroundColor);
+      if (bg && bg.a > 0.35) return rgbLum(bg);
+      cur = cur.parentElement;
+    }
+    return 0.08;
+  }
+
+  var contrastTimer = null;
+  function scheduleDarkContrastFix() {
+    if (contrastTimer) clearTimeout(contrastTimer);
+    contrastTimer = setTimeout(applyDarkContrastFix, 40);
+  }
+
+  function isLightGradient(bgImg) {
+    if (!bgImg || bgImg === 'none' || bgImg.indexOf('gradient') === -1) return false;
+    var matches = bgImg.match(/rgba?\\(\\s*[\\d.]+\\s*[,\\s]\\s*[\\d.]+\\s*[,\\s]\\s*[\\d.]+(?:\\s*[,\\/]\\s*[\\d.]+%?)?\\s*\\)/gi);
+    if (!matches || matches.length === 0) return false;
+    var lightCount = 0;
+    for (var g = 0; g < matches.length; g++) {
+      var c = parseCssRgb(matches[g]);
+      if (c && rgbLum(c) > 0.72 && (Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b)) < 65) {
+        lightCount++;
+      }
+    }
+    return lightCount === matches.length;
+  }
+
+  function applyDarkContrastFix() {
+    try {
+      if (!document.body) return;
+      var theme = (document.documentElement && document.documentElement.getAttribute('data-theme')) || 'light';
+      var all = document.body.querySelectorAll('*');
+      if (theme !== 'dark') {
+        for (var r = 0; r < all.length; r++) {
+          var rel = all[r];
+          if (!rel.hasAttribute('data-sw-dark-fixed')) continue;
+          var obg = rel.getAttribute('data-sw-orig-bg') || '';
+          var obgi = rel.getAttribute('data-sw-orig-bgi') || '';
+          var ocol = rel.getAttribute('data-sw-orig-col') || '';
+          var obdr = rel.getAttribute('data-sw-orig-bdr') || '';
+          if (obg) rel.style.backgroundColor = obg; else rel.style.removeProperty('background-color');
+          if (obgi) rel.style.backgroundImage = obgi; else rel.style.removeProperty('background-image');
+          if (ocol) rel.style.color = ocol; else rel.style.removeProperty('color');
+          rel.style.removeProperty('-webkit-text-fill-color');
+          if (obdr) rel.style.borderColor = obdr; else rel.style.removeProperty('border-color');
+          rel.removeAttribute('data-sw-dark-fixed');
+        }
+        return;
+      }
+
+      for (var i = 0; i < all.length; i++) {
+        var el = all[i];
+        var tag = el.tagName;
+        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'SVG' || tag === 'PATH' || tag === 'IMG' || tag === 'VIDEO' || tag === 'IFRAME') continue;
+        var cs = window.getComputedStyle(el);
+        var isFormControl = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+
+        if (!el.hasAttribute('data-sw-dark-fixed')) {
+          el.setAttribute('data-sw-orig-bg', el.style.backgroundColor || '');
+          el.setAttribute('data-sw-orig-bgi', el.style.backgroundImage || '');
+          el.setAttribute('data-sw-orig-col', el.style.color || '');
+          el.setAttribute('data-sw-orig-bdr', el.style.borderColor || '');
+        }
+
+        if (isFormControl) {
+          el.style.setProperty('background-color', '#1e293b', 'important');
+          el.style.setProperty('color', '#f8fafc', 'important');
+          el.style.setProperty('-webkit-text-fill-color', '#f8fafc', 'important');
+          el.style.setProperty('border-color', '#475569', 'important');
+          el.style.setProperty('opacity', '1', 'important');
+          el.setAttribute('data-sw-dark-fixed', '1');
+          continue;
+        }
+
+        var bg = parseCssRgb(cs.backgroundColor);
+        if (bg && bg.a > 0.45) {
+          var bgLum = rgbLum(bg);
+          var spread = Math.max(bg.r, bg.g, bg.b) - Math.min(bg.r, bg.g, bg.b);
+          if (bgLum > 0.68 && (spread < 65 || bgLum > 0.82)) {
+            el.style.setProperty('background-color', 'rgba(30, 41, 59, 0.9)', 'important');
+            el.setAttribute('data-sw-dark-fixed', '1');
+            var bdr = parseCssRgb(cs.borderTopColor);
+            if (bdr && bdr.a > 0.2 && rgbLum(bdr) > 0.68) {
+              el.style.setProperty('border-color', 'rgba(148, 163, 184, 0.28)', 'important');
+            }
+          }
+        } else if (isLightGradient(cs.backgroundImage)) {
+          el.style.setProperty('background-image', 'none', 'important');
+          el.style.setProperty('background-color', 'rgba(30, 41, 59, 0.9)', 'important');
+          el.setAttribute('data-sw-dark-fixed', '1');
+        }
+
+        var fg = parseCssRgb(cs.color);
+        if (fg && fg.a > 0.2) {
+          var fgLum = rgbLum(fg);
+          if (fgLum < 0.55) {
+            var effBgLum = getEffectiveBgLum(el);
+            if (effBgLum < 0.58) {
+              var nextFg = tag === 'A' ? '#93c5fd' : (fgLum < 0.3 ? '#f8fafc' : '#e2e8f0');
+              el.style.setProperty('color', nextFg, 'important');
+              el.setAttribute('data-sw-dark-fixed', '1');
+            }
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', scheduleDarkContrastFix);
+  } else {
+    scheduleDarkContrastFix();
+  }
+  window.addEventListener('load', scheduleDarkContrastFix);
 
   function getCaretContext(clientX, clientY) {
     if (typeof clientX !== 'number' || typeof clientY !== 'number') {
@@ -699,6 +859,24 @@ const ANTI_EXPAND_GUARD_STYLE = `<style id="sw-anti-expand-guard">
     min-height: 0 !important;
     height: auto !important;
   }
+  html[data-theme="dark"],
+  html[data-theme="dark"] body {
+    background-color: transparent !important;
+    color: #e8edf5;
+  }
+  html[data-theme="dark"] body input,
+  html[data-theme="dark"] body select,
+  html[data-theme="dark"] body textarea {
+    background-color: #1e293b !important;
+    color: #f8fafc !important;
+    -webkit-text-fill-color: #f8fafc !important;
+    border-color: #475569 !important;
+    opacity: 1 !important;
+  }
+  html[data-theme="dark"] body select option {
+    background-color: #1e293b !important;
+    color: #f8fafc !important;
+  }
 </style>`
 
 const SAFE_STORAGE_SHIM_SCRIPT = `<script>
@@ -811,6 +989,86 @@ function buildSandboxedSrcDoc({ html, customCss, frameId, theme = 'light' }) {
 </html>`
 }
 
+function parseHostCssRgb(str) {
+  if (!str || str === 'transparent') return null
+  const m = str.match(/rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)/i)
+  if (m) {
+    const a = m[4] !== undefined ? (m[4].includes('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4])) : 1
+    return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a }
+  }
+  const s = str.match(/color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)/i)
+  if (s) {
+    const sa = s[4] !== undefined ? (s[4].includes('%') ? parseFloat(s[4]) / 100 : parseFloat(s[4])) : 1
+    return { r: Math.round(Number(s[1]) * 255), g: Math.round(Number(s[2]) * 255), b: Math.round(Number(s[3]) * 255), a: sa }
+  }
+  return null
+}
+
+function hostRgbLum(c) {
+  return (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255
+}
+
+function applyProseDarkContrast(root, theme) {
+  if (!root) return
+  const all = root.querySelectorAll('*')
+  if (theme !== 'dark') {
+    for (const rel of all) {
+      if (!rel.hasAttribute('data-sw-dark-fixed')) continue
+      const obg = rel.getAttribute('data-sw-orig-bg') || ''
+      const ocol = rel.getAttribute('data-sw-orig-col') || ''
+      const obdr = rel.getAttribute('data-sw-orig-bdr') || ''
+      if (obg) rel.style.backgroundColor = obg; else rel.style.removeProperty('background-color')
+      if (ocol) rel.style.color = ocol; else rel.style.removeProperty('color')
+      if (obdr) rel.style.borderColor = obdr; else rel.style.removeProperty('border-color')
+      rel.removeAttribute('data-sw-dark-fixed')
+    }
+    return
+  }
+
+  const getEffBgLum = (el) => {
+    let cur = el
+    while (cur && cur.nodeType === 1) {
+      const bg = parseHostCssRgb(window.getComputedStyle(cur).backgroundColor)
+      if (bg && bg.a > 0.35) return hostRgbLum(bg)
+      cur = cur.parentElement
+    }
+    return 0.08
+  }
+
+  for (const el of all) {
+    const tag = el.tagName
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'SVG' || tag === 'PATH' || tag === 'IMG' || tag === 'VIDEO' || tag === 'IFRAME') continue
+    const cs = window.getComputedStyle(el)
+    if (!el.hasAttribute('data-sw-dark-fixed')) {
+      el.setAttribute('data-sw-orig-bg', el.style.backgroundColor || '')
+      el.setAttribute('data-sw-orig-col', el.style.color || '')
+      el.setAttribute('data-sw-orig-bdr', el.style.borderColor || '')
+    }
+    const bg = parseHostCssRgb(cs.backgroundColor)
+    if (bg && bg.a > 0.45) {
+      const bgLum = hostRgbLum(bg)
+      const spread = Math.max(bg.r, bg.g, bg.b) - Math.min(bg.r, bg.g, bg.b)
+      if (bgLum > 0.68 && (spread < 65 || bgLum > 0.82)) {
+        el.style.setProperty('background-color', 'rgba(30, 41, 59, 0.85)', 'important')
+        el.setAttribute('data-sw-dark-fixed', '1')
+        const bdr = parseHostCssRgb(cs.borderTopColor)
+        if (bdr && bdr.a > 0.2 && hostRgbLum(bdr) > 0.68) {
+          el.style.setProperty('border-color', 'rgba(148, 163, 184, 0.28)', 'important')
+        }
+      }
+    }
+    const fg = parseHostCssRgb(cs.color)
+    if (fg && fg.a > 0.2) {
+      const fgLum = hostRgbLum(fg)
+      if (fgLum < 0.55 && getEffBgLum(el) < 0.58) {
+        const nextFg = tag === 'A' ? '#93c5fd' : (fgLum < 0.3 ? '#f8fafc' : '#e2e8f0')
+        el.style.setProperty('color', nextFg, 'important')
+        el.setAttribute('data-sw-dark-fixed', '1')
+      }
+    }
+  }
+}
+
 export default function UniversalPostRenderer({
   html = '',
   customCss = '',
@@ -823,6 +1081,7 @@ export default function UniversalPostRenderer({
   const reactId = useId()
   const frameId = `sw-frame-${reactId.replace(/[^a-zA-Z0-9_-]/g, '')}`
   const iframeRef = useRef(null)
+  const proseRef = useRef(null)
   const [height, setHeight] = useState(minHeight)
 
   const [activeTheme, setActiveTheme] = useState(() => {
@@ -913,7 +1172,7 @@ export default function UniversalPostRenderer({
       const now = Date.now()
       if (now - lastTime < 350) {
         rapidCount++
-        if (rapidCount > 6) {
+        if (rapidCount > 20) {
           // Circuit breaker: Freeze height to permanently prevent runaway loops across any post
           return
         }
@@ -938,9 +1197,15 @@ export default function UniversalPostRenderer({
     } catch (_) {}
   }
 
+  useEffect(() => {
+    if (useIframe) return
+    applyProseDarkContrast(proseRef.current, activeTheme)
+  }, [useIframe, simpleHtml, activeTheme])
+
   if (!useIframe) {
     return (
       <div
+        ref={proseRef}
         className={`article-prose ${className}`.trim()}
         dangerouslySetInnerHTML={{ __html: simpleHtml }}
       />

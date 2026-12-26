@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
@@ -14,6 +14,7 @@ import {
   Eraser,
   Eye,
   FileCode,
+  FileText,
   Highlighter,
   Image as ImageIcon,
   Italic,
@@ -145,7 +146,7 @@ function stripHtmlText(html) {
     .trim()
 }
 
-export default function RichTextEditor({
+function RichTextEditorInner({
   value,
   onChange,
   placeholder = 'Write your page or article content…',
@@ -1085,6 +1086,83 @@ export default function RichTextEditor({
           Spellcheck: {spellcheck ? 'On' : 'Off'} · Input: {inputLang === 'hi' ? 'Hindi (hi)' : 'EN/HI'}
         </span>
       </div>
+    </div>
+  )
+}
+
+function hasNonEmptyRichContent(val) {
+  const s = String(val || '')
+  return Boolean(s.replace(/<[^>]+>/g, '').trim()) || /<(img|table|iframe|video)\b/i.test(s)
+}
+
+export default function RichTextEditor({
+  collapsible = false,
+  toggleLabel = 'विवरण / पेज सामग्री (Rich Text / HTML)',
+  toggleHint = 'विस्तृत लेख, टेबल, लिंक या HTML सामग्री लिखने के लिए चालू करें',
+  ...props
+}) {
+  const [open, setOpen] = useState(() => hasNonEmptyRichContent(props.value))
+  const userToggledRef = useRef(false)
+
+  useEffect(() => {
+    if (!collapsible || userToggledRef.current) return
+    if (hasNonEmptyRichContent(props.value)) {
+      setOpen(true)
+    }
+  }, [collapsible, props.value])
+
+  if (!collapsible) {
+    return <RichTextEditorInner {...props} />
+  }
+
+  return (
+    <div
+      style={{
+        border: '1.5px solid var(--border, #cbd5e1)',
+        borderRadius: 12,
+        padding: 14,
+        background: open ? 'rgba(59, 130, 246, 0.04)' : 'transparent',
+        marginBottom: 14,
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          flexWrap: 'wrap',
+        }}
+      >
+        <label
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            cursor: 'pointer',
+            fontWeight: 700,
+            fontSize: '0.92rem',
+            margin: 0,
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={open}
+            onChange={(e) => {
+              userToggledRef.current = true
+              setOpen(e.target.checked)
+            }}
+          />
+          <FileText size={16} />
+          <span>{toggleLabel}</span>
+        </label>
+        <span style={{ fontSize: '0.78rem', opacity: 0.75 }}>{toggleHint}</span>
+      </div>
+      {open ? (
+        <div style={{ marginTop: 12 }}>
+          <RichTextEditorInner {...props} />
+        </div>
+      ) : null}
     </div>
   )
 }

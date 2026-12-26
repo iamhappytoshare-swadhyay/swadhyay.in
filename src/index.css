@@ -8097,7 +8097,7 @@ html[data-theme="dark"] .talk-modal-status.is-error {
 }
 
 @media (max-width: 520px) {
-  .exam-countdown-table thead th,
+  .exam-countdown-table thead tr:first-child th,
   .exam-countdown-table tbody td {
     padding: 8px 10px;
     font-size: 0.84rem;
@@ -8795,6 +8795,16 @@ html[data-theme="dark"] .talk-modal-status.is-error {
   background: rgba(15, 23, 42, 0.35);
 }
 
+@media (min-width: 769px) {
+  .interactive-info-table-scroll.has-custom-col-widths table {
+    table-layout: auto !important;
+    width: 100% !important;
+  }
+  .interactive-info-table-scroll.has-custom-col-widths colgroup col {
+    width: auto !important;
+  }
+}
+
 .interactive-info-table {
   width: 100%;
   border-collapse: collapse;
@@ -8817,11 +8827,41 @@ html[data-theme="dark"] .talk-modal-status.is-error {
 .interactive-info-table.is-size-lg { font-size: 0.96rem; }
 
 .interactive-info-table.is-align-left th,
-.interactive-info-table.is-align-left td { text-align: left; }
+.interactive-info-table.is-align-left td,
+.interactive-info-pasted-table.is-align-left th,
+.interactive-info-pasted-table.is-align-left td,
+.interactive-info-pasted-table.is-align-left th *,
+.interactive-info-pasted-table.is-align-left td * { text-align: left !important; }
 .interactive-info-table.is-align-center th,
-.interactive-info-table.is-align-center td { text-align: center; }
+.interactive-info-table.is-align-center td,
+.interactive-info-pasted-table.is-align-center th,
+.interactive-info-pasted-table.is-align-center td,
+.interactive-info-pasted-table.is-align-center th *,
+.interactive-info-pasted-table.is-align-center td * { text-align: center !important; }
 .interactive-info-table.is-align-right th,
-.interactive-info-table.is-align-right td { text-align: right; }
+.interactive-info-table.is-align-right td,
+.interactive-info-pasted-table.is-align-right th,
+.interactive-info-pasted-table.is-align-right td,
+.interactive-info-pasted-table.is-align-right th *,
+.interactive-info-pasted-table.is-align-right td * { text-align: right !important; }
+
+/* Keep top header row center-aligned while body rows follow table alignment (left by default) */
+.interactive-info-table-scroll .interactive-info-table thead tr:first-child th,
+.interactive-info-table-scroll .interactive-info-table thead tr:first-child td,
+.interactive-info-table-scroll.interactive-info-pasted-table thead tr:first-child th,
+.interactive-info-table-scroll.interactive-info-pasted-table thead tr:first-child td,
+.interactive-info-table-scroll.interactive-info-pasted-table tr.is-table-head-row th,
+.interactive-info-table-scroll.interactive-info-pasted-table tr.is-table-head-row td,
+.interactive-info-table-scroll.interactive-info-pasted-table tr.is-table-head-row th *,
+.interactive-info-table-scroll.interactive-info-pasted-table tr.is-table-head-row td *,
+.interactive-info-table-scroll.interactive-info-pasted-table table > tbody:first-child > tr:first-child > th,
+.interactive-info-table-scroll.interactive-info-pasted-table table > tbody:first-child > tr:first-child > td,
+.interactive-info-table-scroll.interactive-info-pasted-table table > tbody:first-child > tr:first-child > th *,
+.interactive-info-table-scroll.interactive-info-pasted-table table > tbody:first-child > tr:first-child > td *,
+.interactive-info-table-scroll.interactive-info-pasted-table table > tr:first-child > th,
+.interactive-info-table-scroll.interactive-info-pasted-table table > tr:first-child > td {
+  text-align: center !important;
+}
 
 .interactive-info-table.is-nowrap th,
 .interactive-info-table.is-nowrap td { white-space: nowrap; }
@@ -8860,12 +8900,12 @@ html[data-theme="dark"] .talk-modal-status.is-error {
   padding: 6px 8px;
   border: 1px solid #94a3b8;
 }
-.interactive-info-pasted-table thead th,
-.interactive-info-pasted-table thead td,
+.interactive-info-pasted-table thead tr:first-child th,
+.interactive-info-pasted-table thead tr:first-child td,
 .interactive-info-pasted-table tr.is-table-head-row th,
 .interactive-info-pasted-table tr.is-table-head-row td,
-.interactive-info-pasted-table tr:first-child th,
-.interactive-info-pasted-table tbody:first-of-type > tr:first-child > td,
+.interactive-info-pasted-table table > tr:first-child th,
+.interactive-info-pasted-table table > tbody:first-child > tr:first-child > td,
 .interactive-info-pasted-table table > tr:first-child > td {
   background: linear-gradient(135deg, #475569 0%, #334155 100%) !important;
   color: #ffffff !important;
@@ -8874,8 +8914,8 @@ html[data-theme="dark"] .talk-modal-status.is-error {
 }
 .interactive-info-pasted-table thead *,
 .interactive-info-pasted-table tr.is-table-head-row *,
-.interactive-info-pasted-table tr:first-child th *,
-.interactive-info-pasted-table tbody:first-of-type > tr:first-child > td *,
+.interactive-info-pasted-table table > tr:first-child th *,
+.interactive-info-pasted-table table > tbody:first-child > tr:first-child > td *,
 .interactive-info-pasted-table table > tr:first-child > td * {
   color: #ffffff !important;
 }
@@ -8929,12 +8969,12 @@ html[data-theme="dark"] .interactive-info-pasted-table [style*="background-color
 .interactive-info-table-scroll.is-table-theme-indigo tbody tr:nth-child(even) {
   background-color: #e0e7ff !important;
 }
-.interactive-info-table-scroll.is-table-theme-indigo thead th,
-.interactive-info-table-scroll.is-table-theme-indigo thead td,
+.interactive-info-table-scroll.is-table-theme-indigo thead tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-indigo thead tr:first-child td,
 .interactive-info-table-scroll.is-table-theme-indigo tr.is-table-head-row th,
 .interactive-info-table-scroll.is-table-theme-indigo tr.is-table-head-row td,
-.interactive-info-table-scroll.is-table-theme-indigo tr:first-child th,
-.interactive-info-table-scroll.is-table-theme-indigo tbody:first-of-type > tr:first-child > td,
+.interactive-info-table-scroll.is-table-theme-indigo table > tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-indigo table > tbody:first-child > tr:first-child > td,
 .interactive-info-table-scroll.is-table-theme-indigo table > tr:first-child > td {
   background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%) !important;
   color: #ffffff !important;
@@ -8954,12 +8994,12 @@ html[data-theme="dark"] .interactive-info-pasted-table [style*="background-color
 .interactive-info-table-scroll.is-table-theme-emerald tbody tr:nth-child(even) {
   background-color: #d1fae5 !important;
 }
-.interactive-info-table-scroll.is-table-theme-emerald thead th,
-.interactive-info-table-scroll.is-table-theme-emerald thead td,
+.interactive-info-table-scroll.is-table-theme-emerald thead tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-emerald thead tr:first-child td,
 .interactive-info-table-scroll.is-table-theme-emerald tr.is-table-head-row th,
 .interactive-info-table-scroll.is-table-theme-emerald tr.is-table-head-row td,
-.interactive-info-table-scroll.is-table-theme-emerald tr:first-child th,
-.interactive-info-table-scroll.is-table-theme-emerald tbody:first-of-type > tr:first-child > td,
+.interactive-info-table-scroll.is-table-theme-emerald table > tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-emerald table > tbody:first-child > tr:first-child > td,
 .interactive-info-table-scroll.is-table-theme-emerald table > tr:first-child > td {
   background: linear-gradient(135deg, #047857 0%, #059669 100%) !important;
   color: #ffffff !important;
@@ -8979,12 +9019,12 @@ html[data-theme="dark"] .interactive-info-pasted-table [style*="background-color
 .interactive-info-table-scroll.is-table-theme-sunset tbody tr:nth-child(even) {
   background-color: #ffe4e6 !important;
 }
-.interactive-info-table-scroll.is-table-theme-sunset thead th,
-.interactive-info-table-scroll.is-table-theme-sunset thead td,
+.interactive-info-table-scroll.is-table-theme-sunset thead tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-sunset thead tr:first-child td,
 .interactive-info-table-scroll.is-table-theme-sunset tr.is-table-head-row th,
 .interactive-info-table-scroll.is-table-theme-sunset tr.is-table-head-row td,
-.interactive-info-table-scroll.is-table-theme-sunset tr:first-child th,
-.interactive-info-table-scroll.is-table-theme-sunset tbody:first-of-type > tr:first-child > td,
+.interactive-info-table-scroll.is-table-theme-sunset table > tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-sunset table > tbody:first-child > tr:first-child > td,
 .interactive-info-table-scroll.is-table-theme-sunset table > tr:first-child > td {
   background: linear-gradient(135deg, #be123c 0%, #ea580c 100%) !important;
   color: #ffffff !important;
@@ -9004,12 +9044,12 @@ html[data-theme="dark"] .interactive-info-pasted-table [style*="background-color
 .interactive-info-table-scroll.is-table-theme-royal tbody tr:nth-child(even) {
   background-color: #dbeafe !important;
 }
-.interactive-info-table-scroll.is-table-theme-royal thead th,
-.interactive-info-table-scroll.is-table-theme-royal thead td,
+.interactive-info-table-scroll.is-table-theme-royal thead tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-royal thead tr:first-child td,
 .interactive-info-table-scroll.is-table-theme-royal tr.is-table-head-row th,
 .interactive-info-table-scroll.is-table-theme-royal tr.is-table-head-row td,
-.interactive-info-table-scroll.is-table-theme-royal tr:first-child th,
-.interactive-info-table-scroll.is-table-theme-royal tbody:first-of-type > tr:first-child > td,
+.interactive-info-table-scroll.is-table-theme-royal table > tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-royal table > tbody:first-child > tr:first-child > td,
 .interactive-info-table-scroll.is-table-theme-royal table > tr:first-child > td {
   background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%) !important;
   color: #ffffff !important;
@@ -9029,12 +9069,12 @@ html[data-theme="dark"] .interactive-info-pasted-table [style*="background-color
 .interactive-info-table-scroll.is-table-theme-ocean tbody tr:nth-child(even) {
   background-color: #cffafe !important;
 }
-.interactive-info-table-scroll.is-table-theme-ocean thead th,
-.interactive-info-table-scroll.is-table-theme-ocean thead td,
+.interactive-info-table-scroll.is-table-theme-ocean thead tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-ocean thead tr:first-child td,
 .interactive-info-table-scroll.is-table-theme-ocean tr.is-table-head-row th,
 .interactive-info-table-scroll.is-table-theme-ocean tr.is-table-head-row td,
-.interactive-info-table-scroll.is-table-theme-ocean tr:first-child th,
-.interactive-info-table-scroll.is-table-theme-ocean tbody:first-of-type > tr:first-child > td,
+.interactive-info-table-scroll.is-table-theme-ocean table > tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-ocean table > tbody:first-child > tr:first-child > td,
 .interactive-info-table-scroll.is-table-theme-ocean table > tr:first-child > td {
   background: linear-gradient(135deg, #0e7490 0%, #0891b2 100%) !important;
   color: #ffffff !important;
@@ -9045,8 +9085,8 @@ html[data-theme="dark"] .interactive-info-pasted-table [style*="background-color
 
 .interactive-info-table-scroll[class*="is-table-theme-"] thead *,
 .interactive-info-table-scroll[class*="is-table-theme-"] tr.is-table-head-row *,
-.interactive-info-table-scroll[class*="is-table-theme-"] tr:first-child th *,
-.interactive-info-table-scroll[class*="is-table-theme-"] tbody:first-of-type > tr:first-child > td *,
+.interactive-info-table-scroll[class*="is-table-theme-"] table > tr:first-child th *,
+.interactive-info-table-scroll[class*="is-table-theme-"] table > tbody:first-child > tr:first-child > td *,
 .interactive-info-table-scroll[class*="is-table-theme-"] table > tr:first-child > td * {
   color: #ffffff !important;
 }
@@ -9061,60 +9101,60 @@ html[data-theme="dark"] .interactive-info-table-scroll[class*="is-table-theme-"]
 
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-indigo { background: rgba(30, 27, 75, 0.85); }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-indigo tbody tr:nth-child(even) { background-color: rgba(67, 56, 202, 0.32) !important; }
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-indigo thead th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-indigo thead td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-indigo thead tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-indigo thead tr:first-child td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-indigo tr.is-table-head-row th,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-indigo tr.is-table-head-row td,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-indigo tr:first-child th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-indigo tbody:first-of-type > tr:first-child > td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-indigo table > tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-indigo table > tbody:first-child > tr:first-child > td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-indigo table > tr:first-child > td {
   background: linear-gradient(135deg, #1e1b4b 0%, #312e81 60%, #3730a3 100%) !important;
   border-bottom: 2px solid #818cf8 !important;
 }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-emerald { background: rgba(6, 78, 59, 0.85); }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-emerald tbody tr:nth-child(even) { background-color: rgba(4, 120, 87, 0.32) !important; }
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-emerald thead th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-emerald thead td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-emerald thead tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-emerald thead tr:first-child td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-emerald tr.is-table-head-row th,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-emerald tr.is-table-head-row td,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-emerald tr:first-child th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-emerald tbody:first-of-type > tr:first-child > td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-emerald table > tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-emerald table > tbody:first-child > tr:first-child > td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-emerald table > tr:first-child > td {
   background: linear-gradient(135deg, #022c22 0%, #064e3b 60%, #065f46 100%) !important;
   border-bottom: 2px solid #34d399 !important;
 }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-sunset { background: rgba(124, 45, 18, 0.85); }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-sunset tbody tr:nth-child(even) { background-color: rgba(190, 18, 60, 0.32) !important; }
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-sunset thead th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-sunset thead td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-sunset thead tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-sunset thead tr:first-child td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-sunset tr.is-table-head-row th,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-sunset tr.is-table-head-row td,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-sunset tr:first-child th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-sunset tbody:first-of-type > tr:first-child > td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-sunset table > tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-sunset table > tbody:first-child > tr:first-child > td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-sunset table > tr:first-child > td {
   background: linear-gradient(135deg, #4c0519 0%, #881337 60%, #9a3412 100%) !important;
   border-bottom: 2px solid #fb7185 !important;
 }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-royal { background: rgba(30, 58, 138, 0.85); }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-royal tbody tr:nth-child(even) { background-color: rgba(29, 78, 216, 0.32) !important; }
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-royal thead th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-royal thead td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-royal thead tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-royal thead tr:first-child td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-royal tr.is-table-head-row th,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-royal tr.is-table-head-row td,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-royal tr:first-child th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-royal tbody:first-of-type > tr:first-child > td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-royal table > tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-royal table > tbody:first-child > tr:first-child > td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-royal table > tr:first-child > td {
   background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #1d4ed8 100%) !important;
   border-bottom: 2px solid #60a5fa !important;
 }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean { background: rgba(22, 78, 99, 0.85); }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean tbody tr:nth-child(even) { background-color: rgba(14, 116, 144, 0.32) !important; }
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean thead th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean thead td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean thead tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean thead tr:first-child td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean tr.is-table-head-row th,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean tr.is-table-head-row td,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean tr:first-child th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean tbody:first-of-type > tr:first-child > td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean table > tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean table > tbody:first-child > tr:first-child > td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean table > tr:first-child > td {
   background: linear-gradient(135deg, #083344 0%, #164e63 60%, #155e75 100%) !important;
   border-bottom: 2px solid #22d3ee !important;
@@ -9131,12 +9171,12 @@ html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean tabl
 .interactive-info-table-scroll.is-table-theme-amber tbody tr:nth-child(even) {
   background-color: #fef3c7 !important;
 }
-.interactive-info-table-scroll.is-table-theme-amber thead th,
-.interactive-info-table-scroll.is-table-theme-amber thead td,
+.interactive-info-table-scroll.is-table-theme-amber thead tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-amber thead tr:first-child td,
 .interactive-info-table-scroll.is-table-theme-amber tr.is-table-head-row th,
 .interactive-info-table-scroll.is-table-theme-amber tr.is-table-head-row td,
-.interactive-info-table-scroll.is-table-theme-amber tr:first-child th,
-.interactive-info-table-scroll.is-table-theme-amber tbody:first-of-type > tr:first-child > td,
+.interactive-info-table-scroll.is-table-theme-amber table > tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-amber table > tbody:first-child > tr:first-child > td,
 .interactive-info-table-scroll.is-table-theme-amber table > tr:first-child > td {
   background: linear-gradient(135deg, #b45309 0%, #d97706 100%) !important;
   color: #ffffff !important;
@@ -9156,12 +9196,12 @@ html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean tabl
 .interactive-info-table-scroll.is-table-theme-rose tbody tr:nth-child(even) {
   background-color: #ffe4e6 !important;
 }
-.interactive-info-table-scroll.is-table-theme-rose thead th,
-.interactive-info-table-scroll.is-table-theme-rose thead td,
+.interactive-info-table-scroll.is-table-theme-rose thead tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-rose thead tr:first-child td,
 .interactive-info-table-scroll.is-table-theme-rose tr.is-table-head-row th,
 .interactive-info-table-scroll.is-table-theme-rose tr.is-table-head-row td,
-.interactive-info-table-scroll.is-table-theme-rose tr:first-child th,
-.interactive-info-table-scroll.is-table-theme-rose tbody:first-of-type > tr:first-child > td,
+.interactive-info-table-scroll.is-table-theme-rose table > tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-rose table > tbody:first-child > tr:first-child > td,
 .interactive-info-table-scroll.is-table-theme-rose table > tr:first-child > td {
   background: linear-gradient(135deg, #be123c 0%, #e11d48 100%) !important;
   color: #ffffff !important;
@@ -9181,12 +9221,12 @@ html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean tabl
 .interactive-info-table-scroll.is-table-theme-purple tbody tr:nth-child(even) {
   background-color: #ede9fe !important;
 }
-.interactive-info-table-scroll.is-table-theme-purple thead th,
-.interactive-info-table-scroll.is-table-theme-purple thead td,
+.interactive-info-table-scroll.is-table-theme-purple thead tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-purple thead tr:first-child td,
 .interactive-info-table-scroll.is-table-theme-purple tr.is-table-head-row th,
 .interactive-info-table-scroll.is-table-theme-purple tr.is-table-head-row td,
-.interactive-info-table-scroll.is-table-theme-purple tr:first-child th,
-.interactive-info-table-scroll.is-table-theme-purple tbody:first-of-type > tr:first-child > td,
+.interactive-info-table-scroll.is-table-theme-purple table > tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-purple table > tbody:first-child > tr:first-child > td,
 .interactive-info-table-scroll.is-table-theme-purple table > tr:first-child > td {
   background: linear-gradient(135deg, #6d28d9 0%, #7c3aed 100%) !important;
   color: #ffffff !important;
@@ -9206,12 +9246,12 @@ html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean tabl
 .interactive-info-table-scroll.is-table-theme-teal tbody tr:nth-child(even) {
   background-color: #ccfbf1 !important;
 }
-.interactive-info-table-scroll.is-table-theme-teal thead th,
-.interactive-info-table-scroll.is-table-theme-teal thead td,
+.interactive-info-table-scroll.is-table-theme-teal thead tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-teal thead tr:first-child td,
 .interactive-info-table-scroll.is-table-theme-teal tr.is-table-head-row th,
 .interactive-info-table-scroll.is-table-theme-teal tr.is-table-head-row td,
-.interactive-info-table-scroll.is-table-theme-teal tr:first-child th,
-.interactive-info-table-scroll.is-table-theme-teal tbody:first-of-type > tr:first-child > td,
+.interactive-info-table-scroll.is-table-theme-teal table > tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-teal table > tbody:first-child > tr:first-child > td,
 .interactive-info-table-scroll.is-table-theme-teal table > tr:first-child > td {
   background: linear-gradient(135deg, #0f766e 0%, #0d9488 100%) !important;
   color: #ffffff !important;
@@ -9231,12 +9271,12 @@ html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean tabl
 .interactive-info-table-scroll.is-table-theme-slate tbody tr:nth-child(even) {
   background-color: #e2e8f0 !important;
 }
-.interactive-info-table-scroll.is-table-theme-slate thead th,
-.interactive-info-table-scroll.is-table-theme-slate thead td,
+.interactive-info-table-scroll.is-table-theme-slate thead tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-slate thead tr:first-child td,
 .interactive-info-table-scroll.is-table-theme-slate tr.is-table-head-row th,
 .interactive-info-table-scroll.is-table-theme-slate tr.is-table-head-row td,
-.interactive-info-table-scroll.is-table-theme-slate tr:first-child th,
-.interactive-info-table-scroll.is-table-theme-slate tbody:first-of-type > tr:first-child > td,
+.interactive-info-table-scroll.is-table-theme-slate table > tr:first-child th,
+.interactive-info-table-scroll.is-table-theme-slate table > tbody:first-child > tr:first-child > td,
 .interactive-info-table-scroll.is-table-theme-slate table > tr:first-child > td {
   background: linear-gradient(135deg, #475569 0%, #64748b 100%) !important;
   color: #ffffff !important;
@@ -9247,60 +9287,60 @@ html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-ocean tabl
 
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-amber { background: rgba(120, 53, 15, 0.78); }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-amber tbody tr:nth-child(even) { background-color: rgba(180, 83, 9, 0.32) !important; }
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-amber thead th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-amber thead td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-amber thead tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-amber thead tr:first-child td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-amber tr.is-table-head-row th,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-amber tr.is-table-head-row td,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-amber tr:first-child th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-amber tbody:first-of-type > tr:first-child > td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-amber table > tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-amber table > tbody:first-child > tr:first-child > td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-amber table > tr:first-child > td {
   background: linear-gradient(135deg, #451a03 0%, #78350f 60%, #92400e 100%) !important;
   border-bottom: 2px solid #fbbf24 !important;
 }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-rose { background: rgba(136, 19, 55, 0.8); }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-rose tbody tr:nth-child(even) { background-color: rgba(190, 18, 60, 0.32) !important; }
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-rose thead th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-rose thead td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-rose thead tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-rose thead tr:first-child td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-rose tr.is-table-head-row th,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-rose tr.is-table-head-row td,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-rose tr:first-child th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-rose tbody:first-of-type > tr:first-child > td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-rose table > tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-rose table > tbody:first-child > tr:first-child > td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-rose table > tr:first-child > td {
   background: linear-gradient(135deg, #4c0519 0%, #881337 60%, #be123c 100%) !important;
   border-bottom: 2px solid #fb7185 !important;
 }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-purple { background: rgba(76, 29, 149, 0.82); }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-purple tbody tr:nth-child(even) { background-color: rgba(109, 40, 217, 0.32) !important; }
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-purple thead th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-purple thead td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-purple thead tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-purple thead tr:first-child td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-purple tr.is-table-head-row th,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-purple tr.is-table-head-row td,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-purple tr:first-child th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-purple tbody:first-of-type > tr:first-child > td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-purple table > tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-purple table > tbody:first-child > tr:first-child > td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-purple table > tr:first-child > td {
   background: linear-gradient(135deg, #2e1065 0%, #4c1d95 60%, #5b21b6 100%) !important;
   border-bottom: 2px solid #a78bfa !important;
 }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-teal { background: rgba(19, 78, 74, 0.82); }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-teal tbody tr:nth-child(even) { background-color: rgba(15, 118, 110, 0.32) !important; }
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-teal thead th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-teal thead td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-teal thead tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-teal thead tr:first-child td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-teal tr.is-table-head-row th,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-teal tr.is-table-head-row td,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-teal tr:first-child th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-teal tbody:first-of-type > tr:first-child > td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-teal table > tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-teal table > tbody:first-child > tr:first-child > td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-teal table > tr:first-child > td {
   background: linear-gradient(135deg, #042f2e 0%, #134e4a 60%, #115e59 100%) !important;
   border-bottom: 2px solid #2dd4bf !important;
 }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-slate { background: rgba(15, 23, 42, 0.88); }
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-slate tbody tr:nth-child(even) { background-color: rgba(51, 65, 85, 0.42) !important; }
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-slate thead th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-slate thead td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-slate thead tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-slate thead tr:first-child td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-slate tr.is-table-head-row th,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-slate tr.is-table-head-row td,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-slate tr:first-child th,
-html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-slate tbody:first-of-type > tr:first-child > td,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-slate table > tr:first-child th,
+html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-slate table > tbody:first-child > tr:first-child > td,
 html[data-theme="dark"] .interactive-info-table-scroll.is-table-theme-slate table > tr:first-child > td {
   background: linear-gradient(135deg, #020617 0%, #0f172a 60%, #1e293b 100%) !important;
   border-bottom: 2px solid #94a3b8 !important;

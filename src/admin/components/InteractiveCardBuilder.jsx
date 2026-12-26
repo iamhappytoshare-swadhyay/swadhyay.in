@@ -1,5 +1,9 @@
-import { useState } from 'react'
-import { ArrowDown, ArrowUp, Calendar, ClipboardPaste, GripVertical, Link2, Minus, Plus, Sparkles, Table2, X } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowDown, ArrowUp, Calendar, ClipboardPaste, FileUp, GripVertical, HelpCircle, Link2, Minus, Plus, Sparkles, Table2, X } from 'lucide-react'
+import { WORKER_API_URL } from '../../config/constants.js'
+import { auth } from '../../firebase.js'
+
+const LazyQuizManager = lazy(() => import('../QuizManager.jsx'))
 
 const THEME_OPTIONS = [
   { value: 'indigo', label: 'इंडिगो-पर्पल (Indigo Glow)' },
@@ -149,7 +153,196 @@ function BreakRowEditor({ item, idx, total, onUpdate, onMove, onDelete, onDragSt
   )
 }
 
-export default function InteractiveCardBuilder({ value, onChange }) {
+function ResizablePastedTablePreview({ rawHtml, colWidths, onChangeHtml, onChangeColWidths }) {
+  const wrapRef = useRef(null)
+  const editableRef = useRef(null)
+  const [handles, setHandles] = useState([])
+  const [activeDragIdx, setActiveDragIdx] = useState(-1)
+  const latestWidthsRef = useRef(colWidths)
+  latestWidthsRef.current = colWidths
+
+  const syncColGroup = useCallback((widths) => {
+    const root = editableRef.current
+    if (!root) return
+    const table = root.querySelector('table')
+    if (!table) return
+    const list = Array.isArray(widths) ? widths.map((w) => String(w || '').trim()) : []
+    const hasAny = list.some(Boolean)
+    table.querySelectorAll('colgroup').forEach((cg) => cg.remove())
+    if (hasAny) {
+      const cg = document.createElement('colgroup')
+      list.forEach((w) => {
+        const col = document.createElement('col')
+        if (w) col.style.width = w
+        cg.appendChild(col)
+      })
+      table.insertBefore(cg, table.firstChild)
+      table.style.tableLayout = 'fixed'
+      table.style.width = '100%'
+    } else {
+      table.style.tableLayout = ''
+    }
+  }, [])
+
+  const measureHandles = useCallback(() => {
+    const wrap = wrapRef.current
+    const root = editableRef.current
+    if (!wrap || !root) return
+    const table = root.querySelector('table')
+    const firstRow = table?.querySelector('tr')
+    if (!table || !firstRow) {
+      setHandles([])
+      return
+    }
+    const cells = Array.from(firstRow.children).filter((c) => c.tagName === 'TH' || c.tagName === 'TD')
+    if (cells.length < 2) {
+      setHandles([])
+      return
+    }
+    const wrapRect = wrap.getBoundingClientRect()
+    const tableRect = table.getBoundingClientRect()
+    const next = []
+    for (let i = 0; i < cells.length; i++) {
+      const rect = cells[i].getBoundingClientRect()
+      next.push({
+        idx: i,
+        left: rect.right - wrapRect.left,
+        top: tableRect.top - wrapRect.top,
+        height: tableRect.height,
+        isLast: i === cells.length - 1,
+      })
+    }
+    setHandles(next)
+  }, [])
+
+  useEffect(() => {
+    const root = editableRef.current
+    if (!root) return
+    if (document.activeElement !== root && root.innerHTML !== (rawHtml || '')) {
+      root.innerHTML = rawHtml || ''
+    }
+    syncColGroup(colWidths)
+    const raf = requestAnimationFrame(measureHandles)
+    return () => cancelAnimationFrame(raf)
+  }, [rawHtml, colWidths, syncColGroup, measureHandles])
+
+  useEffect(() => {
+    const wrap = wrapRef.current
+    if (!wrap || typeof ResizeObserver === 'undefined') return undefined
+    const ro = new ResizeObserver(() => measureHandles())
+    ro.observe(wrap)
+    return () => ro.disconnect()
+  }, [measureHandles])
+
+  const startResize = (e, colIdx) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const root = editableRef.current
+    const table = root?.querySelector('table')
+    const firstRow = table?.querySelector('tr')
+    if (!table || !firstRow) return
+    const cells = Array.from(firstRow.children).filter((c) => c.tagName === 'TH' || c.tagName === 'TD')
+    if (colIdx < 0 || colIdx >= cells.length) return
+
+    const totalW = table.getBoundingClientRect().width || 1
+    const startWidths = cells.map((c) => c.getBoundingClientRect().width)
+    const startX = e.clientX
+    const minPx = Math.max(36, totalW * 0.06)
+    const isLastCol = colIdx === cells.length - 1
+    let latestPcts = latestWidthsRef.current
+
+    setActiveDragIdx(colIdx)
+
+    const onMove = (moveEv) => {
+      const dx = moveEv.clientX - startX
+      let nextPx
+      if (isLastCol) {
+        nextPx = startWidths.map((w, i) => (i === colIdx ? Math.max(minPx, w + dx) : w))
+      } else {
+        const maxGrow = startWidths[colIdx + 1] - minPx
+        const maxShrink = -(startWidths[colIdx] - minPx)
+        const clampedDx = Math.max(maxShrink, Math.min(maxGrow, dx))
+        nextPx = startWidths.map((w, i) => {
+          if (i === colIdx) return w + clampedDx
+          if (i === colIdx + 1) return w - clampedDx
+          return w
+        })
+      }
+      const nextTotalW = nextPx.reduce((a, b) => a + b, 0) || 1
+      latestPcts = nextPx.map((px) => `${Math.round((px / nextTotalW) * 1000) / 10}%`)
+      syncColGroup(latestPcts)
+      measureHandles()
+    }
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      setActiveDragIdx(-1)
+      if (Array.isArray(latestPcts) && latestPcts.length > 0) {
+        onChangeColWidths(latestPcts)
+      }
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <div style={{ fontSize: '0.73rem', opacity: 0.78 }}>
+        💡 कॉलम की चौड़ाई बदलने के लिए कॉलम के बीच की नीली लाइन को पकड़कर बाएँ/दाएँ खींचें
+      </div>
+      <div ref={wrapRef} style={{ position: 'relative' }}>
+        <div
+          ref={editableRef}
+          className="admin-pasted-table-preview"
+          contentEditable
+          suppressContentEditableWarning
+          onInput={(e) => onChangeHtml(e.currentTarget.innerHTML)}
+        />
+        {handles.map((h) => (
+          <div
+            key={h.idx}
+            role="separator"
+            aria-orientation="vertical"
+            title={
+              h.isLast
+                ? `अंतिम कॉलम (${h.idx + 1}) की चौड़ाई बदलें`
+                : `कॉलम ${h.idx + 1} और ${h.idx + 2} के बीच की चौड़ाई बदलें`
+            }
+            onPointerDown={(e) => startResize(e, h.idx)}
+            style={{
+              position: 'absolute',
+              left: `${h.left - 5}px`,
+              top: `${Math.max(0, h.top)}px`,
+              height: `${Math.max(24, h.height)}px`,
+              width: 10,
+              cursor: 'col-resize',
+              zIndex: 5,
+              display: 'flex',
+              justifyContent: 'center',
+              touchAction: 'none',
+            }}
+          >
+            <span
+              style={{
+                width: activeDragIdx === h.idx ? 3 : 2,
+                height: '100%',
+                background: activeDragIdx === h.idx ? '#3b82f6' : 'rgba(59, 130, 246, 0.45)',
+                borderRadius: 2,
+                transition: 'background 0.12s ease',
+              }}
+            />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+export default function InteractiveCardBuilder({ value, onChange, allowPdfUpload = false }) {
   const card = value && typeof value === 'object' ? { ...DEFAULT_CARD, ...value } : { ...DEFAULT_CARD }
   const dates = Array.isArray(card.dates) ? card.dates : []
   const buttons = Array.isArray(card.buttons) ? card.buttons : []
@@ -158,6 +351,58 @@ export default function InteractiveCardBuilder({ value, onChange }) {
   const [dragDateIdx, setDragDateIdx] = useState(null)
   const [dragBtnIdx, setDragBtnIdx] = useState(null)
   const [pasteTableOpen, setPasteTableOpen] = useState(false)
+  const [pdfUploading, setPdfUploading] = useState(false)
+  const [pdfUploadError, setPdfUploadError] = useState('')
+  const [quizModalOpen, setQuizModalOpen] = useState(false)
+  const pdfInputRef = useRef(null)
+
+  const handleD1PdfFilesSelected = async (e) => {
+    const files = Array.from(e.target.files || [])
+    e.target.value = ''
+    if (files.length === 0) return
+    if (!WORKER_API_URL) {
+      setPdfUploadError('Worker API URL कॉन्फ़िगर नहीं है।')
+      return
+    }
+    setPdfUploading(true)
+    setPdfUploadError('')
+    try {
+      const token = await auth?.currentUser?.getIdToken()
+      if (!token) {
+        throw new Error('कृपया एडमिन के रूप में पुनः लॉगिन करें।')
+      }
+      const addedButtons = []
+      for (const file of files) {
+        const fd = new FormData()
+        fd.append('file', file)
+        const res = await fetch(`${WORKER_API_URL}/api/d1/pdf/upload`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: fd,
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok || !data?.ok || !data?.url) {
+          throw new Error(data?.error || `${file.name} अपलोड करने में त्रुटि हुई।`)
+        }
+        addedButtons.push({
+          label: String(data.name || file.name || 'PDF File').replace(/\.pdf$/i, ''),
+          url: data.url,
+          description: `PDF (${Math.max(1, Math.round((data.size || file.size || 0) / 1024))} KB • D1)`,
+          icon: 'download',
+          tone: 'indigo',
+          styleVariant: 'solid',
+          d1FileId: data.id,
+        })
+      }
+      if (addedButtons.length > 0) {
+        update({ buttons: [...buttons, ...addedButtons] })
+      }
+    } catch (err) {
+      setPdfUploadError(err?.message || 'PDF अपलोड विफल रहा।')
+    } finally {
+      setPdfUploading(false)
+    }
+  }
 
   function update(patch) {
     onChange({ ...card, ...patch })
@@ -470,6 +715,15 @@ export default function InteractiveCardBuilder({ value, onChange }) {
                 >
                   <Plus size={13} />
                   <span>बटन जोड़ें</span>
+                </button>
+                <button
+                  type="button"
+                  className="admin-pill-link"
+                  onClick={() => setQuizModalOpen(true)}
+                  title="Quiz / Practice जैसा क्विज बनाकर कार्ड में जोड़ें"
+                >
+                  <HelpCircle size={13} />
+                  <span>क्विज जोड़ें</span>
                 </button>
                 <button
                   type="button"
@@ -882,8 +1136,34 @@ export default function InteractiveCardBuilder({ value, onChange }) {
                 >
                   <ClipboardPaste size={14} /> टेबल पेस्ट करें
                 </button>
+                {allowPdfUpload ? (
+                  <>
+                    <input
+                      ref={pdfInputRef}
+                      type="file"
+                      accept="application/pdf,.pdf"
+                      multiple
+                      style={{ display: 'none' }}
+                      onChange={handleD1PdfFilesSelected}
+                    />
+                    <button
+                      type="button"
+                      className="admin-secondary-btn"
+                      disabled={pdfUploading}
+                      onClick={() => pdfInputRef.current?.click()}
+                      title="PDF फाइल अपलोड करें (Cloudflare D1 स्टोरेज में सेव होगी)"
+                    >
+                      <FileUp size={14} /> {pdfUploading ? 'अपलोड हो रहा है...' : 'अपलोड फाइल'}
+                    </button>
+                  </>
+                ) : null}
               </div>
             </div>
+            {pdfUploadError ? (
+              <div style={{ fontSize: '0.78rem', color: '#ef4444', fontWeight: 600 }}>
+                {pdfUploadError}
+              </div>
+            ) : null}
 
             {pasteTableOpen ? (
               <div
@@ -1203,12 +1483,11 @@ export default function InteractiveCardBuilder({ value, onChange }) {
 
                   {/* Pasted HTML Table OR Editable Grid */}
                   {isHtmlTable ? (
-                    <div
-                      className="admin-pasted-table-preview"
-                      contentEditable
-                      suppressContentEditableWarning
-                      onInput={(e) => updateTable({ rawHtml: e.currentTarget.innerHTML })}
-                      dangerouslySetInnerHTML={{ __html: tbl.rawHtml }}
+                    <ResizablePastedTablePreview
+                      rawHtml={tbl.rawHtml}
+                      colWidths={colWidths}
+                      onChangeHtml={(nextHtml) => updateTable({ rawHtml: nextHtml })}
+                      onChangeColWidths={(nextWidths) => updateTable({ colWidths: nextWidths })}
                     />
                   ) : (
                     <div style={{ overflowX: 'auto' }}>
@@ -1493,6 +1772,88 @@ export default function InteractiveCardBuilder({ value, onChange }) {
                 </div>
               )
             })}
+          </div>
+        </div>
+      ) : null}
+
+      {quizModalOpen ? (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1400,
+            background: 'rgba(2, 6, 23, 0.78)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 14,
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setQuizModalOpen(false)
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 1180,
+              maxHeight: '94vh',
+              overflowY: 'auto',
+              background: 'var(--card-bg, #0f172a)',
+              color: 'var(--text, #f8fafc)',
+              border: '1px solid var(--border, #334155)',
+              borderRadius: 14,
+              padding: 16,
+              boxShadow: '0 24px 60px rgba(0, 0, 0, 0.55)',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                paddingBottom: 10,
+                marginBottom: 12,
+                borderBottom: '1px solid var(--border, #334155)',
+              }}
+            >
+              <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: '1rem' }}>
+                <HelpCircle size={17} /> नया क्विज जोड़ें (Quiz / Practice इंटरफ़ेस)
+              </strong>
+              <button
+                type="button"
+                className="admin-icon-btn"
+                onClick={() => setQuizModalOpen(false)}
+                title="बंद करें"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <Suspense fallback={<div style={{ padding: 24, textAlign: 'center' }}>क्विज इंटरफ़ेस लोड हो रहा है...</div>}>
+              <LazyQuizManager
+                mode={allowPdfUpload ? 'ncert' : 'quizzes'}
+                hideCategory={allowPdfUpload}
+                onQuizSaved={(quizInfo) => {
+                  update({
+                    buttons: [
+                      ...buttons,
+                      {
+                        isBreak: false,
+                        isHeading: false,
+                        label: quizInfo.title || 'Quiz',
+                        url: quizInfo.url,
+                        description: quizInfo.questionCount ? `${quizInfo.questionCount} प्रश्न` : '',
+                        tone: 'emerald',
+                        styleVariant: 'solid',
+                        icon: 'quiz',
+                      },
+                    ],
+                  })
+                  setQuizModalOpen(false)
+                }}
+              />
+            </Suspense>
           </div>
         </div>
       ) : null}

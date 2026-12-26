@@ -853,12 +853,20 @@ export default function PagesNavManager() {
             <InteractiveCardBuilder
               value={form.interactiveCard}
               onChange={(val) => setForm((p) => ({ ...p, interactiveCard: val }))}
+              allowPdfUpload={
+                normalizeMenuPath(form.url || '') === '/ncert' ||
+                String(form.slug || '').trim().toLowerCase() === 'ncert'
+              }
             />
             <PageMenusBuilder
               value={form.pageMenus}
               onChange={(val) => setForm((p) => ({ ...p, pageMenus: val }))}
               defaultMenuId={form.defaultPageMenuId}
               defaultSubmenuId={form.defaultPageSubmenuId}
+              allowPdfUpload={
+                normalizeMenuPath(form.url || '') === '/ncert' ||
+                String(form.slug || '').trim().toLowerCase() === 'ncert'
+              }
               onChangeDefault={({ menuId, submenuId }) =>
                 setForm((p) => ({
                   ...p,
@@ -867,10 +875,10 @@ export default function PagesNavManager() {
                 }))
               }
             />
-            <div style={{ fontSize: '0.9rem', fontWeight: 600, marginBottom: 8 }}>
-              विवरण / पेज सामग्री (Page Content — क्लिक करने पर यही दिखेगा)
-            </div>
             <RichTextEditor
+              collapsible
+              toggleLabel="विवरण / पेज सामग्री (Page Content — Rich Text / HTML)"
+              toggleHint="पेज पर विस्तृत लेख, टेबल, लिंक या नोट्स लिखने के लिए चालू करें"
               value={form.content}
               onChange={(val) => setForm((p) => ({ ...p, content: val }))}
               placeholder="यहाँ मेन्यू पेज का पूरा विवरण, लिंक, टेबल, नोट्स या HTML लिखें..."
@@ -1133,14 +1141,28 @@ export default function PagesNavManager() {
                       </button>
                     </td>
                     <td>
-                      <div className="mnu-row-actions">
+                      <div
+                        className="mnu-row-actions"
+                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 14 }}
+                      >
                         <a
                           href={`/admin/pages?edit=${encodeURIComponent(row.key)}`}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="mnu-icon-btn"
                           title="नए टैब में संपादित करें (फुल पेज)"
-                          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            width: 32,
+                            height: 32,
+                            borderRadius: 8,
+                            border: '1px solid var(--border, #475569)',
+                            background: 'rgba(148, 163, 184, 0.14)',
+                            color: 'inherit',
+                            textDecoration: 'none',
+                          }}
                         >
                           <Edit3 size={15} />
                         </a>
@@ -1149,6 +1171,14 @@ export default function PagesNavManager() {
                           className="mnu-icon-btn mnu-icon-danger"
                           onClick={() => handleDeleteRow(row)}
                           title="हटाएं"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            width: 32,
+                            height: 32,
+                            borderRadius: 8,
+                          }}
                         >
                           <Trash2 size={15} />
                         </button>
