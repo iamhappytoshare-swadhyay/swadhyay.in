@@ -640,8 +640,12 @@ function buildAutoResizeScript(frameId) {
 
   var contrastTimer = null;
   function scheduleDarkContrastFix() {
-    if (contrastTimer) clearTimeout(contrastTimer);
-    contrastTimer = setTimeout(applyDarkContrastFix, 40);
+    if (contrastTimer) cancelAnimationFrame(contrastTimer);
+    if (typeof requestAnimationFrame === 'function') {
+      contrastTimer = requestAnimationFrame(applyDarkContrastFix);
+    } else {
+      applyDarkContrastFix();
+    }
   }
 
   function isLightGradient(bgImg) {
@@ -681,10 +685,12 @@ function buildAutoResizeScript(frameId) {
         return;
       }
 
-      for (var i = 0; i < all.length; i++) {
-        var el = all[i];
+      var allList = [document.body];
+      for (var q = 0; q < all.length; q++) allList.push(all[q]);
+      for (var i = 0; i < allList.length; i++) {
+        var el = allList[i];
         var tag = el.tagName;
-        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'SVG' || tag === 'PATH' || tag === 'IMG' || tag === 'VIDEO' || tag === 'IFRAME') continue;
+        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'SVG' || tag === 'PATH' || tag === 'IMG' || tag === 'VIDEO' || tag === 'IFRAME' || tag === 'CANVAS') continue;
         var cs = window.getComputedStyle(el);
         var isFormControl = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
 
@@ -705,34 +711,37 @@ function buildAutoResizeScript(frameId) {
           continue;
         }
 
+        if (isLightGradient(cs.backgroundImage)) {
+          el.style.setProperty('background-image', 'none', 'important');
+          el.style.setProperty('background-color', el === document.body ? '#141820' : 'rgba(30, 41, 59, 0.9)', 'important');
+          el.setAttribute('data-sw-dark-fixed', '1');
+        }
+
         var bg = parseCssRgb(cs.backgroundColor);
         if (bg && bg.a > 0.45) {
           var bgLum = rgbLum(bg);
           var spread = Math.max(bg.r, bg.g, bg.b) - Math.min(bg.r, bg.g, bg.b);
           if (bgLum > 0.68 && (spread < 65 || bgLum > 0.82)) {
-            el.style.setProperty('background-color', 'rgba(30, 41, 59, 0.9)', 'important');
+            el.style.setProperty('background-color', el === document.body ? '#141820' : 'rgba(30, 41, 59, 0.9)', 'important');
             el.setAttribute('data-sw-dark-fixed', '1');
             var bdr = parseCssRgb(cs.borderTopColor);
             if (bdr && bdr.a > 0.2 && rgbLum(bdr) > 0.68) {
               el.style.setProperty('border-color', 'rgba(148, 163, 184, 0.28)', 'important');
             }
           }
-        } else if (isLightGradient(cs.backgroundImage)) {
-          el.style.setProperty('background-image', 'none', 'important');
-          el.style.setProperty('background-color', 'rgba(30, 41, 59, 0.9)', 'important');
-          el.setAttribute('data-sw-dark-fixed', '1');
         }
 
         var fg = parseCssRgb(cs.color);
         if (fg && fg.a > 0.2) {
           var fgLum = rgbLum(fg);
-          if (fgLum < 0.55) {
-            var effBgLum = getEffectiveBgLum(el);
-            if (effBgLum < 0.58) {
-              var nextFg = tag === 'A' ? '#93c5fd' : (fgLum < 0.3 ? '#f8fafc' : '#e2e8f0');
-              el.style.setProperty('color', nextFg, 'important');
-              el.setAttribute('data-sw-dark-fixed', '1');
-            }
+          var effBgLum = getEffectiveBgLum(el);
+          if (fgLum < 0.55 && effBgLum < 0.58) {
+            var nextFg = tag === 'A' ? '#93c5fd' : (fgLum < 0.3 ? '#f8fafc' : '#e2e8f0');
+            el.style.setProperty('color', nextFg, 'important');
+            el.setAttribute('data-sw-dark-fixed', '1');
+          } else if (fgLum > 0.65 && effBgLum > 0.62) {
+            el.style.setProperty('color', '#0f172a', 'important');
+            el.setAttribute('data-sw-dark-fixed', '1');
           }
         }
       }
@@ -1060,9 +1069,13 @@ function applyProseDarkContrast(root, theme) {
     const fg = parseHostCssRgb(cs.color)
     if (fg && fg.a > 0.2) {
       const fgLum = hostRgbLum(fg)
-      if (fgLum < 0.55 && getEffBgLum(el) < 0.58) {
+      const effBgLum = getEffBgLum(el)
+      if (fgLum < 0.55 && effBgLum < 0.58) {
         const nextFg = tag === 'A' ? '#93c5fd' : (fgLum < 0.3 ? '#f8fafc' : '#e2e8f0')
         el.style.setProperty('color', nextFg, 'important')
+        el.setAttribute('data-sw-dark-fixed', '1')
+      } else if (fgLum > 0.65 && effBgLum > 0.62) {
+        el.style.setProperty('color', '#0f172a', 'important')
         el.setAttribute('data-sw-dark-fixed', '1')
       }
     }
@@ -1083,6 +1096,7 @@ export default function UniversalPostRenderer({
   const iframeRef = useRef(null)
   const proseRef = useRef(null)
   const [height, setHeight] = useState(minHeight)
+  const [frameReady, setFrameReady] = useState(false)
 
   const [activeTheme, setActiveTheme] = useState(() => {
     if (themeProp) return themeProp
@@ -1191,10 +1205,18 @@ export default function UniversalPostRenderer({
     return () => window.removeEventListener('message', handleMessage)
   }, [useIframe, frameId, minHeight])
 
+  useEffect(() => {
+    if (!useIframe) return undefined
+    setFrameReady(false)
+    const fallbackTimer = setTimeout(() => setFrameReady(true), 450)
+    return () => clearTimeout(fallbackTimer)
+  }, [useIframe, srcDoc])
+
   const handleIframeLoad = () => {
     try {
       iframeRef.current?.contentWindow?.postMessage({ type: 'swadhyay-theme-sync', theme: activeTheme }, '*')
     } catch (_) {}
+    setFrameReady(true)
   }
 
   useEffect(() => {
@@ -1219,7 +1241,7 @@ export default function UniversalPostRenderer({
         title={title}
         srcDoc={srcDoc}
         onLoad={handleIframeLoad}
-        sandbox="allow-scripts allow-forms allow-popups allow-modals"
+        sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"
         scrolling="no"
         style={{
           width: '100%',
@@ -1228,6 +1250,8 @@ export default function UniversalPostRenderer({
           display: 'block',
           background: 'transparent',
           overflow: 'hidden',
+          opacity: frameReady ? 1 : 0,
+          transition: 'opacity 0.18s ease',
         }}
       />
     </div>

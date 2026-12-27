@@ -1,4 +1,7 @@
 import { Extension, Mark, Node, mergeAttributes } from '@tiptap/core'
+import { ReactNodeViewRenderer } from '@tiptap/react'
+import { decodeUtf8B64, encodeUtf8B64 } from '../../utils/swCodec.js'
+import { SwContainerCardView, SwHtmlBlockView } from './SwBlockNodeViews.jsx'
 
 export const LineHeight = Extension.create({
   name: 'lineHeight',
@@ -189,5 +192,235 @@ export const JumpBreak = Node.create({
 
   renderHTML() {
     return ['hr', { 'data-jump-break': 'true', class: 'cms-jump-break' }]
+  },
+})
+
+export const TableStyling = Extension.create({
+  name: 'tableStyling',
+
+  addGlobalAttributes() {
+    return [
+      {
+        types: ['table'],
+        attributes: {
+          swTheme: {
+            default: 'royal',
+            parseHTML: (el) => el.getAttribute('data-sw-theme') || 'royal',
+            renderHTML: (attrs) => ({
+              'data-sw-theme': attrs.swTheme || 'royal',
+            }),
+          },
+          swAlign: {
+            default: 'left',
+            parseHTML: (el) => el.getAttribute('data-sw-align') || 'left',
+            renderHTML: (attrs) =>
+              attrs.swAlign && attrs.swAlign !== 'left' ? { 'data-sw-align': attrs.swAlign } : {},
+          },
+          swSize: {
+            default: 'md',
+            parseHTML: (el) => el.getAttribute('data-sw-size') || 'md',
+            renderHTML: (attrs) =>
+              attrs.swSize && attrs.swSize !== 'md' ? { 'data-sw-size': attrs.swSize } : {},
+          },
+          swStriped: {
+            default: true,
+            parseHTML: (el) => el.getAttribute('data-sw-striped') !== 'false',
+            renderHTML: (attrs) =>
+              attrs.swStriped === false ? { 'data-sw-striped': 'false' } : { 'data-sw-striped': 'true' },
+          },
+          swBorder: {
+            default: true,
+            parseHTML: (el) => el.getAttribute('data-sw-border') !== 'false',
+            renderHTML: (attrs) =>
+              attrs.swBorder === false ? { 'data-sw-border': 'false' } : {},
+          },
+          swCompact: {
+            default: false,
+            parseHTML: (el) => el.getAttribute('data-sw-compact') === 'true',
+            renderHTML: (attrs) => (attrs.swCompact ? { 'data-sw-compact': 'true' } : {}),
+          },
+          swWrap: {
+            default: true,
+            parseHTML: (el) => el.getAttribute('data-sw-wrap') !== 'false',
+            renderHTML: (attrs) => (attrs.swWrap === false ? { 'data-sw-wrap': 'false' } : {}),
+          },
+          swHeader: {
+            default: true,
+            parseHTML: (el) => el.getAttribute('data-sw-header') !== 'false',
+            renderHTML: (attrs) => (attrs.swHeader === false ? { 'data-sw-header': 'false' } : {}),
+          },
+        },
+      },
+    ]
+  },
+})
+
+export const ActionButton = Node.create({
+  name: 'actionButton',
+  group: 'inline',
+  inline: true,
+  atom: true,
+
+  addAttributes() {
+    return {
+      label: { default: 'बटन' },
+      url: { default: '#' },
+      tone: { default: 'primary' },
+      shimmer: { default: false },
+      blinkDot: { default: false },
+      liveBadge: { default: false },
+    }
+  },
+
+  parseHTML() {
+    return [
+      {
+        tag: 'a[data-action-button]',
+        getAttrs: (el) => ({
+          label: el.getAttribute('data-label') || el.textContent?.replace(/\bLIVE\b/g, '').trim() || 'बटन',
+          url: el.getAttribute('href') || '#',
+          tone: el.getAttribute('data-tone') || 'primary',
+          shimmer: el.getAttribute('data-shimmer') === 'true',
+          blinkDot: el.getAttribute('data-blink-dot') === 'true',
+          liveBadge: el.getAttribute('data-live-badge') === 'true',
+        }),
+      },
+    ]
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    const label = HTMLAttributes.label || 'बटन'
+    const url = HTMLAttributes.url || '#'
+    const tone = HTMLAttributes.tone || 'primary'
+    const shimmer = Boolean(HTMLAttributes.shimmer)
+    const blinkDot = Boolean(HTMLAttributes.blinkDot)
+    const liveBadge = Boolean(HTMLAttributes.liveBadge)
+    const children = []
+    if (blinkDot) {
+      children.push(['span', { class: 'interactive-btn-live-dot', 'aria-hidden': 'true' }])
+    }
+    children.push(label)
+    if (liveBadge) {
+      children.push(['span', { class: 'interactive-btn-live-pill' }, 'LIVE'])
+    }
+    return [
+      'a',
+      {
+        'data-action-button': 'true',
+        'data-label': label,
+        'data-tone': tone,
+        ...(shimmer ? { 'data-shimmer': 'true' } : {}),
+        ...(blinkDot ? { 'data-blink-dot': 'true' } : {}),
+        ...(liveBadge ? { 'data-live-badge': 'true' } : {}),
+        href: url,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        class: `sw-inline-btn sw-inline-btn--${tone}${shimmer ? ' is-shimmer' : ''}`,
+      },
+      ...children,
+    ]
+  },
+})
+
+export const SwHtmlBlock = Node.create({
+  name: 'swHtmlBlock',
+  group: 'block',
+  atom: true,
+
+  addAttributes() {
+    return {
+      title: { default: '' },
+      theme: { default: 'royal' },
+      rawHtml: { default: '' },
+      shimmer: { default: false },
+      blinkDot: { default: false },
+      liveBadge: { default: false },
+    }
+  },
+
+  parseHTML() {
+    return [
+      {
+        tag: 'div[data-sw-html-block]',
+        getAttrs: (el) => ({
+          title: el.getAttribute('data-title') || '',
+          theme: el.getAttribute('data-theme') || 'royal',
+          rawHtml:
+            decodeUtf8B64(el.getAttribute('data-raw-html-b64')) ||
+            el.getAttribute('data-raw-html') ||
+            '',
+          shimmer: el.getAttribute('data-shimmer') === 'true',
+          blinkDot: el.getAttribute('data-blink-dot') === 'true',
+          liveBadge: el.getAttribute('data-live-badge') === 'true',
+        }),
+      },
+    ]
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return [
+      'div',
+      {
+        'data-sw-html-block': 'true',
+        'data-title': HTMLAttributes.title || '',
+        'data-theme': HTMLAttributes.theme || 'royal',
+        'data-raw-html-b64': encodeUtf8B64(HTMLAttributes.rawHtml || ''),
+        ...(HTMLAttributes.shimmer ? { 'data-shimmer': 'true' } : {}),
+        ...(HTMLAttributes.blinkDot ? { 'data-blink-dot': 'true' } : {}),
+        ...(HTMLAttributes.liveBadge ? { 'data-live-badge': 'true' } : {}),
+        class: `sw-html-block-placeholder sw-card-theme-${HTMLAttributes.theme || 'royal'}`,
+      },
+    ]
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(SwHtmlBlockView)
+  },
+})
+
+export const SwContainerCard = Node.create({
+  name: 'swContainerCard',
+  group: 'block',
+  atom: true,
+
+  addAttributes() {
+    return {
+      title: { default: '' },
+      theme: { default: 'royal' },
+      itemsJson: { default: '[]' },
+    }
+  },
+
+  parseHTML() {
+    return [
+      {
+        tag: 'div[data-sw-container-card]',
+        getAttrs: (el) => ({
+          title: el.getAttribute('data-title') || '',
+          theme: el.getAttribute('data-theme') || 'royal',
+          itemsJson:
+            decodeUtf8B64(el.getAttribute('data-items-b64')) ||
+            el.getAttribute('data-items') ||
+            '[]',
+        }),
+      },
+    ]
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return [
+      'div',
+      {
+        'data-sw-container-card': 'true',
+        'data-title': HTMLAttributes.title || '',
+        'data-theme': HTMLAttributes.theme || 'royal',
+        'data-items-b64': encodeUtf8B64(HTMLAttributes.itemsJson || '[]'),
+        class: `sw-container-card-placeholder sw-card-theme-${HTMLAttributes.theme || 'royal'}`,
+      },
+    ]
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(SwContainerCardView)
   },
 })

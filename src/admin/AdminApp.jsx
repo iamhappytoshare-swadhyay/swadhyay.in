@@ -139,6 +139,7 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
     }
   })
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [pageEditorActive, setPageEditorActive] = useState(false)
   const [navSearch, setNavSearch] = useState('')
   const [avatarFailed, setAvatarFailed] = useState(false)
   const [pendingComments, setPendingComments] = useState([])
@@ -234,7 +235,15 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
     (!currentSection.superAdminOnly || isSuperAdmin)
 
   return (
-    <div className={collapsed ? 'admin-shell is-collapsed' : 'admin-shell'}>
+    <div
+      className={[
+        'admin-shell',
+        collapsed ? 'is-collapsed' : '',
+        pageEditorActive ? 'is-page-editing' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
       <header className="admin-topbar">
         <button
           type="button"
@@ -475,7 +484,7 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
         ) : currentSection.id === 'posts' ? (
           <PostsManager />
         ) : currentSection.id === 'pages' ? (
-          <PagesNavManager initialTab="pages" />
+          <PagesNavManager initialTab="pages" onEditorOpenChange={setPageEditorActive} />
         ) : currentSection.id === 'categories' ? (
           <CategoriesManager />
         ) : currentSection.id === 'comments' ? (
@@ -497,7 +506,7 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
         ) : currentSection.id === 'reports' ? (
           <QuestionReportsManager initialTypeFilter={reportsTypeFilter} />
         ) : currentSection.id === 'navigation' ? (
-          <PagesNavManager initialTab="navigation" />
+          <PagesNavManager initialTab="navigation" onEditorOpenChange={setPageEditorActive} />
         ) : currentSection.id === 'users' ? (
           <UsersManager />
         ) : currentSection.id === 'leaderboard' ? (

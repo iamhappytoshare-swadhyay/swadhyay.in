@@ -201,7 +201,7 @@ export default function App() {
   const initialView = readHash()
   const [theme, setTheme] = useState(() => readStored('swadhyay-theme', ['light', 'dark'], 'light'))
   const [adminTheme, setAdminTheme] = useState(() => readStored('swadhyay-admin-theme', ['light', 'dark'], 'dark'))
-  const [lang, setLang] = useState(() => readStored('swadhyay-lang', ['en', 'hi'], 'en'))
+  const [lang, setLang] = useState(() => readStored('swadhyay-lang', ['en', 'hi'], 'hi'))
   const [view, setView] = useState(initialView)
   const [routeSlug, setRouteSlug] = useState(() => readDynamicSlug())
   const [adminSection, setAdminSection] = useState(() => readAdminSection())
@@ -392,19 +392,6 @@ export default function App() {
   }, [updateCachedPosts, updateCachedPages, updateCachedMenus, updateCachedQuizzes])
 
   useEffect(() => {
-    if (!isAdmin) {
-      try {
-        const lastSyncTs = Number(localStorage.getItem('swadhyay_public_sync_ts') || 0)
-        const hasCachedQuizzes = Boolean(
-          localStorage.getItem('swadhyay_cached_quizzes') &&
-            localStorage.getItem('swadhyay_cached_ncert_quizzes'),
-        )
-        if (lastSyncTs > 0 && hasCachedQuizzes && Date.now() - lastSyncTs < 10000) {
-          setContentLoading(false)
-          return undefined
-        }
-      } catch {}
-    }
     let active = true
     Promise.allSettled([
       listPublishedPosts(),

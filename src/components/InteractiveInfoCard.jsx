@@ -430,11 +430,7 @@ export default function InteractiveInfoCard({ title = '', card: rawCard, lang: l
             {(seg.title || seg.badge || (seg.isPrimary && translatingCard)) && (
               <div className="exam-timer-card-head">
                 {seg.title ? <h2 className="interactive-info-title">{seg.title}</h2> : null}
-                {seg.isPrimary && translatingCard ? (
-                  <span className="exam-timer-status-badge is-exam interactive-info-badge">
-                    Loading English...
-                  </span>
-                ) : seg.badge ? (
+                {seg.badge ? (
                   <span className="exam-timer-status-badge is-exam interactive-info-badge">
                     {seg.badge}
                   </span>

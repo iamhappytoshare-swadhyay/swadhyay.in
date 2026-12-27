@@ -66,28 +66,147 @@ function capitalizeFirstAlpha(str) {
 }
 
 function getCacheKey(id, title, html) {
-  return `swadhyay_tr_en_v3:${String(id || 'post')}:${String(title || '').length}:${String(html || '').length}`
+  return `swadhyay_tr_en_v4:${String(id || 'post')}:${String(title || '').length}:${String(html || '').length}`
+}
+
+async function translateBatchViaGoogleGtx(texts, tl = 'en') {
+  const clean = texts.map((t) => String(t ?? '').replace(/\r?\n+/g, ' ').trim())
+  const joined = clean.join('\n')
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=hi&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(joined)}`
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`GTX failed (${res.status})`)
+  const data = await res.json()
+  if (!Array.isArray(data?.[0])) throw new Error('Invalid GTX response')
+  const combined = data[0].map((seg) => (Array.isArray(seg) ? String(seg[0] || '') : '')).join('')
+  const parts = combined.split(/\r?\n/)
+  if (parts.length !== clean.length) throw new Error('GTX line mismatch')
+  return parts
+}
+
+async function translateSingleViaMyMemory(text, tl = 'en') {
+  const q = String(text ?? '').trim()
+  if (!q) return ''
+  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(q)}&langpair=${encodeURIComponent(`hi|${tl}`)}`
+  const res = await fetch(url)
+  if (!res.ok) throw new Error(`MyMemory failed (${res.status})`)
+  const data = await res.json()
+  const tr = data?.responseData?.translatedText
+  if (!tr || Number(data?.responseStatus) !== 200) {
+    throw new Error('Invalid MyMemory response')
+  }
+  return String(tr)
+}
+
+async function translateViaMyMemory(texts, tl = 'en') {
+  const out = new Array(texts.length)
+  const batches = []
+  let cur = []
+  let curLen = 0
+  for (let i = 0; i < texts.length; i += 1) {
+    const clean = String(texts[i] ?? '').replace(/\r?\n+/g, ' ').trim()
+    if (cur.length > 0 && curLen + clean.length + 1 > 400) {
+      batches.push(cur)
+      cur = []
+      curLen = 0
+    }
+    cur.push({ idx: i, text: clean })
+    curLen += clean.length + 1
+  }
+  if (cur.length > 0) batches.push(cur)
+
+  const concurrency = 4
+  for (let b = 0; b < batches.length; b += concurrency) {
+    const group = batches.slice(b, b + concurrency)
+    await Promise.all(
+      group.map(async (batch) => {
+        if (batch.length === 1) {
+          out[batch[0].idx] = await translateSingleViaMyMemory(batch[0].text, tl)
+          return
+        }
+        const joined = batch.map((x) => x.text).join('\n')
+        try {
+          const translated = await translateSingleViaMyMemory(joined, tl)
+          const parts = translated.split(/\r?\n/)
+          if (parts.length === batch.length) {
+            for (let j = 0; j < batch.length; j += 1) {
+              out[batch[j].idx] = parts[j]
+            }
+            return
+          }
+        } catch {
+          // fall through to per-item
+        }
+        await Promise.all(
+          batch.map(async (item) => {
+            try {
+              out[item.idx] = await translateSingleViaMyMemory(item.text, tl)
+            } catch {
+              out[item.idx] = item.text
+            }
+          }),
+        )
+      }),
+    )
+  }
+  return out
 }
 
 async function requestTranslations(texts, tl = 'en') {
-  if (!WORKER_API_URL || texts.length === 0) return texts
-  const out = []
-  const chunkSize = 250
-  for (let i = 0; i < texts.length; i += chunkSize) {
-    const slice = texts.slice(i, i + chunkSize)
-    const res = await fetch(`${WORKER_API_URL}/api/public/translate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sl: 'hi', tl, texts: slice }),
-    })
-    if (!res.ok) throw new Error(`Translate failed (${res.status})`)
-    const data = await res.json()
-    if (!data?.ok || !Array.isArray(data.translations)) {
-      throw new Error('Invalid translation response')
+  if (texts.length === 0) return texts
+  // Tier 1: Worker API
+  if (WORKER_API_URL) {
+    try {
+      const out = []
+      const chunkSize = 250
+      for (let i = 0; i < texts.length; i += chunkSize) {
+        const slice = texts.slice(i, i + chunkSize)
+        const res = await fetch(`${WORKER_API_URL}/api/public/translate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sl: 'hi', tl, texts: slice }),
+        })
+        if (!res.ok) throw new Error(`Translate failed (${res.status})`)
+        const data = await res.json()
+        if (!data?.ok || !Array.isArray(data.translations)) {
+          throw new Error('Invalid translation response')
+        }
+        out.push(...data.translations)
+      }
+      return out
+    } catch {
+      // Fall through to client-side tiers
     }
-    out.push(...data.translations)
   }
-  return out
+  // Tier 2: Browser Google Translate GTX
+  try {
+    const out = []
+    let cur = []
+    let curLen = 0
+    for (let i = 0; i < texts.length; i += 1) {
+      const s = String(texts[i] ?? '')
+      if (cur.length > 0 && curLen + s.length + 1 > 1200) {
+        out.push(...(await translateBatchViaGoogleGtx(cur, tl)))
+        cur = []
+        curLen = 0
+      }
+      cur.push(s)
+      curLen += s.length + 1
+    }
+    if (cur.length > 0) {
+      out.push(...(await translateBatchViaGoogleGtx(cur, tl)))
+    }
+    return out
+  } catch {
+    // Fall through to MyMemory
+  }
+  // Tier 3: MyMemory public translation API
+  return translateViaMyMemory(texts, tl)
+}
+
+export async function translateTextsToEnglish(texts = [], tl = 'en') {
+  const list = Array.isArray(texts) ? texts.map((t) => String(t ?? '')) : []
+  if (list.length === 0 || !list.some((t) => hasDevanagari(t))) return list
+  return requestTranslations(list, tl)
 }
 
 export async function translatePostToEnglish({ id = '', title = '', html = '' }) {
@@ -170,9 +289,20 @@ export async function translatePostToEnglish({ id = '', title = '', html = '' })
     }
   }
 
+  const isFullDoc = /<html[\s>]/i.test(rawHtml) || /<body[\s>]/i.test(rawHtml)
+  let finalHtml = ''
+  if (isFullDoc) {
+    const doctypeMatch = rawHtml.match(/^\s*<!doctype[^>]*>/i)
+    const prefix = doctypeMatch ? `${doctypeMatch[0].trim()}\n` : ''
+    finalHtml = `${prefix}${doc.documentElement.outerHTML}`
+  } else {
+    const headHtml = doc.head ? doc.head.innerHTML.trim() : ''
+    finalHtml = headHtml ? `${headHtml}\n${doc.body.innerHTML}` : doc.body.innerHTML
+  }
+
   const result = {
     title: finalTitle,
-    html: doc.body.innerHTML,
+    html: finalHtml,
   }
 
   memoryCache.set(cacheKey, result)

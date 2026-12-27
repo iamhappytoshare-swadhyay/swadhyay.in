@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -42,10 +42,14 @@ export default function PageMenusBuilder({
   defaultSubmenuId = '',
   onChangeDefault,
   allowPdfUpload = false,
+  canvasMode = false,
+  onEditorActivate,
 }) {
   const menus = Array.isArray(value) ? value : []
   const [expanded, setExpanded] = useState(menus.length > 0)
   const [openContentKey, setOpenContentKey] = useState('')
+  const [targetMenuIdx, setTargetMenuIdx] = useState(0)
+  const editorRefs = useRef({})
 
   function emit(nextMenus) {
     onChange(nextMenus)
@@ -134,75 +138,169 @@ export default function PageMenusBuilder({
 
   return (
     <div
-      style={{
-        border: '1px solid var(--border, #cbd5e1)',
-        borderRadius: 12,
-        padding: '12px 14px',
-        marginBottom: 14,
-        background: 'var(--surface-2, rgba(148, 163, 184, 0.06))',
-      }}
+      style={
+        canvasMode
+          ? { marginBottom: 12 }
+          : {
+              border: '1px solid var(--border, #cbd5e1)',
+              borderRadius: 12,
+              padding: '12px 14px',
+              marginBottom: 14,
+              background: 'var(--surface-2, rgba(148, 163, 184, 0.06))',
+            }
+      }
     >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 10,
-          flexWrap: 'wrap',
-        }}
-      >
-        <button
-          type="button"
-          onClick={() => setExpanded((prev) => !prev)}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 8,
-            background: 'transparent',
-            border: 'none',
-            padding: 0,
-            color: 'inherit',
-            cursor: 'pointer',
-            fontWeight: 700,
-            fontSize: '0.94rem',
-            textAlign: 'left',
-          }}
-        >
-          {expanded ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
-          <FolderTree size={17} style={{ color: '#3b82f6' }} />
-          <span>पेज मेन्यू एवं सबमेन्यू (Page Top Menu &amp; Submenu Bar)</span>
-          {menus.length > 0 ? (
-            <span
+      {!canvasMode ? (
+        <>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              flexWrap: 'wrap',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setExpanded((prev) => !prev)}
               style={{
-                fontSize: '0.74rem',
-                fontWeight: 600,
-                padding: '2px 8px',
-                borderRadius: 999,
-                background: 'rgba(59, 130, 246, 0.14)',
-                color: '#3b82f6',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                background: 'transparent',
+                border: 'none',
+                padding: 0,
+                color: 'inherit',
+                cursor: 'pointer',
+                fontWeight: 700,
+                fontSize: '0.94rem',
+                textAlign: 'left',
               }}
             >
-              {menus.length} मेन्यू{totalSubmenus > 0 ? ` · ${totalSubmenus} सबमेन्यू` : ''}
-            </span>
-          ) : null}
-        </button>
+              {expanded ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
+              <FolderTree size={17} style={{ color: '#3b82f6' }} />
+              <span>पेज मेन्यू एवं सबमेन्यू (Page Top Menu &amp; Submenu Bar)</span>
+              {menus.length > 0 ? (
+                <span
+                  style={{
+                    fontSize: '0.74rem',
+                    fontWeight: 600,
+                    padding: '2px 8px',
+                    borderRadius: 999,
+                    background: 'rgba(59, 130, 246, 0.14)',
+                    color: '#3b82f6',
+                  }}
+                >
+                  {menus.length} मेन्यू{totalSubmenus > 0 ? ` · ${totalSubmenus} सबमेन्यू` : ''}
+                </span>
+              ) : null}
+            </button>
 
-        <button
-          type="button"
-          className="adm-btn-secondary"
-          onClick={handleAddMenu}
-          style={{ padding: '5px 10px', fontSize: '0.8rem' }}
-        >
-          <Plus size={14} />
-          <span>नया मेन्यू जोड़ें</span>
-        </button>
+            <button
+              type="button"
+              className="adm-btn-secondary"
+              onClick={handleAddMenu}
+              style={{ padding: '5px 10px', fontSize: '0.8rem' }}
+            >
+              <Plus size={14} />
+              <span>नया मेन्यू जोड़ें</span>
+            </button>
+          </div>
+
+          <p style={{ margin: '6px 0 0', fontSize: '0.8rem', opacity: 0.78 }}>
+            यहाँ जो मेन्यू जोड़ेंगे वे इस पेज के <strong>टॉप बार</strong> में दिखेंगे, और उनके सबमेन्यू <strong>मेन्यू बार के ठीक नीचे</strong> दिखेंगे।
+          </p>
+        </>
+      ) : null}
+
+      {/* Stacked Quick Controls: मेन्यू जोड़ें -> सब मेन्यू जोड़ें */}
+      <div style={{ marginTop: canvasMode ? 0 : 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="adm-btn-secondary"
+            onClick={handleAddMenu}
+            style={{ padding: '6px 12px', fontSize: '0.82rem', fontWeight: 600 }}
+          >
+            <Plus size={14} />
+            <span>मेन्यू जोड़ें</span>
+          </button>
+          <span style={{ fontSize: '0.76rem', opacity: 0.72 }}>
+            पेज के टॉप बार में नया मेन्यू टैब जोड़ने के लिए
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="adm-btn-secondary"
+            onClick={() => {
+              setExpanded(true)
+              if (menus.length === 0) {
+                const newMenuId = createId('pm')
+                const newSub = {
+                  id: createId('psm'),
+                  labelEn: '',
+                  labelHi: '',
+                  url: '',
+                  content: '',
+                  interactiveCard: null,
+                  order: 10,
+                }
+                emit([
+                  {
+                    id: newMenuId,
+                    labelEn: '',
+                    labelHi: '',
+                    url: '',
+                    content: '',
+                    interactiveCard: null,
+                    order: 10,
+                    submenus: [newSub],
+                  },
+                ])
+                return
+              }
+              const safeIdx = targetMenuIdx >= 0 && targetMenuIdx < menus.length ? targetMenuIdx : 0
+              handleAddSubmenu(safeIdx)
+            }}
+            style={{ padding: '6px 12px', fontSize: '0.82rem', fontWeight: 600 }}
+          >
+            <Plus size={14} />
+            <span>सब मेन्यू जोड़ें</span>
+          </button>
+          {menus.length > 1 ? (
+            <select
+              value={targetMenuIdx >= 0 && targetMenuIdx < menus.length ? targetMenuIdx : 0}
+              onChange={(e) => setTargetMenuIdx(Number(e.target.value) || 0)}
+              style={{
+                padding: '5px 8px',
+                borderRadius: 7,
+                border: '1px solid var(--border, #cbd5e1)',
+                background: 'var(--input-bg, #ffffff)',
+                color: 'var(--text, #0f172a)',
+                fontSize: '0.78rem',
+              }}
+              title="किस मेन्यू में सबमेन्यू जोड़ना है चुनें"
+            >
+              {menus.map((m, idx) => (
+                <option key={m.id || idx} value={idx}>
+                  {m.labelHi || m.labelEn || `मेन्यू #${idx + 1}`} में जोड़ें
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span style={{ fontSize: '0.76rem', opacity: 0.72 }}>
+              {menus.length === 1
+                ? `"${menus[0].labelHi || menus[0].labelEn || 'मेन्यू #1'}" के नीचे सबमेन्यू जोड़ने के लिए`
+                : 'मेन्यू के अंदर नया सबमेन्यू जोड़ने के लिए'}
+            </span>
+          )}
+        </div>
       </div>
 
-      <p style={{ margin: '6px 0 0', fontSize: '0.8rem', opacity: 0.78 }}>
-        यहाँ जो मेन्यू जोड़ेंगे वे इस पेज के <strong>टॉप बार</strong> में दिखेंगे, और उनके सबमेन्यू <strong>मेन्यू बार के ठीक नीचे</strong> दिखेंगे।
-      </p>
-
-      {expanded ? (
+      {expanded && (!canvasMode || menus.length > 0) ? (
         <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
           {menus.length > 0 && onChangeDefault ? (
             <div
@@ -352,9 +450,20 @@ export default function PageMenusBuilder({
                         type="button"
                         className="mnu-icon-btn"
                         title="विवरण / Content जोड़ें या संपादित करें"
-                        onClick={() =>
-                          setOpenContentKey((prev) => (prev === menuContentKey ? '' : menuContentKey))
-                        }
+                        onClick={() => {
+                          const opening = openContentKey !== menuContentKey
+                          setOpenContentKey(opening ? menuContentKey : '')
+                          if (opening) {
+                            const label = `मेन्यू: ${menu.labelHi || menu.labelEn || `#${mIdx + 1}`}`
+                            setTimeout(() => {
+                              if (editorRefs.current[menuContentKey]) {
+                                onEditorActivate?.(editorRefs.current[menuContentKey], label)
+                              }
+                            }, 0)
+                          } else {
+                            onEditorActivate?.(null, '')
+                          }
+                        }}
                         style={{
                           width: 'auto',
                           padding: '4px 8px',
@@ -471,11 +580,18 @@ export default function PageMenusBuilder({
                         allowPdfUpload={allowPdfUpload}
                       />
                       <RichTextEditor
-                        collapsible
-                        toggleLabel="मेन्यू विवरण सामग्री (Rich Text / HTML)"
-                        toggleHint="मेन्यू पर विस्तृत लेख, टेबल या नोट्स लिखने के लिए चालू करें"
+                        ref={(el) => {
+                          editorRefs.current[menuContentKey] = el
+                        }}
+                        collapsible={false}
                         value={menu.content || ''}
                         onChange={(val) => handleUpdateMenu(mIdx, { content: val })}
+                        onActivate={() =>
+                          onEditorActivate?.(
+                            editorRefs.current[menuContentKey],
+                            `मेन्यू: ${menu.labelHi || menu.labelEn || `#${mIdx + 1}`}`,
+                          )
+                        }
                         placeholder="इस मेन्यू पर क्लिक करने पर दिखने वाली सामग्री यहाँ लिखें..."
                       />
                     </div>
@@ -549,11 +665,20 @@ export default function PageMenusBuilder({
                                 type="button"
                                 className="mnu-icon-btn"
                                 title="सबमेन्यू का विवरण लिखें"
-                                onClick={() =>
-                                  setOpenContentKey((prev) =>
-                                    prev === subContentKey ? '' : subContentKey,
-                                  )
-                                }
+                                onClick={() => {
+                                  const opening = openContentKey !== subContentKey
+                                  setOpenContentKey(opening ? subContentKey : '')
+                                  if (opening) {
+                                    const label = `सबमेन्यू: ${sub.labelHi || sub.labelEn || `#${sIdx + 1}`}`
+                                    setTimeout(() => {
+                                      if (editorRefs.current[subContentKey]) {
+                                        onEditorActivate?.(editorRefs.current[subContentKey], label)
+                                      }
+                                    }, 0)
+                                  } else {
+                                    onEditorActivate?.(null, '')
+                                  }
+                                }}
                                 style={{
                                   width: 'auto',
                                   padding: '3px 7px',
@@ -672,12 +797,19 @@ export default function PageMenusBuilder({
                                 allowPdfUpload={allowPdfUpload}
                               />
                               <RichTextEditor
-                                collapsible
-                                toggleLabel="सबमेन्यू विवरण सामग्री (Rich Text / HTML)"
-                                toggleHint="सबमेन्यू पर विस्तृत लेख, टेबल या नोट्स लिखने के लिए चालू करें"
+                                ref={(el) => {
+                                  editorRefs.current[subContentKey] = el
+                                }}
+                                collapsible={false}
                                 value={sub.content || ''}
                                 onChange={(val) =>
                                   handleUpdateSubmenu(mIdx, sIdx, { content: val })
+                                }
+                                onActivate={() =>
+                                  onEditorActivate?.(
+                                    editorRefs.current[subContentKey],
+                                    `सबमेन्यू: ${sub.labelHi || sub.labelEn || `#${sIdx + 1}`}`,
+                                  )
                                 }
                                 placeholder="इस सबमेन्यू पर क्लिक करने पर दिखने वाली सामग्री यहाँ लिखें..."
                               />

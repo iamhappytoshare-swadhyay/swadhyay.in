@@ -7,6 +7,7 @@ import UniversalPostRenderer from './UniversalPostRenderer.jsx'
 import ExamDatesPage from './ExamDatesPage.jsx'
 import InteractiveInfoCard from './InteractiveInfoCard.jsx'
 import PageMenuBar from './PageMenuBar.jsx'
+import SwHtmlViewerModal from './SwHtmlViewerModal.jsx'
 
 const QuizRunnerModal = lazy(() => import('./QuizRunnerModal.jsx'))
 const QuizLeaderboardModal = lazy(() => import('./QuizLeaderboardModal.jsx'))
@@ -51,6 +52,7 @@ import { isStudentView, navigateToPath } from '../routes.js'
 import { toMillis } from '../utils/slugify.js'
 import { getOrCreateStudentCode, getStoredStudentCode, getStoredStudentName, saveStudentCode, saveStudentName } from '../utils/studentCode.js'
 import { formatExplanationText, renderMathInHtml } from '../utils/renderMathHtml.js'
+import { decodeUtf8B64 } from '../utils/swCodec.js'
 import { translatePostToEnglish } from '../utils/translateHtml.js'
 import { useArticleReader } from '../utils/useArticleReader.jsx'
 import { usePinchZoom } from '../utils/usePinchZoom.js'
@@ -2326,11 +2328,6 @@ function PostDetailView({
           </h1>
           {postReader.headerActions}
         </div>
-        {translatingEn ? (
-          <div style={{ fontSize: '0.78rem', color: 'var(--accent-text, #3b82f6)', marginBottom: 6, fontWeight: 600 }}>
-            Loading English Post....
-          </div>
-        ) : null}
         {(post.showAuthor && post.author) || post.showDate !== false ? (
           <p className="article-meta">
             {post.showAuthor && post.author ? <span>{post.author}</span> : null}
@@ -2435,6 +2432,7 @@ function PageDetailView({
   const isEnglishLang = t?.locale === 'en' || t?.lang === 'en' || t?.nav?.home === 'Home'
   const [translatedPage, setTranslatedPage] = useState(null)
   const [translatingEn, setTranslatingEn] = useState(false)
+  const [activeHtmlPopup, setActiveHtmlPopup] = useState(null)
 
   useEffect(() => {
     if (!isEnglishLang || !page) {
@@ -2559,11 +2557,6 @@ function PageDetailView({
                 </h1>
                 {pageReader.headerActions}
               </div>
-              {translatingEn ? (
-                <div style={{ fontSize: '0.78rem', color: 'var(--accent-text, #3b82f6)', marginBottom: 6, fontWeight: 600 }}>
-                  Loading English Post....
-                </div>
-              ) : null}
             </header>
           ) : null}
           {hasPageHtml ? (
@@ -2571,6 +2564,18 @@ function PageDetailView({
               className="article-prose"
               dangerouslySetInnerHTML={{ __html: renderedHtml }}
               onClick={(e) => {
+                const htmlBtn = e.target.closest('[data-sw-html-toggle]')
+                if (htmlBtn) {
+                  e.preventDefault()
+                  setActiveHtmlPopup({
+                    title: htmlBtn.getAttribute('data-title') || 'HTML',
+                    html:
+                      decodeUtf8B64(htmlBtn.getAttribute('data-raw-html-b64')) ||
+                      htmlBtn.getAttribute('data-raw-html') ||
+                      '',
+                  })
+                  return
+                }
                 const link = e.target.closest('a')
                 if (!link) return
                 const rawHref = link.getAttribute('href') || ''
@@ -2593,6 +2598,7 @@ function PageDetailView({
           post={{ id: `page_${page.id}`, title: page.title, slug: page.slug }}
         />
       ) : null}
+      <SwHtmlViewerModal item={activeHtmlPopup} onClose={() => setActiveHtmlPopup(null)} />
     </>
   )
 }

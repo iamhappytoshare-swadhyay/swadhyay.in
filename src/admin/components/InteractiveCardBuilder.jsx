@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { forwardRef, lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Calendar, ClipboardPaste, FileUp, GripVertical, HelpCircle, Link2, Minus, Plus, Sparkles, Table2, X } from 'lucide-react'
 import { WORKER_API_URL } from '../../config/constants.js'
 import { auth } from '../../firebase.js'
@@ -342,7 +342,10 @@ function ResizablePastedTablePreview({ rawHtml, colWidths, onChangeHtml, onChang
   )
 }
 
-export default function InteractiveCardBuilder({ value, onChange, allowPdfUpload = false }) {
+const InteractiveCardBuilder = forwardRef(function InteractiveCardBuilder(
+  { value, onChange, allowPdfUpload = false, canvasMode = false, onQuizSavedOverride = null },
+  ref,
+) {
   const card = value && typeof value === 'object' ? { ...DEFAULT_CARD, ...value } : { ...DEFAULT_CARD }
   const dates = Array.isArray(card.dates) ? card.dates : []
   const buttons = Array.isArray(card.buttons) ? card.buttons : []
@@ -408,87 +411,190 @@ export default function InteractiveCardBuilder({ value, onChange, allowPdfUpload
     onChange({ ...card, ...patch })
   }
 
+  useImperativeHandle(
+    ref,
+    () => ({
+      addTitle: () => {
+        update({
+          enabled: true,
+          buttons: [...buttons, { isHeading: true, headingType: 'title', label: '' }],
+        })
+      },
+      addSubtitle: () => {
+        update({
+          enabled: true,
+          buttons: [...buttons, { isHeading: true, headingType: 'subtitle', label: '' }],
+        })
+      },
+      addButton: () => {
+        update({
+          enabled: true,
+          buttons: [
+            ...buttons,
+            {
+              isBreak: false,
+              isHeading: false,
+              label: '',
+              url: '',
+              description: '',
+              tone: 'primary',
+              styleVariant: 'solid',
+              icon: 'download',
+            },
+          ],
+        })
+      },
+      openQuizModal: () => {
+        if (!onQuizSavedOverride && !card.enabled) {
+          update({ enabled: true })
+        }
+        setQuizModalOpen(true)
+      },
+      addPageBreak: () => {
+        update({
+          enabled: true,
+          buttons: [...buttons, { isBreak: true, label: '', showLine: true, thickness: 2, gapY: 10 }],
+        })
+      },
+      addTable: () => {
+        update({
+          enabled: true,
+          tables: [
+            ...tables,
+            {
+              id: `tbl_${Date.now().toString(36)}`,
+              mode: 'grid',
+              rawHtml: '',
+              colWidths: ['', ''],
+              title: '',
+              headers: ['विषय / टॉपिक', 'मुख्य बिंदु'],
+              rows: [
+                ['', ''],
+                ['', ''],
+              ],
+              striped: true,
+              bordered: true,
+              compact: false,
+              align: 'left',
+              headerBg: 'indigo',
+              fontSize: 'md',
+              wrapText: true,
+            },
+          ],
+        })
+      },
+      togglePasteTable: () => {
+        if (!card.enabled) {
+          update({ enabled: true })
+        }
+        setPasteTableOpen((prev) => !prev)
+      },
+    }),
+    [card, buttons, tables],
+  )
+
+  const hasAnyCanvasItems =
+    dates.length > 0 || buttons.length > 0 || tables.length > 0 || pasteTableOpen
+
+  if (canvasMode && !hasAnyCanvasItems && !quizModalOpen) {
+    return null
+  }
+
   return (
     <div
-      style={{
-        border: '1.5px solid var(--border, #cbd5e1)',
-        borderRadius: 12,
-        padding: 14,
-        marginBottom: 14,
-        background: 'var(--surface-2, #f8fafc)',
-        color: 'var(--text, #0f172a)',
-      }}
+      style={
+        canvasMode
+          ? {
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+              color: 'var(--text, #0f172a)',
+            }
+          : {
+              border: '1.5px solid var(--border, #cbd5e1)',
+              borderRadius: 12,
+              padding: 14,
+              marginBottom: 14,
+              background: 'var(--surface-2, #f8fafc)',
+              color: 'var(--text, #0f172a)',
+            }
+      }
     >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-        <label
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 8,
-            fontWeight: 700,
-            fontSize: '0.94rem',
-            cursor: 'pointer',
-            margin: 0,
-          }}
-        >
-          <input
-            type="checkbox"
-            checked={Boolean(card.enabled)}
-            onChange={(e) => update({ enabled: e.target.checked })}
-            style={{ width: 'auto' }}
-          />
-          <Sparkles size={16} />
-          <span>इंटरैक्टिव कार्ड मोड (Interactive Exam / Info Card)</span>
-        </label>
-        <span style={{ fontSize: '0.76rem', color: 'var(--text-muted, #64748b)' }}>
-          तिथियाँ, शेष दिन, पेज ब्रेक और रंगीन बटन बॉक्स बनाने के लिए चालू करें
-        </span>
-      </div>
+      {!canvasMode ? (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              fontWeight: 700,
+              fontSize: '0.94rem',
+              cursor: 'pointer',
+              margin: 0,
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={Boolean(card.enabled)}
+              onChange={(e) => update({ enabled: e.target.checked })}
+              style={{ width: 'auto' }}
+            />
+            <Sparkles size={16} />
+            <span>इंटरैक्टिव कार्ड मोड (Interactive Exam / Info Card)</span>
+          </label>
+          <span style={{ fontSize: '0.76rem', color: 'var(--text-muted, #64748b)' }}>
+            तिथियाँ, शेष दिन, पेज ब्रेक और रंगीन बटन बॉक्स बनाने के लिए चालू करें
+          </span>
+        </div>
+      ) : null}
 
-      {card.enabled ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 12 }}>
-          <div className="qz-form-grid">
-            <div className="cms-field">
-              <label>कार्ड शीर्षक (Title — टॉप लेफ्ट में दिखेगा)</label>
-              <input
-                type="text"
-                placeholder="उदा. UPESSC या मुख्य शीर्षक (खाली छोड़ने पर नहीं दिखेगा)"
-                value={card.title || ''}
-                onChange={(e) => update({ title: e.target.value })}
-              />
+      {card.enabled || canvasMode ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: canvasMode ? 0 : 12 }}>
+          {!canvasMode ? (
+            <div className="qz-form-grid">
+              <div className="cms-field">
+                <label>कार्ड शीर्षक (Title — टॉप लेफ्ट में दिखेगा)</label>
+                <input
+                  type="text"
+                  placeholder="उदा. UPESSC या मुख्य शीर्षक (खाली छोड़ने पर नहीं दिखेगा)"
+                  value={card.title || ''}
+                  onChange={(e) => update({ title: e.target.value })}
+                />
+              </div>
+              <div className="cms-field">
+                <label>हाइलाइट बैज (जैसे: UPTET 2.0 2026)</label>
+                <input
+                  type="text"
+                  placeholder="उदा. विज्ञापन संख्या 10/2026"
+                  value={card.badge || ''}
+                  onChange={(e) => update({ badge: e.target.value })}
+                />
+              </div>
+              <div className="cms-field">
+                <label>उपशीर्षक / विज्ञापन विवरण</label>
+                <input
+                  type="text"
+                  placeholder="उदा. विज्ञापन संख्या 10/2026 उ.प्र. शिक्षक पात्रता परीक्षा"
+                  value={card.subtitle || ''}
+                  onChange={(e) => update({ subtitle: e.target.value })}
+                />
+              </div>
+              <div className="cms-field">
+                <label>कार्ड थीम / स्टाइल (Card Style)</label>
+                <select
+                  value={card.cardStyle || 'indigo'}
+                  onChange={(e) => update({ cardStyle: e.target.value })}
+                >
+                  {THEME_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
             </div>
-            <div className="cms-field">
-              <label>हाइलाइट बैज (जैसे: UPTET 2.0 2026)</label>
-              <input
-                type="text"
-                placeholder="उदा. विज्ञापन संख्या 10/2026"
-                value={card.badge || ''}
-                onChange={(e) => update({ badge: e.target.value })}
-              />
-            </div>
-            <div className="cms-field">
-              <label>उपशीर्षक / विज्ञापन विवरण</label>
-              <input
-                type="text"
-                placeholder="उदा. विज्ञापन संख्या 10/2026 उ.प्र. शिक्षक पात्रता परीक्षा"
-                value={card.subtitle || ''}
-                onChange={(e) => update({ subtitle: e.target.value })}
-              />
-            </div>
-            <div className="cms-field">
-              <label>कार्ड थीम / स्टाइल (Card Style)</label>
-              <select
-                value={card.cardStyle || 'indigo'}
-                onChange={(e) => update({ cardStyle: e.target.value })}
-              >
-                {THEME_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
-                ))}
-              </select>
-            </div>
-          </div>
+          ) : null}
 
           {/* Dates list */}
+          {!canvasMode || dates.length > 0 ? (
           <div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
               <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.88rem' }}>
@@ -683,6 +789,7 @@ export default function InteractiveCardBuilder({ value, onChange, allowPdfUpload
               </div>
             )}
           </div>
+          ) : null}
 
           {/* Buttons list */}
           {(() => {
@@ -765,13 +872,16 @@ export default function InteractiveCardBuilder({ value, onChange, allowPdfUpload
             )
 
             return (
+              !canvasMode || buttons.length > 0 ? (
               <div>
+                {!canvasMode ? (
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
                   <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.88rem' }}>
                     <Link2 size={14} /> एक्शन / सिलेबस बटन ({buttons.length})
                   </strong>
                   {renderButtonsToolbar('top')}
                 </div>
+                ) : null}
 
             {buttons.length === 0 ? (
               <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-muted)' }}>
@@ -1069,25 +1179,28 @@ export default function InteractiveCardBuilder({ value, onChange, allowPdfUpload
                 })}
               </div>
             )}
-                {buttons.length > 0 ? (
+                {!canvasMode && buttons.length > 0 ? (
                   <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
                     {renderButtonsToolbar('bottom')}
                   </div>
                 ) : null}
               </div>
+              ) : null
             )
           })()}
 
           {/* Tables Builder */}
+          {!canvasMode || tables.length > 0 || pasteTableOpen ? (
           <div
             style={{
-              borderTop: '1px solid var(--border, #cbd5e1)',
-              paddingTop: 12,
+              borderTop: canvasMode ? 'none' : '1px solid var(--border, #cbd5e1)',
+              paddingTop: canvasMode ? 0 : 12,
               display: 'flex',
               flexDirection: 'column',
               gap: 10,
             }}
           >
+            {!canvasMode ? (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
               <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.88rem' }}>
                 <Table2 size={15} /> टेबल / तालिकाएं ({tables.length})
@@ -1159,6 +1272,7 @@ export default function InteractiveCardBuilder({ value, onChange, allowPdfUpload
                 ) : null}
               </div>
             </div>
+            ) : null}
             {pdfUploadError ? (
               <div style={{ fontSize: '0.78rem', color: '#ef4444', fontWeight: 600 }}>
                 {pdfUploadError}
@@ -1773,6 +1887,7 @@ export default function InteractiveCardBuilder({ value, onChange, allowPdfUpload
               )
             })}
           </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -1835,6 +1950,11 @@ export default function InteractiveCardBuilder({ value, onChange, allowPdfUpload
                 mode={allowPdfUpload ? 'ncert' : 'quizzes'}
                 hideCategory={allowPdfUpload}
                 onQuizSaved={(quizInfo) => {
+                  if (typeof onQuizSavedOverride === 'function') {
+                    onQuizSavedOverride(quizInfo)
+                    setQuizModalOpen(false)
+                    return
+                  }
                   update({
                     buttons: [
                       ...buttons,
@@ -1859,4 +1979,6 @@ export default function InteractiveCardBuilder({ value, onChange, allowPdfUpload
       ) : null}
     </div>
   )
-}
+})
+
+export default InteractiveCardBuilder

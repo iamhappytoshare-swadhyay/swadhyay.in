@@ -3,7 +3,10 @@ import { ChevronDown, ExternalLink, X } from 'lucide-react'
 import { isExternalUrl, normalizeMenuPath } from '../services/menuService.js'
 import { renderMathInHtml } from '../utils/renderMathHtml.js'
 import { slugify } from '../utils/slugify.js'
+import { hasDevanagari, translatePostToEnglish, translateTextsToEnglish } from '../utils/translateHtml.js'
+import { decodeUtf8B64 } from '../utils/swCodec.js'
 import InteractiveInfoCard from './InteractiveInfoCard.jsx'
+import SwHtmlViewerModal from './SwHtmlViewerModal.jsx'
 
 function hasTextContent(html) {
   return Boolean(html && String(html).replace(/<[^>]+>/g, '').trim())
@@ -159,12 +162,87 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
     (activeSubmenu && hasItemContent(activeSubmenu) ? activeSubmenu : null) ||
     (activeMenu && hasItemContent(activeMenu) ? activeMenu : null)
 
+  const [translatedLabels, setTranslatedLabels] = useState({})
+
+  useEffect(() => {
+    if (lang !== 'en' || menus.length === 0) {
+      setTranslatedLabels({})
+      return undefined
+    }
+    const pending = []
+    menus.forEach((m) => {
+      const mRaw = m.labelEn || m.labelHi || ''
+      if (m.id && hasDevanagari(mRaw)) pending.push({ id: m.id, text: mRaw })
+      ;(Array.isArray(m.submenus) ? m.submenus : []).forEach((s) => {
+        const sRaw = s.labelEn || s.labelHi || ''
+        if (s.id && hasDevanagari(sRaw)) pending.push({ id: s.id, text: sRaw })
+      })
+    })
+    if (pending.length === 0) return undefined
+    let cancelled = false
+    translateTextsToEnglish(pending.map((p) => p.text))
+      .then((results) => {
+        if (cancelled || !Array.isArray(results)) return
+        const nextMap = {}
+        pending.forEach((p, idx) => {
+          if (results[idx]) nextMap[p.id] = results[idx]
+        })
+        setTranslatedLabels(nextMap)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [lang, menus])
+
   function getLabel(item) {
     if (!item) return ''
-    return lang === 'hi'
-      ? item.labelHi || item.labelEn || ''
-      : item.labelEn || item.labelHi || ''
+    if (lang === 'hi') {
+      return item.labelHi || item.labelEn || ''
+    }
+    if (item.id && translatedLabels[item.id]) {
+      return translatedLabels[item.id]
+    }
+    return item.labelEn || item.labelHi || ''
   }
+
+  const [translatedMenuItem, setTranslatedMenuItem] = useState(null)
+  const [activeHtmlPopup, setActiveHtmlPopup] = useState(null)
+
+  useEffect(() => {
+    if (lang !== 'en' || !activeContentItem || !hasTextContent(activeContentItem.content)) {
+      setTranslatedMenuItem(null)
+      return undefined
+    }
+    let cancelled = false
+    const rawTitle = activeContentItem.labelEn || activeContentItem.labelHi || ''
+    translatePostToEnglish({
+      id: `page_menu_${page?.id || page?.slug || 'page'}_${activeContentItem.id || 'item'}`,
+      title: rawTitle,
+      html: activeContentItem.content || '',
+    })
+      .then((res) => {
+        if (!cancelled && res) {
+          setTranslatedMenuItem({
+            id: activeContentItem.id,
+            title: res.title || rawTitle,
+            html: res.html || activeContentItem.content || '',
+          })
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [
+    lang,
+    page?.id,
+    page?.slug,
+    activeContentItem?.id,
+    activeContentItem?.content,
+    activeContentItem?.labelHi,
+    activeContentItem?.labelEn,
+  ])
 
   function navigateToUrl(rawUrl) {
     const url = String(rawUrl || '').trim()
@@ -279,7 +357,11 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
           {hasTextContent(activeContentItem.content) ? (
             <section className="panel article-panel page-menu-content-panel">
               <div className="page-menu-content-head">
-                <h2 className="page-menu-content-title">{getLabel(activeContentItem)}</h2>
+                <h2 className="page-menu-content-title">
+                  {lang === 'en' && translatedMenuItem?.id === activeContentItem.id && translatedMenuItem.title
+                    ? translatedMenuItem.title
+                    : getLabel(activeContentItem)}
+                </h2>
                 <div className="page-menu-content-actions">
                   {activeContentItem.url ? (
                     <button
@@ -307,14 +389,32 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
               </div>
               <div
                 className="article-prose"
+                onClick={(e) => {
+                  const htmlBtn = e.target.closest('[data-sw-html-toggle]')
+                  if (htmlBtn) {
+                    e.preventDefault()
+                    setActiveHtmlPopup({
+                      title: htmlBtn.getAttribute('data-title') || 'HTML',
+                      html:
+                        decodeUtf8B64(htmlBtn.getAttribute('data-raw-html-b64')) ||
+                        htmlBtn.getAttribute('data-raw-html') ||
+                        '',
+                    })
+                  }
+                }}
                 dangerouslySetInnerHTML={{
-                  __html: renderMathInHtml(activeContentItem.content || ''),
+                  __html: renderMathInHtml(
+                    lang === 'en' && translatedMenuItem?.id === activeContentItem.id && translatedMenuItem.html
+                      ? translatedMenuItem.html
+                      : activeContentItem.content || '',
+                  ),
                 }}
               />
             </section>
           ) : null}
         </>
       ) : null}
+      <SwHtmlViewerModal item={activeHtmlPopup} onClose={() => setActiveHtmlPopup(null)} />
     </div>
   )
 }

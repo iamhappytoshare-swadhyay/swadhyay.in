@@ -14,6 +14,21 @@
   grid-template-columns: 76px minmax(0, 1fr);
 }
 
+.admin-shell.is-page-editing {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  grid-template-areas: "main";
+}
+
+.admin-shell.is-page-editing .admin-topbar,
+.admin-shell.is-page-editing .admin-sidebar {
+  display: none;
+}
+
+.admin-shell.is-page-editing .admin-main {
+  padding: 8px 12px;
+}
+
 .admin-topbar {
   grid-area: topbar;
   position: sticky;
@@ -1136,16 +1151,31 @@ html[data-theme="dark"] .cms-badge.is-published {
 
 .rte-prosemirror {
   min-height: 360px;
-  padding: 16px;
+  padding: 2px 1px;
   outline: none;
-  line-height: 1.65;
+  line-height: 1.55;
+  text-align: left;
+}
+.rte-prosemirror .column-resize-handle {
+  position: absolute;
+  right: -2px;
+  top: 0;
+  bottom: -2px;
+  width: 4px;
+  background-color: #3b82f6;
+  pointer-events: none;
+  z-index: 20;
+}
+.rte-prosemirror.resize-cursor {
+  cursor: col-resize;
 }
 
 .rte-prosemirror table,
 .article-prose table {
   border-collapse: collapse;
   width: 100%;
-  margin: 12px 0;
+  margin: 2px 0;
+  font-size: 0.94rem;
 }
 
 .rte-prosemirror th,
@@ -1153,7 +1183,7 @@ html[data-theme="dark"] .cms-badge.is-published {
 .article-prose th,
 .article-prose td {
   border: 1px solid var(--border);
-  padding: 8px 10px;
+  padding: 3px 4px;
   text-align: left;
 }
 
@@ -3549,8 +3579,8 @@ html[data-theme="dark"] .seo-serp-title {
   min-height: 440px;
   max-height: 68vh;
   overflow-y: auto;
-  padding: 18px 20px;
-  line-height: 1.7;
+  padding: 2px 1px;
+  line-height: 1.55;
 }
 
 .rte-color-wrap {

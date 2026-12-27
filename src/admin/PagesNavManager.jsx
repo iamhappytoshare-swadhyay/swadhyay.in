@@ -1,24 +1,34 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { adminConfirm } from './adminDialog.jsx'
 import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
   CheckCircle2,
+  ClipboardPaste,
+  Code2,
   Compass,
   Edit3,
   ExternalLink,
   Eye,
   EyeOff,
   FileText,
+  Heading1,
+  Heading2,
+  HelpCircle,
   Layers,
+  Link2,
+  Maximize2,
   Menu as MenuIcon,
+  Minimize2,
+  Minus,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
   Search,
   Send,
+  Table2,
   Trash2,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
@@ -143,7 +153,7 @@ function readUrlEditParam() {
   return { mode: 'list', key: null }
 }
 
-export default function PagesNavManager() {
+export default function PagesNavManager({ onEditorOpenChange }) {
   const { user } = useAuth()
   const [pages, setPages] = useState([])
   const [menuItems, setMenuItems] = useState([])
@@ -151,6 +161,15 @@ export default function PagesNavManager() {
   const [saving, setSaving] = useState(false)
   const [statusMessage, setStatusMessage] = useState('')
   const [statusError, setStatusError] = useState(false)
+  const [focusMode, setFocusMode] = useState(false)
+  const cardBuilderRef = useRef(null)
+  const richEditorRef = useRef(null)
+  const activeEditorRef = useRef(null)
+  const [activeTargetLabel, setActiveTargetLabel] = useState('मुख्य कैनवास')
+
+  function getTargetEditor() {
+    return activeEditorRef.current || richEditorRef.current
+  }
 
   // View filter: 'header' | 'footer' | 'all'
   const [viewFilter, setViewFilter] = useState('header')
@@ -160,6 +179,12 @@ export default function PagesNavManager() {
   const [urlEditor, setUrlEditor] = useState(() => readUrlEditParam())
   const [initializedKey, setInitializedKey] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
+  const isFullEditorOpen = Boolean(modalOpen || urlEditor.mode !== 'list')
+
+  useEffect(() => {
+    onEditorOpenChange?.(isFullEditorOpen)
+    return () => onEditorOpenChange?.(false)
+  }, [isFullEditorOpen, onEditorOpenChange])
   const [editingRow, setEditingRow] = useState(null) // { menuItem, page }
   const [form, setForm] = useState(EMPTY_UNIFIED_FORM)
   const [urlTouched, setUrlTouched] = useState(false)
@@ -603,325 +628,429 @@ export default function PagesNavManager() {
     }
 
     return (
-      <div className="admin-page mnu-page mnu-full-page-editor">
-        {/* Sticky Full-Page Top Bar */}
+      <div className="admin-page mnu-page mnu-full-page-editor" style={{ paddingTop: 4 }}>
+        {/* 3-Column Layout: Left Vertical Controls Grid | Clean Center Canvas | Right Quick Elements Grid */}
         <div
-          className="mnu-top-bar"
           style={{
-            position: 'sticky',
-            top: 0,
-            zIndex: 20,
-            background: 'var(--card-bg, #ffffff)',
-            border: '1px solid var(--border, #cbd5e1)',
-            borderRadius: 12,
-            padding: '12px 16px',
-            marginBottom: 14,
-            boxShadow: '0 6px 20px rgba(15, 23, 42, 0.08)',
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: 12,
+            flexWrap: 'wrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="adm-btn-secondary"
-              disabled={saving}
-              onClick={closeFullPageEditor}
-              title="सभी पेजेस की सूची पर वापस जाएं"
+          {/* Left Side Vertical Controls & Meta Grid (hides in focusMode) */}
+          {!focusMode ? (
+            <aside
+              aria-label="पेज सेटिंग्स और सेव पैनल"
+              style={{
+                width: 235,
+                flex: '0 0 235px',
+                position: 'sticky',
+                top: 10,
+                maxHeight: 'calc(100vh - 20px)',
+                overflowY: 'auto',
+                background: 'var(--card-bg, #ffffff)',
+                border: '1px solid var(--border, #cbd5e1)',
+                borderRadius: 12,
+                padding: 10,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+                boxShadow: '0 6px 18px rgba(15, 23, 42, 0.08)',
+              }}
             >
-              <ArrowLeft size={15} />
-              <span>सभी पेजेस</span>
-            </button>
-            <div>
-              <h1 className="mnu-page-title" style={{ margin: 0, fontSize: '1.15rem' }}>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="adm-btn-secondary"
+                  disabled={saving}
+                  onClick={closeFullPageEditor}
+                  title="सभी पेजेस की सूची पर वापस जाएं"
+                  style={{ flex: 1, padding: '6px 8px', fontSize: '0.76rem', justifyContent: 'center' }}
+                >
+                  <ArrowLeft size={14} />
+                  <span>सभी पेजेस</span>
+                </button>
+                <a
+                  href={livePreviewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="adm-btn-secondary"
+                  style={{ textDecoration: 'none', padding: '6px 9px', fontSize: '0.76rem' }}
+                  title="लाइव पेज देखें"
+                >
+                  <ExternalLink size={14} />
+                  <span>देखें</span>
+                </a>
+              </div>
+
+              <button
+                type="button"
+                className="adm-btn-secondary"
+                disabled={saving}
+                onClick={() => handleSaveUnified('draft')}
+                style={{ width: '100%', padding: '7px 10px', fontSize: '0.8rem', justifyContent: 'center' }}
+              >
+                <Save size={14} />
+                <span>ड्राफ्ट सहेजें</span>
+              </button>
+
+              <button
+                type="button"
+                className="adm-btn-primary"
+                disabled={saving}
+                onClick={() => handleSaveUnified('published')}
+                style={{ width: '100%', padding: '7px 10px', fontSize: '0.8rem', justifyContent: 'center' }}
+              >
+                <Send size={14} />
+                <span>{saving ? 'सेव हो रहा है...' : 'सेव एवं प्रकाशित करें'}</span>
+              </button>
+
+              {statusMessage ? (
+                <div
+                  role="status"
+                  style={{
+                    padding: '7px 9px',
+                    borderRadius: 8,
+                    fontSize: '0.76rem',
+                    fontWeight: 700,
+                    lineHeight: 1.35,
+                    border: `1px solid ${statusError ? '#ef4444' : '#22c55e'}`,
+                    background: statusError ? 'rgba(239, 68, 68, 0.1)' : 'rgba(34, 197, 94, 0.12)',
+                    color: statusError ? '#dc2626' : '#15803d',
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  {statusMessage}
+                </div>
+              ) : null}
+
+              <div
+                style={{
+                  fontSize: '0.74rem',
+                  fontWeight: 700,
+                  padding: '4px 2px',
+                  borderTop: '1px solid var(--border, #cbd5e1)',
+                  borderBottom: '1px solid var(--border, #cbd5e1)',
+                  opacity: 0.85,
+                }}
+              >
                 {editingRow
-                  ? `पेज संपादित करें: ${editingRow.titleHi || editingRow.titleEn}`
-                  : 'नया मेन मेन्यू / नेविगेशन पेज जोड़ें'}
-              </h1>
-              <p className="mnu-page-subtitle" style={{ margin: '2px 0 0', fontSize: '0.8rem' }}>
-                यहाँ किया गया बदलाव सीधे वेबसाइट के संबंधित पेज पर दिखाई देगा।
-              </p>
-            </div>
-          </div>
+                  ? `संपादित: ${editingRow.titleHi || editingRow.titleEn}`
+                  : 'नया पेज'}
+              </div>
 
-          <div className="mnu-top-actions">
-            <a
-              href={livePreviewUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="adm-btn-secondary"
-              style={{ textDecoration: 'none' }}
-            >
-              <ExternalLink size={15} />
-              <span>पेज देखें</span>
-            </a>
-            <button
-              type="button"
-              className="adm-btn-secondary"
-              disabled={saving}
-              onClick={() => handleSaveUnified('draft')}
-            >
-              <Save size={15} />
-              <span>ड्राफ्ट सहेजें</span>
-            </button>
-            <button
-              type="button"
-              className="adm-btn-primary"
-              disabled={saving}
-              onClick={() => handleSaveUnified('published')}
-            >
-              <Send size={15} />
-              <span>{saving ? 'सेव हो रहा है...' : 'सेव एवं प्रकाशित करें'}</span>
-            </button>
-          </div>
-        </div>
-
-        {statusMessage ? (
-          <div
-            style={{
-              marginBottom: 12,
-              padding: '10px 14px',
-              borderRadius: 10,
-              fontSize: '0.86rem',
-              fontWeight: 600,
-              border: `1px solid ${statusError ? '#ef4444' : '#22c55e'}`,
-              background: statusError ? 'rgba(239, 68, 68, 0.1)' : 'rgba(34, 197, 94, 0.12)',
-              color: statusError ? '#f87171' : '#16a34a',
-            }}
-          >
-            {statusMessage}
-          </div>
-        ) : null}
-
-        {/* Top Menu Settings: Left & Right Sections */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-            gap: 14,
-            marginBottom: 16,
-          }}
-        >
-          {/* Left Section: Identity & URL */}
-          <div
-            style={{
-              background: 'var(--card-bg, #ffffff)',
-              border: '1px solid var(--border, #cbd5e1)',
-              borderRadius: 12,
-              padding: 14,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 10,
-            }}
-          >
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
-              <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>मेन्यू का नाम (English) *</span>
-                <input
-                  type="text"
-                  value={form.labelEn}
-                  onChange={(e) => handleTitleEnChange(e.target.value)}
-                  placeholder="जैसे: UPTET, SSC CGL, About Us"
-                  style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
-                />
-              </label>
-
-              <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>मेन्यू का नाम (हिंदी में)</span>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <span style={{ fontSize: '0.73rem', fontWeight: 700 }}>मेन्यू का नाम (हिंदी)</span>
                 <input
                   type="text"
                   value={form.labelHi}
                   onChange={(e) => setForm((p) => ({ ...p, labelHi: e.target.value }))}
-                  placeholder="जैसे: यूपीटेट, इतिहास, हमारे बारे में"
-                  style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
+                  placeholder="जैसे: समसामयिकी"
+                  style={{ padding: '6px 8px', borderRadius: 7, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)', fontSize: '0.8rem' }}
                 />
               </label>
-            </div>
 
-            <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>URL पाथ (यह मेन्यू कहाँ खुलेगा)</span>
-              <input
-                type="text"
-                value={form.url}
-                onChange={(e) => {
-                  setUrlTouched(true)
-                  setForm((p) => ({ ...p, url: e.target.value }))
-                }}
-                placeholder="/page/uptet"
-                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
-              />
-              <div style={{ fontSize: '0.75rem', opacity: 0.78, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <span>
-                  लिंक:{' '}
-                  <code>
-                    {isExternalUrl(form.url)
-                      ? form.url
-                      : `swadhyay.in/#${normalizeMenuPath(form.url || `/page/${slugify(form.labelEn || form.labelHi || 'page', 'page')}`)}`}
-                  </code>
-                </span>
-                <a
-                  href={livePreviewUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{ color: '#60a5fa', textDecoration: 'underline' }}
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <span style={{ fontSize: '0.73rem', fontWeight: 700 }}>मेन्यू का नाम (अंग्रेजी) *</span>
+                <input
+                  type="text"
+                  value={form.labelEn}
+                  onChange={(e) => handleTitleEnChange(e.target.value)}
+                  placeholder="जैसे: Current Aff."
+                  style={{ padding: '6px 8px', borderRadius: 7, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)', fontSize: '0.8rem' }}
+                />
+              </label>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <span style={{ fontSize: '0.73rem', fontWeight: 700 }}>कहाँ दिखाएं</span>
+                <select
+                  value={form.location}
+                  onChange={(e) => setForm((p) => ({ ...p, location: e.target.value, enabled: e.target.value !== 'none' }))}
+                  style={{ padding: '6px 8px', borderRadius: 7, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)', fontSize: '0.78rem' }}
                 >
-                  अभी खोलें ↗
+                  <option value="header">हेडर मेन मेन्यू (Title Bar)</option>
+                  <option value="footer">फुटर मेन्यू (Footer)</option>
+                  <option value="none">मेन्यू से छिपाएं (Hidden)</option>
+                </select>
+              </label>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <span style={{ fontSize: '0.73rem', fontWeight: 700 }}>आइकन</span>
+                <select
+                  value={form.icon}
+                  onChange={(e) => setForm((p) => ({ ...p, icon: e.target.value }))}
+                  style={{ padding: '6px 8px', borderRadius: 7, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)', fontSize: '0.78rem' }}
+                >
+                  {ICON_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <span style={{ fontSize: '0.73rem', fontWeight: 700 }}>यूआरएल (URL)</span>
+                <input
+                  type="text"
+                  value={form.url}
+                  onChange={(e) => {
+                    setUrlTouched(true)
+                    setForm((p) => ({ ...p, url: e.target.value }))
+                  }}
+                  placeholder="/page/current-aff"
+                  style={{ padding: '6px 8px', borderRadius: 7, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)', fontSize: '0.78rem' }}
+                />
+              </label>
+
+              <div style={{ display: 'flex', gap: 6 }}>
+                <label style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <span style={{ fontSize: '0.72rem', fontWeight: 700 }}>स्थिति</span>
+                  <select
+                    value={form.status}
+                    onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
+                    style={{ padding: '6px 6px', borderRadius: 7, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)', fontSize: '0.76rem' }}
+                  >
+                    <option value="published">प्रकाशित</option>
+                    <option value="draft">ड्राफ्ट</option>
+                  </select>
+                </label>
+                <label style={{ width: 64, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <span style={{ fontSize: '0.72rem', fontWeight: 700 }}>क्रम</span>
+                  <input
+                    type="number"
+                    value={form.order}
+                    onChange={(e) => setForm((p) => ({ ...p, order: Number(e.target.value) || 0 }))}
+                    style={{ width: '100%', padding: '6px 6px', borderRadius: 7, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)', fontSize: '0.76rem' }}
+                  />
+                </label>
+              </div>
+
+              <div style={{ fontSize: '0.7rem', opacity: 0.78, wordBreak: 'break-all', lineHeight: 1.35 }}>
+                लिंक:{' '}
+                <a href={livePreviewUrl} target="_blank" rel="noreferrer" style={{ color: '#2563eb', textDecoration: 'underline' }}>
+                  {isExternalUrl(form.url)
+                    ? form.url
+                    : `swadhyay.in/#${normalizeMenuPath(form.url || `/page/${slugify(form.labelEn || form.labelHi || 'page', 'page')}`)}`}
                 </a>
               </div>
-            </label>
-          </div>
 
-          {/* Right Section: Display & Publish Settings */}
-          <div
-            style={{
-              background: 'var(--card-bg, #ffffff)',
-              border: '1px solid var(--border, #cbd5e1)',
-              borderRadius: 12,
-              padding: 14,
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-              gap: 10,
-              alignContent: 'start',
-            }}
-          >
-            <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>कहाँ दिखाएं (Location)</span>
-              <select
-                value={form.location}
-                onChange={(e) => setForm((p) => ({ ...p, location: e.target.value, enabled: e.target.value !== 'none' }))}
-                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
+              {BUILTIN_ROUTES.has(normalizeMenuPath(form.url || '')) ? (
+                <div
+                  style={{
+                    padding: '6px 8px',
+                    borderRadius: 7,
+                    background: 'rgba(59, 130, 246, 0.1)',
+                    border: '1px solid rgba(59, 130, 246, 0.3)',
+                    fontSize: '0.72rem',
+                    lineHeight: 1.35,
+                  }}
+                >
+                  बिल्ट-इन सेक्शन ({form.url})
+                </div>
+              ) : null}
+            </aside>
+          ) : null}
+
+          {/* Center Main Window (Top & Bottom Completely Clean) */}
+          {!isExternalUrl(form.url) ? (
+            <div style={{ flex: '1 1 560px', minWidth: 0 }}>
+              {/* मेन्यू जोड़ें एवं सब मेन्यू जोड़ें (slides up in focusMode) */}
+              <div
+                style={{
+                  maxHeight: focusMode ? 0 : 1600,
+                  opacity: focusMode ? 0 : 1,
+                  transform: focusMode ? 'translateY(-10px)' : 'translateY(0)',
+                  overflow: 'hidden',
+                  pointerEvents: focusMode ? 'none' : 'auto',
+                  transition: 'max-height 0.28s ease, opacity 0.22s ease, transform 0.25s ease',
+                }}
               >
-                <option value="header">हेडर मेन मेन्यू (Title Bar)</option>
-                <option value="footer">फुटर मेन्यू (Footer)</option>
-                <option value="none">मेन्यू से छिपाएं (Hidden)</option>
-              </select>
-            </label>
+                <PageMenusBuilder
+                  canvasMode
+                  value={form.pageMenus}
+                  onChange={(val) => setForm((p) => ({ ...p, pageMenus: val }))}
+                  defaultMenuId={form.defaultPageMenuId}
+                  defaultSubmenuId={form.defaultPageSubmenuId}
+                  allowPdfUpload={
+                    normalizeMenuPath(form.url || '') === '/ncert' ||
+                    String(form.slug || '').trim().toLowerCase() === 'ncert'
+                  }
+                  onEditorActivate={(editorHandle, label) => {
+                    activeEditorRef.current = editorHandle || null
+                    setActiveTargetLabel(label || 'मुख्य कैनवास')
+                  }}
+                  onChangeDefault={({ menuId, submenuId }) =>
+                    setForm((p) => ({
+                      ...p,
+                      defaultPageMenuId: menuId || '',
+                      defaultPageSubmenuId: submenuId || '',
+                    }))
+                  }
+                />
+              </div>
 
-            <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>स्थिति (Status)</span>
-              <select
-                value={form.status}
-                onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
-                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
-              >
-                <option value="published">प्रकाशित (Published)</option>
-                <option value="draft">ड्राफ्ट (Draft)</option>
-              </select>
-            </label>
+              {/* मुख्य एम.एस. वर्ड जैसा टेक्स्ट कैनवास + इंटरैक्टिव एलिमेंट्स */}
+              <div style={{ marginBottom: 14 }}>
+                <RichTextEditor
+                  ref={richEditorRef}
+                  collapsible={false}
+                  value={form.content}
+                  onChange={(val) => setForm((p) => ({ ...p, content: val }))}
+                  onActivate={() => {
+                    activeEditorRef.current = richEditorRef.current
+                    setActiveTargetLabel('मुख्य कैनवास')
+                  }}
+                  placeholder="यहाँ एम.एस. वर्ड की तरह कहीं भी कुछ भी टाइप करें..."
+                />
+              </div>
 
-            <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>आइकन (Optional)</span>
-              <select
-                value={form.icon}
-                onChange={(e) => setForm((p) => ({ ...p, icon: e.target.value }))}
-                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
-              >
-                {ICON_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
-                ))}
-              </select>
-            </label>
-
-            <label className="mnu-field" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>क्रम (Order)</span>
-              <input
-                type="number"
-                value={form.order}
-                onChange={(e) => setForm((p) => ({ ...p, order: Number(e.target.value) || 0 }))}
-                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)' }}
+              <InteractiveCardBuilder
+                ref={cardBuilderRef}
+                canvasMode
+                value={form.interactiveCard}
+                onChange={(val) => setForm((p) => ({ ...p, interactiveCard: val }))}
+                onQuizSavedOverride={(quizInfo) => {
+                  const label = quizInfo.questionCount
+                    ? `${quizInfo.title || 'Quiz'} (${quizInfo.questionCount} प्रश्न)`
+                    : quizInfo.title || 'Quiz'
+                  getTargetEditor()?.insertButton({
+                    label,
+                    url: quizInfo.url || '#',
+                    tone: 'emerald',
+                  })
+                }}
+                allowPdfUpload={
+                  normalizeMenuPath(form.url || '') === '/ncert' ||
+                  String(form.slug || '').trim().toLowerCase() === 'ncert'
+                }
               />
-            </label>
-          </div>
-        </div>
+            </div>
+          ) : (
+            <div style={{ flex: '1 1 560px', minWidth: 0, padding: 24, borderRadius: 12, border: '1px dashed var(--border, #cbd5e1)', textAlign: 'center', opacity: 0.78 }}>
+              यह एक बाहरी यूआरएल (External Link) है। बाएँ पैनल से इसका नाम, आइकन व यूआरएल बदलकर सेव करें।
+            </div>
+          )}
 
-        {BUILTIN_ROUTES.has(normalizeMenuPath(form.url || '')) ? (
-          <div
-            style={{
-              padding: '8px 12px',
-              borderRadius: 8,
-              background: 'rgba(59, 130, 246, 0.12)',
-              border: '1px solid rgba(59, 130, 246, 0.35)',
-              fontSize: '0.84rem',
-              marginBottom: 14,
-            }}
-          >
-            नोट: यह एक बिल्ट-इन सेक्शन ({form.url}) है। आप यहाँ से इसका नाम, क्रम और दृश्यता बदल सकते हैं, तथा नीचे दिया गया विवरण भी इस सेक्शन पर दिखाई देगा।
-          </div>
-        ) : null}
-
-        {/* Full-Width Interactive Card, Page Top Menu & Submenu, and Rich Text Content */}
-        {!isExternalUrl(form.url) ? (
-          <div style={{ marginBottom: 16 }}>
-            <InteractiveCardBuilder
-              value={form.interactiveCard}
-              onChange={(val) => setForm((p) => ({ ...p, interactiveCard: val }))}
-              allowPdfUpload={
-                normalizeMenuPath(form.url || '') === '/ncert' ||
-                String(form.slug || '').trim().toLowerCase() === 'ncert'
-              }
-            />
-            <PageMenusBuilder
-              value={form.pageMenus}
-              onChange={(val) => setForm((p) => ({ ...p, pageMenus: val }))}
-              defaultMenuId={form.defaultPageMenuId}
-              defaultSubmenuId={form.defaultPageSubmenuId}
-              allowPdfUpload={
-                normalizeMenuPath(form.url || '') === '/ncert' ||
-                String(form.slug || '').trim().toLowerCase() === 'ncert'
-              }
-              onChangeDefault={({ menuId, submenuId }) =>
-                setForm((p) => ({
-                  ...p,
-                  defaultPageMenuId: menuId || '',
-                  defaultPageSubmenuId: submenuId || '',
-                }))
-              }
-            />
-            <RichTextEditor
-              collapsible
-              toggleLabel="विवरण / पेज सामग्री (Page Content — Rich Text / HTML)"
-              toggleHint="पेज पर विस्तृत लेख, टेबल, लिंक या नोट्स लिखने के लिए चालू करें"
-              value={form.content}
-              onChange={(val) => setForm((p) => ({ ...p, content: val }))}
-              placeholder="यहाँ मेन्यू पेज का पूरा विवरण, लिंक, टेबल, नोट्स या HTML लिखें..."
-            />
-          </div>
-        ) : null}
-
-        {/* Bottom Action Bar */}
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'flex-end',
-            gap: 10,
-            paddingTop: 14,
-            borderTop: '1px solid var(--border, #cbd5e1)',
-          }}
-        >
-          <button
-            type="button"
-            className="adm-btn-secondary"
-            disabled={saving}
-            onClick={closeFullPageEditor}
-          >
-            वापस जाएं
-          </button>
-          <button
-            type="button"
-            className="adm-btn-secondary"
-            disabled={saving}
-            onClick={() => handleSaveUnified('draft')}
-          >
-            <Save size={15} />
-            <span>ड्राफ्ट सहेजें</span>
-          </button>
-          <button
-            type="button"
-            className="adm-btn-primary"
-            disabled={saving}
-            onClick={() => handleSaveUnified('published')}
-          >
-            <Send size={15} />
-            <span>{saving ? 'सेव हो रहा है...' : 'सेव एवं प्रकाशित करें'}</span>
-          </button>
+          {/* Right Side Vertical Menu Grid */}
+          {!isExternalUrl(form.url) ? (
+            <aside
+              aria-label="क्विक एलिमेंट्स टूलबॉक्स"
+              style={{
+                width: 185,
+                flex: '0 0 185px',
+                position: 'sticky',
+                top: 10,
+                background: 'var(--card-bg, #ffffff)',
+                border: '1px solid var(--border, #cbd5e1)',
+                borderRadius: 12,
+                padding: 10,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 7,
+                boxShadow: '0 6px 18px rgba(15, 23, 42, 0.08)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 6,
+                  padding: '2px 4px 6px',
+                  borderBottom: '1px solid var(--border, #cbd5e1)',
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: '0.76rem',
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.03em',
+                    opacity: 0.72,
+                  }}
+                >
+                  त्वरित एलिमेंट्स
+                </span>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setFocusMode((prev) => !prev)}
+                  title={focusMode ? 'ऊपर/बाएँ पैनल वापस दिखाएं' : 'फुल विंडो'}
+                  aria-label={focusMode ? 'Exit full window' : 'Full window focus mode'}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: 24,
+                    height: 24,
+                    borderRadius: 6,
+                    border: '1px solid var(--border, #cbd5e1)',
+                    background: focusMode ? '#2563eb' : 'transparent',
+                    color: focusMode ? '#ffffff' : 'inherit',
+                    cursor: 'pointer',
+                    padding: 0,
+                  }}
+                >
+                  {focusMode ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                </button>
+              </div>
+              {[
+                { label: 'टाइटल', icon: Heading1, onClick: () => getTargetEditor()?.insertTitle() },
+                { label: 'सबटाइटिल', icon: Heading2, onClick: () => getTargetEditor()?.insertSubtitle() },
+                { label: 'बटन जोड़ें', icon: Link2, onClick: () => getTargetEditor()?.openButtonModal() },
+                {
+                  label: 'क्विज जोड़ें',
+                  icon: HelpCircle,
+                  onClick: () => {
+                    getTargetEditor()?.saveSelection()
+                    cardBuilderRef.current?.openQuizModal()
+                  },
+                },
+                { label: 'पेज ब्रेक', icon: Minus, onClick: () => getTargetEditor()?.insertPageBreak() },
+                { label: 'टेबल जोड़ें', icon: Table2, onClick: () => getTargetEditor()?.insertTable() },
+                { label: 'टेबल जोड़ें (पेस्ट)', icon: ClipboardPaste, onClick: () => getTargetEditor()?.openPasteTableModal() },
+                { label: 'HTML', icon: Code2, onClick: () => getTargetEditor()?.insertHtmlBlock() },
+                { label: 'कंटेनर', icon: Layers, onClick: () => getTargetEditor()?.insertContainerCard() },
+              ].map((item, idx) => {
+                const IconComp = item.icon
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    className="adm-btn-secondary"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={item.onClick}
+                    style={{
+                      width: '100%',
+                      justifyContent: 'flex-start',
+                      padding: '8px 10px',
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                      gap: 8,
+                    }}
+                  >
+                    <IconComp size={15} />
+                    <span>{item.label}</span>
+                  </button>
+                )
+              })}
+              <div
+                style={{
+                  fontSize: '0.7rem',
+                  padding: '5px 7px',
+                  borderRadius: 6,
+                  background: 'rgba(37, 99, 235, 0.08)',
+                  color: '#1d4ed8',
+                  fontWeight: 600,
+                  lineHeight: 1.35,
+                  wordBreak: 'break-word',
+                }}
+                title={activeTargetLabel}
+              >
+                सक्रिय: {activeTargetLabel}
+              </div>
+            </aside>
+          ) : null}
         </div>
       </div>
     )

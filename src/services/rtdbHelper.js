@@ -11,7 +11,7 @@ const rtdbMemoryCache = new Map()
 const inFlightRtdbReads = new Map()
 const r2Subscribers = new Map()
 const RTDB_CACHE_PREFIX = 'swadhyay_rtdb_ttl_'
-const RTDB_RECHECK_MIN_AGE_MS = 10 * 1000 // 10s debounce to coalesce same-load reads
+const RTDB_RECHECK_MIN_AGE_MS = 1500 // 1.5s debounce to coalesce same-load reads
 
 function resolveRtdbCacheTtl(rtdbPath, explicitTtlMs) {
   if (typeof explicitTtlMs === 'number') return explicitTtlMs

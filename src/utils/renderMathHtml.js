@@ -1,5 +1,6 @@
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
+import { decodeUtf8B64, encodeUtf8B64 } from './swCodec.js'
 
 export function sanitizeBasicHtml(html) {
   if (!html) return ''
@@ -141,12 +142,116 @@ function injectDarkModeColors(html) {
   return out
 }
 
+function escHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+function buildEffectInnerHtml(labelText, { blinkDot = false, liveBadge = false } = {}) {
+  const dotHtml = blinkDot ? '<span class="interactive-btn-live-dot" aria-hidden="true"></span>' : ''
+  const pillHtml = liveBadge ? '<span class="interactive-btn-live-pill">LIVE</span>' : ''
+  return `${dotHtml}${escHtml(labelText)}${pillHtml}`
+}
+
+function hydrateSwBlocksInHtml(html) {
+  if (!html || (typeof DOMParser === 'undefined')) return html
+  if (!html.includes('data-sw-html-block') && !html.includes('data-sw-container-card')) return html
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+
+    doc.querySelectorAll('div[data-sw-html-block]').forEach((el) => {
+      const title = el.getAttribute('data-title') || ''
+      const theme = (el.getAttribute('data-theme') || 'royal').replace(/[^a-z0-9_-]/gi, '') || 'royal'
+      const rawB64 = el.getAttribute('data-raw-html-b64') || ''
+      const rawHtml = rawB64 ? decodeUtf8B64(rawB64) : (el.getAttribute('data-raw-html') || '')
+      const shimmer = el.getAttribute('data-shimmer') === 'true'
+      const blinkDot = el.getAttribute('data-blink-dot') === 'true'
+      const liveBadge = el.getAttribute('data-live-badge') === 'true'
+      const wrap = doc.createElement('div')
+      wrap.className = 'sw-html-trigger-wrap'
+      const btn = doc.createElement('button')
+      btn.type = 'button'
+      btn.className = `sw-html-trigger-btn sw-card-theme-${theme}${shimmer ? ' is-shimmer' : ''}`
+      btn.setAttribute('data-sw-html-toggle', 'true')
+      btn.setAttribute('data-title', title || 'HTML')
+      btn.setAttribute('data-raw-html-b64', rawB64 || encodeUtf8B64(rawHtml))
+      btn.innerHTML = buildEffectInnerHtml(title || 'HTML', { blinkDot, liveBadge })
+      wrap.appendChild(btn)
+      el.replaceWith(wrap)
+    })
+
+    doc.querySelectorAll('div[data-sw-container-card]').forEach((el) => {
+      const title = el.getAttribute('data-title') || ''
+      const theme = (el.getAttribute('data-theme') || 'royal').replace(/[^a-z0-9_-]/gi, '') || 'royal'
+      let items = []
+      try {
+        const itemsStr =
+          decodeUtf8B64(el.getAttribute('data-items-b64')) ||
+          el.getAttribute('data-items') ||
+          '[]'
+        const parsed = JSON.parse(itemsStr)
+        if (Array.isArray(parsed)) items = parsed
+      } catch {
+        items = []
+      }
+      const sec = doc.createElement('section')
+      sec.className = `sw-container-card sw-card-theme-${theme}`
+      const headHtml = title
+        ? `<div class="sw-container-card-head"><span class="sw-container-card-title">${escHtml(title)}</span></div>`
+        : ''
+      const bodyParts = items.map((item) => {
+        if (!item || !item.kind) return ''
+        if (item.kind === 'button') {
+          const tone = (item.tone || 'primary').replace(/[^a-z0-9_-]/gi, '') || 'primary'
+          const shimmerCls = item.shimmer ? ' is-shimmer' : ''
+          const inner = buildEffectInnerHtml(item.label || 'बटन', {
+            blinkDot: Boolean(item.blinkDot),
+            liveBadge: Boolean(item.liveBadge),
+          })
+          return `<a class="sw-inline-btn sw-inline-btn--${tone}${shimmerCls}" href="${escHtml(item.url || '#')}" target="_blank" rel="noopener noreferrer">${inner}</a>`
+        }
+        if (item.kind === 'quiz') {
+          return `<a class="sw-inline-btn sw-inline-btn--emerald" href="${escHtml(item.url || '/quiz')}">❓ ${escHtml(item.label || 'क्विज शुरू करें')}</a>`
+        }
+        if (item.kind === 'date') {
+          return `<div class="sw-container-date-box"><div class="sw-container-date-label">${escHtml(item.label || '')}</div><div class="sw-container-date-val">${escHtml(item.value || '')}</div>${item.sub ? `<div class="sw-container-date-sub">${escHtml(item.sub)}</div>` : ''}</div>`
+        }
+        if (item.kind === 'html') {
+          const iTheme = (item.theme || theme || 'royal').replace(/[^a-z0-9_-]/gi, '') || 'royal'
+          const iTitle = item.title || 'HTML'
+          const shimmerCls = item.shimmer ? ' is-shimmer' : ''
+          const inner = buildEffectInnerHtml(iTitle, {
+            blinkDot: Boolean(item.blinkDot),
+            liveBadge: Boolean(item.liveBadge),
+          })
+          return `<button type="button" class="sw-html-trigger-btn sw-card-theme-${iTheme}${shimmerCls}" data-sw-html-toggle="true" data-title="${escHtml(iTitle)}" data-raw-html-b64="${encodeUtf8B64(item.rawHtml || '')}">${inner}</button>`
+        }
+        if (item.kind === 'text') {
+          return `<div class="sw-container-note">${escHtml(item.text || '')}</div>`
+        }
+        return ''
+      })
+      sec.innerHTML = `${headHtml}<div class="sw-container-card-grid">${bodyParts.join('')}</div>`
+      el.replaceWith(sec)
+    })
+
+    return doc.body.innerHTML
+  } catch {
+    return html
+  }
+}
+
 export function renderMathInHtml(rawHtml) {
   const safe = sanitizeBasicHtml(rawHtml)
   if (!safe) return ''
 
+  const hydrated = hydrateSwBlocksInHtml(safe)
+
   // First replace explicit block math $$...$$, avoiding already rendered KaTeX spans.
-  const withDisplayMath = safe.replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => {
+  const withDisplayMath = hydrated.replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => {
     const cleanExpr = expr.replace(/<[^>]+>/g, '').trim()
     if (!cleanExpr) return ''
     return `<div class="katex-block">${renderLatexPreview(cleanExpr, true)}</div>`
