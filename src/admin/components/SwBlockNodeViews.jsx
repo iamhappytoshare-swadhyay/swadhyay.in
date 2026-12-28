@@ -1,6 +1,17 @@
-import { useState } from 'react'
-import { NodeViewWrapper } from '@tiptap/react'
-import { Check, Code2, Plus, Trash2, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { NodeViewContent, NodeViewWrapper } from '@tiptap/react'
+import { Check, Code2, GripVertical, Pencil, Trash2, X } from 'lucide-react'
+import {
+  SW_EFFECT_DEFS,
+  ensureCountdownTicker,
+  getCountdownMeta,
+  getEffectContainerClasses,
+  getFloatGlyph,
+  getLiveBadgeText,
+  getRotateGlyph,
+  parseEffects,
+  serializeEffects,
+} from '../../utils/swEffects.js'
 
 export const SW_BLOCK_THEMES = [
   { value: 'royal', label: 'रॉयल नीला (Royal Blue)', border: '#6366f1', bg: 'rgba(99, 102, 241, 0.08)', header: '#4f46e5' },
@@ -15,12 +26,242 @@ export const SW_BLOCK_THEMES = [
   { value: 'slate', label: 'स्लेट (Slate)', border: '#64748b', bg: 'rgba(100, 116, 139, 0.08)', header: '#475569' },
 ]
 
+export const SW_GRADIENT_DEPTHS = [
+  { value: '20', label: 'डार्क: 20%' },
+  { value: '40', label: 'डार्क: 40%' },
+  { value: '60', label: 'डार्क: 60%' },
+  { value: '80', label: 'डार्क: 80%' },
+  { value: '100', label: 'डार्क: 100%' },
+]
+
+export const SW_BLOCK_SIZES = [
+  { value: 'lg', label: 'बड़ा' },
+  { value: 'md', label: 'मध्यम' },
+  { value: 'sm', label: 'छोटा' },
+  { value: 'xs', label: 'बहुत छोटा' },
+]
+
 function getThemeMeta(val) {
   return SW_BLOCK_THEMES.find((t) => t.value === val) || SW_BLOCK_THEMES[0]
 }
 
+export function SwActionButtonView({ node, updateAttributes, deleteNode }) {
+  const {
+    label = 'बटन',
+    url = '#',
+    tone = 'primary',
+    size = 'md',
+    shimmer = false,
+    blinkDot = false,
+    liveBadge = false,
+    effectsJson = '{}',
+  } = node.attrs || {}
+  const [editing, setEditing] = useState(false)
+  const ef = parseEffects({ effectsJson, shimmer, blinkDot, liveBadge })
+  const efCls = getEffectContainerClasses(ef)
+
+  useEffect(() => {
+    const onFlush = () => setEditing(false)
+    window.addEventListener('sw-editor-flush-blocks', onFlush)
+    return () => window.removeEventListener('sw-editor-flush-blocks', onFlush)
+  }, [])
+
+  if (!editing) {
+    return (
+      <NodeViewWrapper
+        as="span"
+        contentEditable={false}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 4,
+          verticalAlign: 'middle',
+          margin: '2px 4px',
+        }}
+      >
+        <span
+          className={`sw-inline-btn sw-inline-btn--${tone || 'primary'} sw-chip-size-${size || 'md'}${efCls ? ` ${efCls}` : ''}`}
+          style={{ margin: 0, cursor: 'default' }}
+          title={url || '#'}
+        >
+          <SwEffectInner label={label || 'बटन'} effects={ef} />
+        </span>
+        <button
+          type="button"
+          onClick={() => setEditing(true)}
+          title="बटन संपादित करें"
+          aria-label="बटन संपादित करें"
+          style={{
+            width: 24,
+            height: 24,
+            borderRadius: 6,
+            border: '1px solid var(--border, #cbd5e1)',
+            background: 'var(--card-bg, #ffffff)',
+            color: 'var(--text, #0f172a)',
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 0,
+          }}
+        >
+          <Pencil size={12} />
+        </button>
+      </NodeViewWrapper>
+    )
+  }
+
+  return (
+    <NodeViewWrapper
+      as="div"
+      contentEditable={false}
+      style={{
+        margin: '6px 0',
+        padding: '8px 10px',
+        borderRadius: 10,
+        border: '1.5px solid #2563eb',
+        background: 'rgba(37, 99, 235, 0.06)',
+        display: 'flex',
+        alignItems: 'center',
+        gap: 7,
+        flexWrap: 'wrap',
+      }}
+    >
+      <span
+        style={{
+          fontSize: '0.7rem',
+          fontWeight: 800,
+          color: '#ffffff',
+          background: '#2563eb',
+          padding: '2px 7px',
+          borderRadius: 5,
+        }}
+      >
+        बटन
+      </span>
+      <input
+        type="text"
+        value={label}
+        onChange={(e) => updateAttributes({ label: e.target.value })}
+        placeholder="बटन का नाम"
+        style={{
+          flex: '1 1 130px',
+          padding: '4px 8px',
+          borderRadius: 6,
+          border: '1px solid var(--border, #cbd5e1)',
+          background: 'var(--input-bg, #ffffff)',
+          color: 'var(--text, #0f172a)',
+          fontSize: '0.8rem',
+        }}
+      />
+      <input
+        type="text"
+        value={url}
+        onChange={(e) => updateAttributes({ url: e.target.value })}
+        placeholder="https://..."
+        style={{
+          flex: '1 1 150px',
+          padding: '4px 8px',
+          borderRadius: 6,
+          border: '1px solid var(--border, #cbd5e1)',
+          background: 'var(--input-bg, #ffffff)',
+          color: 'var(--text, #0f172a)',
+          fontSize: '0.8rem',
+        }}
+      />
+      <select
+        value={tone}
+        onChange={(e) => updateAttributes({ tone: e.target.value })}
+        style={{
+          padding: '4px 7px',
+          borderRadius: 6,
+          border: '1px solid var(--border, #cbd5e1)',
+          background: 'var(--input-bg, #ffffff)',
+          color: 'var(--text, #0f172a)',
+          fontSize: '0.78rem',
+        }}
+      >
+        <option value="primary">नीला</option>
+        <option value="emerald">हरा</option>
+        <option value="amber">अम्बर</option>
+        <option value="rose">लाल/गुलाबी</option>
+        <option value="purple">बैंगनी</option>
+        <option value="slate">स्लेट</option>
+      </select>
+      <select
+        value={size || 'md'}
+        onChange={(e) => updateAttributes({ size: e.target.value })}
+        aria-label="बटन साइज"
+        title="बटन का आकार"
+        style={{
+          padding: '4px 6px',
+          borderRadius: 6,
+          border: '1px solid var(--border, #cbd5e1)',
+          background: 'var(--input-bg, #ffffff)',
+          color: 'var(--text, #0f172a)',
+          fontSize: '0.76rem',
+        }}
+      >
+        {SW_BLOCK_SIZES.map((s) => (
+          <option key={s.value} value={s.value}>
+            {s.label}
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        onClick={() => setEditing(false)}
+        title="सेव करें"
+        style={{
+          padding: '4px 10px',
+          borderRadius: 6,
+          border: 'none',
+          background: '#2563eb',
+          color: '#ffffff',
+          fontSize: '0.78rem',
+          fontWeight: 700,
+          cursor: 'pointer',
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 4,
+        }}
+      >
+        <Check size={13} />
+        <span>सेव</span>
+      </button>
+      <button
+        type="button"
+        onClick={deleteNode}
+        title="हटाएं"
+        style={{
+          padding: '4px 6px',
+          borderRadius: 6,
+          border: '1px solid rgba(220, 38, 38, 0.35)',
+          background: 'transparent',
+          color: '#dc2626',
+          cursor: 'pointer',
+          display: 'inline-flex',
+          alignItems: 'center',
+        }}
+      >
+        <Trash2 size={13} />
+      </button>
+      <SwEffectCheckboxes
+        effects={ef}
+        onChange={(patch) => updateAttributes(patch)}
+      />
+    </NodeViewWrapper>
+  )
+}
+
 function HtmlPasteModal({ open, initialHtml, onClose, onSave }) {
   const [draft, setDraft] = useState(initialHtml || '')
+  useEffect(() => {
+    if (!open) return undefined
+    const onFlush = () => onSave(draft)
+    window.addEventListener('sw-editor-flush-blocks', onFlush)
+    return () => window.removeEventListener('sw-editor-flush-blocks', onFlush)
+  }, [open, draft, onSave])
   if (!open) return null
   return (
     <div
@@ -129,67 +370,191 @@ function HtmlPasteModal({ open, initialHtml, onClose, onSave }) {
   )
 }
 
-function SwEffectCheckboxes({ shimmer = false, blinkDot = false, liveBadge = false, onChange }) {
+export function SwEffectInner({ label, effects }) {
+  const ef = parseEffects(effects)
+  useEffect(() => {
+    if (ef.countdown) ensureCountdownTicker()
+  }, [ef.countdown])
+  const cdMeta = ef.countdown ? getCountdownMeta(ef.countdownStyle) : null
   return (
-    <div
-      style={{
-        flexBasis: '100%',
-        display: 'flex',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: '12px',
-        paddingTop: 5,
-        marginTop: 2,
-        borderTop: '1px dashed rgba(148, 163, 184, 0.35)',
-        fontSize: '0.78rem',
-        fontWeight: 600,
-      }}
-    >
-      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-        <input
-          type="checkbox"
-          checked={Boolean(shimmer)}
-          onChange={(e) => onChange({ shimmer: e.target.checked })}
+    <>
+      {ef.blinkDot ? (
+        <span
+          className={`interactive-btn-live-dot sw-ef-dot-${ef.blinkDotStyle || 'green'}`}
+          aria-hidden="true"
         />
-        <span>✨ शिमर (Shimmer)</span>
-      </label>
-      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-        <input
-          type="checkbox"
-          checked={Boolean(blinkDot)}
-          onChange={(e) => onChange({ blinkDot: e.target.checked })}
-        />
-        <span>🟢 ब्लिंक डॉट (Blink Dot)</span>
-      </label>
-      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-        <input
-          type="checkbox"
-          checked={Boolean(liveBadge)}
-          onChange={(e) => onChange({ liveBadge: e.target.checked })}
-        />
-        <span>Live बैज</span>
-      </label>
+      ) : null}
+      {ef.eq ? (
+        <span className={`sw-ef-eq sw-ef-eq-${ef.eqStyle || 'white'}`} aria-hidden="true">
+          <i />
+          <i />
+          <i />
+          <i />
+        </span>
+      ) : null}
+      {ef.rotateIcon ? (
+        <span className="sw-ef-rotate" aria-hidden="true">
+          {getRotateGlyph(ef.rotateIconStyle)}
+        </span>
+      ) : null}
+      {ef.floatIcon ? (
+        <span className="sw-ef-float" aria-hidden="true">
+          {getFloatGlyph(ef.floatIconStyle)}
+        </span>
+      ) : null}
+      {ef.dlArrow ? (
+        <span className={`sw-ef-dlarrow sw-ef-dlarrow-${ef.dlArrowStyle || 'bounce'}`} aria-hidden="true">
+          {ef.dlArrowStyle === 'double' ? '⏬' : '⬇'}
+        </span>
+      ) : null}
+      {ef.gradText ? (
+        <span className={`sw-ef-gradtext sw-ef-gradtext-${ef.gradTextStyle || 'rainbow'}`}>
+          {label}
+        </span>
+      ) : (
+        <span>{label}</span>
+      )}
+      {cdMeta ? (
+        <span
+          className={`sw-ef-countdown sw-ef-cd-${cdMeta.tone}`}
+          data-sw-countdown={cdMeta.seconds}
+        >
+          {cdMeta.text}
+        </span>
+      ) : null}
+      {ef.liveBadge ? (
+        <span className={`interactive-btn-live-pill sw-ef-live-${ef.liveBadgeStyle || 'glass'}`}>
+          {getLiveBadgeText(ef.liveBadgeStyle || 'glass')}
+        </span>
+      ) : null}
+    </>
+  )
+}
+
+export function SwEffectCheckboxes({ effects, shimmer = false, blinkDot = false, liveBadge = false, onChange }) {
+  const ef = parseEffects(effects || { shimmer, blinkDot, liveBadge })
+  return (
+    <div className="sw-ef-bar">
+      {SW_EFFECT_DEFS.map((def) => {
+        const active = Boolean(ef[def.key])
+        const styleVal = ef[def.styleKey] || def.defaultStyle
+        return (
+          <div key={def.key} className={`sw-ef-chip${active ? ' is-active' : ''}`} title={def.title}>
+            <label className="sw-ef-chip-label">
+              <input
+                type="checkbox"
+                checked={active}
+                onChange={(e) => {
+                  const next = { ...ef, [def.key]: e.target.checked }
+                  onChange(serializeEffects(next))
+                }}
+              />
+              <span>{def.label}</span>
+            </label>
+            {active && def.options?.length ? (
+              <select
+                className="sw-ef-chip-select"
+                value={styleVal}
+                aria-label={`${def.title} स्टाइल`}
+                onChange={(e) => {
+                  const next = { ...ef, [def.key]: true, [def.styleKey]: e.target.value }
+                  onChange(serializeEffects(next))
+                }}
+              >
+                {def.options.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+          </div>
+        )
+      })}
     </div>
   )
 }
 
 export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
-  const { title = '', theme = 'royal', rawHtml = '', shimmer = false, blinkDot = false, liveBadge = false } = node.attrs || {}
+  const { title = '', theme = 'royal', size = 'md', gradientDepth = '80', rawHtml = '', shimmer = false, blinkDot = false, liveBadge = false, effectsJson = '{}' } = node.attrs || {}
   const [modalOpen, setModalOpen] = useState(false)
-  const [savedNotice, setSavedNotice] = useState(false)
+  const [editing, setEditing] = useState(() => !title && !rawHtml)
   const meta = getThemeMeta(theme)
+  const ef = parseEffects({ effectsJson, shimmer, blinkDot, liveBadge })
+  const efCls = getEffectContainerClasses(ef)
 
   function handleSaveRow() {
     updateAttributes({
       title: title || '',
       theme: theme || 'royal',
+      size: size || 'md',
+      gradientDepth: gradientDepth || '80',
       rawHtml: rawHtml || '',
-      shimmer: Boolean(shimmer),
-      blinkDot: Boolean(blinkDot),
-      liveBadge: Boolean(liveBadge),
+      ...serializeEffects(ef),
     })
-    setSavedNotice(true)
-    setTimeout(() => setSavedNotice(false), 1800)
+    setEditing(false)
+  }
+
+  useEffect(() => {
+    if (!editing) return undefined
+    const onFlush = () => {
+      updateAttributes({
+        title: title || '',
+        theme: theme || 'royal',
+        size: size || 'md',
+        gradientDepth: gradientDepth || '80',
+        rawHtml: rawHtml || '',
+        ...serializeEffects(ef),
+      })
+      setEditing(false)
+    }
+    window.addEventListener('sw-editor-flush-blocks', onFlush)
+    return () => window.removeEventListener('sw-editor-flush-blocks', onFlush)
+  }, [editing, title, theme, size, gradientDepth, rawHtml, ef, updateAttributes])
+
+  if (!editing) {
+    return (
+      <NodeViewWrapper
+        as="div"
+        contentEditable={false}
+        style={{
+          margin: '6px 0',
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 6,
+          flexWrap: 'wrap',
+        }}
+      >
+        <span
+          className={`sw-html-trigger-btn sw-card-theme-${theme || 'royal'} sw-grad-${gradientDepth || '80'} sw-chip-size-${size || 'md'}${efCls ? ` ${efCls}` : ''}`}
+          style={{ cursor: 'default' }}
+          title={title || 'HTML'}
+        >
+          <SwEffectInner label={title || 'HTML'} effects={ef} />
+        </span>
+        <button
+          type="button"
+          onClick={() => setEditing(true)}
+          title="HTML विकल्प संपादित करें"
+          aria-label="HTML विकल्प संपादित करें"
+          style={{
+            width: 28,
+            height: 28,
+            borderRadius: 7,
+            border: '1px solid var(--border, #cbd5e1)',
+            background: 'var(--card-bg, #ffffff)',
+            color: 'var(--text, #0f172a)',
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 0,
+          }}
+        >
+          <Pencil size={13} />
+        </button>
+      </NodeViewWrapper>
+    )
   }
 
   return (
@@ -261,6 +626,48 @@ export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
         ))}
       </select>
 
+      <select
+        value={size || 'md'}
+        onChange={(e) => updateAttributes({ size: e.target.value })}
+        aria-label="HTML चिप साइज"
+        title="चिप/बटन का आकार"
+        style={{
+          padding: '5px 6px',
+          borderRadius: 7,
+          border: '1px solid var(--border, #cbd5e1)',
+          background: 'var(--input-bg, #ffffff)',
+          color: 'var(--text, #0f172a)',
+          fontSize: '0.78rem',
+        }}
+      >
+        {SW_BLOCK_SIZES.map((s) => (
+          <option key={s.value} value={s.value}>
+            {s.label}
+          </option>
+        ))}
+      </select>
+
+      <select
+        value={gradientDepth || '80'}
+        onChange={(e) => updateAttributes({ gradientDepth: e.target.value })}
+        aria-label="ग्रेडिएंट डार्कनेस"
+        title="थीम ग्रेडिएंट कितना डार्क हो"
+        style={{
+          padding: '5px 8px',
+          borderRadius: 7,
+          border: '1px solid var(--border, #cbd5e1)',
+          background: 'var(--input-bg, #ffffff)',
+          color: 'var(--text, #0f172a)',
+          fontSize: '0.8rem',
+        }}
+      >
+        {SW_GRADIENT_DEPTHS.map((g) => (
+          <option key={g.value} value={g.value}>
+            {g.label}
+          </option>
+        ))}
+      </select>
+
       <button
         type="button"
         onClick={() => setModalOpen(true)}
@@ -290,7 +697,7 @@ export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
           padding: '5px 11px',
           borderRadius: 7,
           border: 'none',
-          background: savedNotice ? '#16a34a' : '#2563eb',
+          background: '#2563eb',
           color: '#ffffff',
           fontSize: '0.8rem',
           fontWeight: 700,
@@ -301,7 +708,7 @@ export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
         }}
       >
         <Check size={13} />
-        {savedNotice ? 'सेव्ड' : 'सेव'}
+        <span>सेव</span>
       </button>
 
       <button
@@ -323,9 +730,7 @@ export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
       </button>
 
       <SwEffectCheckboxes
-        shimmer={shimmer}
-        blinkDot={blinkDot}
-        liveBadge={liveBadge}
+        effects={ef}
         onChange={(patch) => updateAttributes(patch)}
       />
 
@@ -344,46 +749,13 @@ export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
 }
 
 export function SwContainerCardView({ node, updateAttributes, deleteNode }) {
-  const { title = '', theme = 'royal', itemsJson = '[]' } = node.attrs || {}
-  const [htmlModalIdx, setHtmlModalIdx] = useState(-1)
+  const { title = '', theme = 'royal', cols = '1' } = node.attrs || {}
   const meta = getThemeMeta(theme)
-
-  let items = []
-  try {
-    const parsed = JSON.parse(itemsJson || '[]')
-    if (Array.isArray(parsed)) items = parsed
-  } catch {
-    items = []
-  }
-
-  function saveItems(next) {
-    updateAttributes({ itemsJson: JSON.stringify(next) })
-  }
-
-  function addItem(kind) {
-    if (!kind) return
-    const id = `it_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
-    let newItem = { id, kind }
-    if (kind === 'button') newItem = { ...newItem, label: '', url: '', tone: 'primary' }
-    if (kind === 'html') newItem = { ...newItem, title: '', theme: theme || 'royal', rawHtml: '' }
-    if (kind === 'date') newItem = { ...newItem, label: 'तिथि', value: '', sub: '' }
-    if (kind === 'quiz') newItem = { ...newItem, label: 'क्विज शुरू करें', url: '/quiz' }
-    if (kind === 'text') newItem = { ...newItem, text: '' }
-    saveItems([...items, newItem])
-  }
-
-  function updateItem(idx, patch) {
-    saveItems(items.map((it, i) => (i === idx ? { ...it, ...patch } : it)))
-  }
-
-  function removeItem(idx) {
-    saveItems(items.filter((_, i) => i !== idx))
-  }
 
   return (
     <NodeViewWrapper
       as="div"
-      contentEditable={false}
+      className="sw-container-card-editor"
       style={{
         margin: '10px 0',
         padding: 12,
@@ -395,8 +767,9 @@ export function SwContainerCardView({ node, updateAttributes, deleteNode }) {
         gap: 10,
       }}
     >
-      {/* Top Bar: Title Box on Top-Left, Theme + Delete on right */}
+      {/* Top Bar: Drag Handle + Title Box on Top-Left, Theme + Delete on right */}
       <div
+        contentEditable={false}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -407,6 +780,19 @@ export function SwContainerCardView({ node, updateAttributes, deleteNode }) {
           borderBottom: `1px dashed ${meta.border}`,
         }}
       >
+        <span
+          data-drag-handle=""
+          title="खींचकर क्रम बदलें (Drag to reorder)"
+          style={{
+            cursor: 'grab',
+            display: 'inline-flex',
+            alignItems: 'center',
+            padding: '4px 2px',
+            opacity: 0.7,
+          }}
+        >
+          <GripVertical size={15} />
+        </span>
         {/* Top-Left Title Box */}
         <input
           type="text"
@@ -459,6 +845,24 @@ export function SwContainerCardView({ node, updateAttributes, deleteNode }) {
               </option>
             ))}
           </select>
+          <select
+            value={cols || '1'}
+            onChange={(e) => updateAttributes({ cols: e.target.value })}
+            aria-label="कंटेनर कॉलम लेआउट"
+            title="कॉलम ग्रिड (1 / 2 / 3 कॉलम)"
+            style={{
+              padding: '4px 7px',
+              borderRadius: 6,
+              border: '1px solid var(--border, #cbd5e1)',
+              background: 'var(--input-bg, #ffffff)',
+              color: 'var(--text, #0f172a)',
+              fontSize: '0.76rem',
+            }}
+          >
+            <option value="1">1 कॉलम</option>
+            <option value="2">2 कॉलम</option>
+            <option value="3">3 कॉलम</option>
+          </select>
           <button
             type="button"
             onClick={deleteNode}
@@ -479,255 +883,30 @@ export function SwContainerCardView({ node, updateAttributes, deleteNode }) {
         </div>
       </div>
 
-      {/* Added Elements (one after another, responsive wrap) */}
-      {items.length > 0 ? (
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-          }}
-        >
-          {items.map((item, idx) => (
-            <div
-              key={item.id || idx}
-              style={{
-                padding: '7px 9px',
-                borderRadius: 8,
-                border: '1px solid var(--border, #cbd5e1)',
-                background: 'var(--card-bg, #ffffff)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 7,
-                flexWrap: 'wrap',
-              }}
-            >
-              <span
-                style={{
-                  fontSize: '0.7rem',
-                  fontWeight: 800,
-                  padding: '2px 7px',
-                  borderRadius: 5,
-                  background: 'rgba(37, 99, 235, 0.12)',
-                  color: '#1d4ed8',
-                  textTransform: 'uppercase',
-                }}
-              >
-                {item.kind === 'button'
-                  ? 'बटन'
-                  : item.kind === 'html'
-                    ? 'HTML'
-                    : item.kind === 'date'
-                      ? 'डेट'
-                      : item.kind === 'quiz'
-                        ? 'क्विज'
-                        : 'नोट'}
-              </span>
-
-              {item.kind === 'button' ? (
-                <>
-                  <input
-                    type="text"
-                    value={item.label || ''}
-                    onChange={(e) => updateItem(idx, { label: e.target.value })}
-                    placeholder="बटन का नाम"
-                    style={{ flex: '1 1 120px', padding: '4px 7px', borderRadius: 6, border: '1px solid var(--border, #cbd5e1)', fontSize: '0.8rem' }}
-                  />
-                  <input
-                    type="text"
-                    value={item.url || ''}
-                    onChange={(e) => updateItem(idx, { url: e.target.value })}
-                    placeholder="https://..."
-                    style={{ flex: '1 1 150px', padding: '4px 7px', borderRadius: 6, border: '1px solid var(--border, #cbd5e1)', fontSize: '0.8rem' }}
-                  />
-                  <select
-                    value={item.tone || 'primary'}
-                    onChange={(e) => updateItem(idx, { tone: e.target.value })}
-                    style={{ padding: '4px 7px', borderRadius: 6, border: '1px solid var(--border, #cbd5e1)', fontSize: '0.78rem' }}
-                  >
-                    <option value="primary">नीला</option>
-                    <option value="emerald">हरा</option>
-                    <option value="amber">अम्बर</option>
-                    <option value="rose">लाल/गुलाबी</option>
-                    <option value="slate">स्लेट</option>
-                  </select>
-                  <SwEffectCheckboxes
-                    shimmer={item.shimmer}
-                    blinkDot={item.blinkDot}
-                    liveBadge={item.liveBadge}
-                    onChange={(patch) => updateItem(idx, patch)}
-                  />
-                </>
-              ) : null}
-
-              {item.kind === 'html' ? (
-                <>
-                  <input
-                    type="text"
-                    value={item.title || ''}
-                    onChange={(e) => updateItem(idx, { title: e.target.value })}
-                    placeholder="HTML टाइटल..."
-                    style={{ flex: '1 1 140px', padding: '4px 7px', borderRadius: 6, border: '1px solid var(--border, #cbd5e1)', fontSize: '0.8rem' }}
-                  />
-                  <select
-                    value={item.theme || 'royal'}
-                    onChange={(e) => updateItem(idx, { theme: e.target.value })}
-                    style={{ padding: '4px 7px', borderRadius: 6, border: '1px solid var(--border, #cbd5e1)', fontSize: '0.78rem' }}
-                  >
-                    {SW_BLOCK_THEMES.map((t) => (
-                      <option key={t.value} value={t.value}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => setHtmlModalIdx(idx)}
-                    style={{
-                      padding: '4px 10px',
-                      borderRadius: 6,
-                      border: `1px solid ${meta.border}`,
-                      background: item.rawHtml ? meta.header : 'transparent',
-                      color: item.rawHtml ? '#ffffff' : 'inherit',
-                      fontSize: '0.78rem',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {item.rawHtml ? `पेस्ट HTML (${item.rawHtml.length})` : 'पेस्ट HTML'}
-                  </button>
-                  <SwEffectCheckboxes
-                    shimmer={item.shimmer}
-                    blinkDot={item.blinkDot}
-                    liveBadge={item.liveBadge}
-                    onChange={(patch) => updateItem(idx, patch)}
-                  />
-                </>
-              ) : null}
-
-              {item.kind === 'date' ? (
-                <>
-                  <input
-                    type="text"
-                    value={item.label || ''}
-                    onChange={(e) => updateItem(idx, { label: e.target.value })}
-                    placeholder="शीर्षक (जैसे: अंतिम तिथि)"
-                    style={{ flex: '1 1 130px', padding: '4px 7px', borderRadius: 6, border: '1px solid var(--border, #cbd5e1)', fontSize: '0.8rem' }}
-                  />
-                  <input
-                    type="text"
-                    value={item.value || ''}
-                    onChange={(e) => updateItem(idx, { value: e.target.value })}
-                    placeholder="तिथि (जैसे: 30 Jan 2026)"
-                    style={{ flex: '1 1 130px', padding: '4px 7px', borderRadius: 6, border: '1px solid var(--border, #cbd5e1)', fontSize: '0.8rem' }}
-                  />
-                  <input
-                    type="text"
-                    value={item.sub || ''}
-                    onChange={(e) => updateItem(idx, { sub: e.target.value })}
-                    placeholder="अतिरिक्त नोट (वैकल्पिक)"
-                    style={{ flex: '1 1 110px', padding: '4px 7px', borderRadius: 6, border: '1px solid var(--border, #cbd5e1)', fontSize: '0.78rem' }}
-                  />
-                </>
-              ) : null}
-
-              {item.kind === 'quiz' ? (
-                <>
-                  <input
-                    type="text"
-                    value={item.label || ''}
-                    onChange={(e) => updateItem(idx, { label: e.target.value })}
-                    placeholder="क्विज का नाम"
-                    style={{ flex: '1 1 140px', padding: '4px 7px', borderRadius: 6, border: '1px solid var(--border, #cbd5e1)', fontSize: '0.8rem' }}
-                  />
-                  <input
-                    type="text"
-                    value={item.url || ''}
-                    onChange={(e) => updateItem(idx, { url: e.target.value })}
-                    placeholder="क्विज लिंक (/quiz/...)"
-                    style={{ flex: '1 1 160px', padding: '4px 7px', borderRadius: 6, border: '1px solid var(--border, #cbd5e1)', fontSize: '0.8rem' }}
-                  />
-                </>
-              ) : null}
-
-              {item.kind === 'text' ? (
-                <input
-                  type="text"
-                  value={item.text || ''}
-                  onChange={(e) => updateItem(idx, { text: e.target.value })}
-                  placeholder="नोट या विवरण लिखें..."
-                  style={{ flex: '1 1 220px', padding: '4px 7px', borderRadius: 6, border: '1px solid var(--border, #cbd5e1)', fontSize: '0.8rem' }}
-                />
-              ) : null}
-
-              <button
-                type="button"
-                onClick={() => removeItem(idx)}
-                title="आइटम हटाएं"
-                style={{
-                  marginLeft: 'auto',
-                  padding: '4px 6px',
-                  borderRadius: 6,
-                  border: '1px solid rgba(220, 38, 38, 0.3)',
-                  background: 'transparent',
-                  color: '#dc2626',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                }}
-              >
-                <X size={13} />
-              </button>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div style={{ fontSize: '0.78rem', opacity: 0.7, padding: '4px 2px' }}>
-          नीचे "+ एलिमेंट" से बटन, HTML, डेट, क्विज या नोट जोड़ें।
-        </div>
-      )}
-
-      {/* Bottom "+ एलिमेंट" Dropdown */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.78rem', fontWeight: 700, color: meta.header }}>
-          <Plus size={14} />
-        </span>
-        <select
-          value=""
-          onChange={(e) => {
-            if (e.target.value) addItem(e.target.value)
-          }}
-          aria-label="+ एलिमेंट जोड़ें"
-          style={{
-            padding: '5px 12px',
-            borderRadius: 8,
-            border: `1.5px solid ${meta.border}`,
-            background: 'var(--card-bg, #ffffff)',
-            color: meta.header,
-            fontSize: '0.8rem',
-            fontWeight: 700,
-            cursor: 'pointer',
-          }}
-        >
-          <option value="">+ एलिमेंट जोड़ें ▾</option>
-          <option value="button">बटन (Button)</option>
-          <option value="html">HTML कोड</option>
-          <option value="date">डेट / तिथि (Date)</option>
-          <option value="quiz">क्विज (Quiz)</option>
-          <option value="text">नोट / टेक्स्ट (Text)</option>
-        </select>
-      </div>
-
-      <HtmlPasteModal
-        key={htmlModalIdx >= 0 ? `cm-${htmlModalIdx}` : 'cm-closed'}
-        open={htmlModalIdx >= 0}
-        initialHtml={htmlModalIdx >= 0 ? items[htmlModalIdx]?.rawHtml || '' : ''}
-        onClose={() => setHtmlModalIdx(-1)}
-        onSave={(val) => {
-          if (htmlModalIdx >= 0) updateItem(htmlModalIdx, { rawHtml: val })
-          setHtmlModalIdx(-1)
+      {/* Blank-document-like editable space inside the container */}
+      <NodeViewContent
+        as="div"
+        className={`sw-container-card-editor-body sw-container-cols-${cols || '1'}`}
+        style={{
+          minHeight: 72,
+          padding: '8px 10px',
+          borderRadius: 8,
+          border: `1px dashed ${meta.border}`,
+          background: 'var(--card-bg, rgba(255, 255, 255, 0.72))',
         }}
       />
+
+      <div
+        contentEditable={false}
+        style={{
+          fontSize: '0.72rem',
+          opacity: 0.72,
+          userSelect: 'none',
+          paddingLeft: 2,
+        }}
+      >
+        अंदर क्लिक करके लिखें या कर्सर की जगह पर लेफ्ट वर्टीकल ग्रिड से कोई भी एलिमेंट जोड़ें।
+      </div>
     </NodeViewWrapper>
   )
 }

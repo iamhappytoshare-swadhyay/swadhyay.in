@@ -12,6 +12,7 @@ import SwHtmlViewerModal from './SwHtmlViewerModal.jsx'
 const QuizRunnerModal = lazy(() => import('./QuizRunnerModal.jsx'))
 const QuizLeaderboardModal = lazy(() => import('./QuizLeaderboardModal.jsx'))
 const DocumentViewerModal = lazy(() => import('./DocumentViewerModal.jsx'))
+const BookmarkedQuizModal = lazy(() => import('./BookmarkedQuizModal.jsx'))
 import { useAuth } from '../context/AuthContext.jsx'
 import { PAUSE_GLOBAL_LEADERBOARD } from '../config/featureFlags.js'
 import { trackAnalyticsEvent } from '../services/analyticsService.js'
@@ -51,7 +52,32 @@ import {
 import { isStudentView, navigateToPath } from '../routes.js'
 import { toMillis } from '../utils/slugify.js'
 import { getOrCreateStudentCode, getStoredStudentCode, getStoredStudentName, saveStudentCode, saveStudentName } from '../utils/studentCode.js'
-import { formatExplanationText, renderMathInHtml } from '../utils/renderMathHtml.js'
+import { extractHeadingsAndInjectIds, formatExplanationText, renderMathInHtml } from '../utils/renderMathHtml.js'
+import { handleTemplateCardClick } from '../utils/templateActionHandler.js'
+
+function TocJumpPills({ headings }) {
+  if (!Array.isArray(headings) || headings.length < 2) return null
+  return (
+    <nav className="sw-toc-bar" aria-label="सेक्शन नेविगेशन (Table of Contents)">
+      <span className="sw-toc-label">📑 सेक्शन:</span>
+      <div className="sw-toc-pills">
+        {headings.map((h) => (
+          <button
+            key={h.id}
+            type="button"
+            className={`sw-toc-pill${h.level === 'h3' ? ' is-h3' : ''}`}
+            onClick={() => {
+              const target = document.getElementById(h.id)
+              if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            }}
+          >
+            {h.text}
+          </button>
+        ))}
+      </div>
+    </nav>
+  )
+}
 import { decodeUtf8B64 } from '../utils/swCodec.js'
 import { translatePostToEnglish } from '../utils/translateHtml.js'
 import { useArticleReader } from '../utils/useArticleReader.jsx'
@@ -1513,10 +1539,52 @@ function SectionPage({
       if (cardDiff !== 0) return cardDiff
       return toMillis(b.updatedAt || b.createdAt) - toMillis(a.updatedAt || a.createdAt)
     })[0] || null
-  const cmsPageHtml = useMemo(
+  const isCmsEnglishLang = t?.locale === 'en' || t?.lang === 'en' || t?.nav?.home === 'Home'
+  const [translatedCmsPageHtml, setTranslatedCmsPageHtml] = useState(null)
+  const [translatingCmsEn, setTranslatingCmsEn] = useState(false)
+  const cmsBaseHydratedHtml = useMemo(
     () => (cmsPage ? renderMathInHtml(cmsPage.content || '') : ''),
     [cmsPage],
   )
+  useEffect(() => {
+    if (!isCmsEnglishLang || !cmsPage || !cmsBaseHydratedHtml) {
+      setTranslatedCmsPageHtml(null)
+      setTranslatingCmsEn(false)
+      return undefined
+    }
+    let cancelled = false
+    setTranslatingCmsEn(true)
+    translatePostToEnglish({
+      id: `cmspage_${cmsPage.id || view}`,
+      title: cmsPage.title || '',
+      html: cmsBaseHydratedHtml,
+      onProgress: (partial) => {
+        if (!cancelled && partial?.html !== undefined) {
+          setTranslatedCmsPageHtml(partial.html)
+        }
+      },
+    })
+      .then((res) => {
+        if (!cancelled && res?.html !== undefined) setTranslatedCmsPageHtml(res.html)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setTranslatingCmsEn(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isCmsEnglishLang, cmsPage, cmsBaseHydratedHtml, view])
+
+  const cmsPageParsed = useMemo(() => {
+    const activeHtml =
+      isCmsEnglishLang && translatedCmsPageHtml !== null
+        ? translatedCmsPageHtml
+        : cmsBaseHydratedHtml
+    if (!activeHtml) return { html: '', headings: [] }
+    return extractHeadingsAndInjectIds(activeHtml)
+  }, [isCmsEnglishLang, translatedCmsPageHtml, cmsBaseHydratedHtml])
+  const cmsPageHtml = cmsPageParsed.html
 
 
   // 2. Look for live posts matching this section (excluding hidden from dashboard)
@@ -1721,8 +1789,13 @@ function SectionPage({
       !(Array.isArray(cmsPage.pageMenus) && cmsPage.pageMenus.length > 0) ? (
         <InteractiveInfoCard card={cmsPage.interactiveCard} />
       ) : null}
-      {cmsPage && cmsPage.content && cmsPage.content.replace(/<[^>]+>/g, '').trim() ? (
-        <section className="panel article-panel" style={{ marginBottom: 18 }}>
+      {cmsPage &&
+      cmsPage.content &&
+      cmsPage.content.replace(/<[^>]+>/g, '').trim() &&
+      !(Array.isArray(cmsPage.pageMenus) && cmsPage.pageMenus.length > 0) ? (
+        <section className="panel article-panel" style={{ marginBottom: 18, position: 'relative', overflow: 'hidden' }}>
+          {translatingCmsEn ? <div className="sw-tr-progress-line" aria-hidden="true" /> : null}
+          <TocJumpPills headings={cmsPageParsed.headings} />
           <div
             className="article-prose"
             dangerouslySetInnerHTML={{ __html: cmsPageHtml }}
@@ -2434,6 +2507,11 @@ function PageDetailView({
   const [translatingEn, setTranslatingEn] = useState(false)
   const [activeHtmlPopup, setActiveHtmlPopup] = useState(null)
 
+  const baseHydratedPageHtml = useMemo(
+    () => (page ? renderMathInHtml(page.content || '') : ''),
+    [page],
+  )
+
   useEffect(() => {
     if (!isEnglishLang || !page) {
       setTranslatedPage(null)
@@ -2445,7 +2523,10 @@ function PageDetailView({
     translatePostToEnglish({
       id: `page_${page.id || slug}`,
       title: page.title || '',
-      html: page.content || '',
+      html: baseHydratedPageHtml,
+      onProgress: (partial) => {
+        if (!cancelled && partial) setTranslatedPage(partial)
+      },
     })
       .then((res) => {
         if (!cancelled && res) setTranslatedPage(res)
@@ -2457,15 +2538,19 @@ function PageDetailView({
     return () => {
       cancelled = true
     }
-  }, [isEnglishLang, page?.id, page?.title, page?.content, slug])
+  }, [isEnglishLang, page, baseHydratedPageHtml, slug])
 
   const displayPageTitle = isEnglishLang && translatedPage?.title ? translatedPage.title : page?.title || ''
-  const displayPageContent = isEnglishLang && translatedPage?.html !== undefined ? translatedPage.html : page?.content || ''
+  const displayPageContent =
+    isEnglishLang && translatedPage?.html !== undefined
+      ? translatedPage.html
+      : baseHydratedPageHtml
 
-  const renderedHtml = useMemo(
-    () => (page ? renderMathInHtml(displayPageContent) : ''),
-    [page, displayPageContent],
-  )
+  const renderedParsed = useMemo(() => {
+    if (!page) return { html: '', headings: [] }
+    return extractHeadingsAndInjectIds(displayPageContent)
+  }, [page, displayPageContent])
+  const renderedHtml = renderedParsed.html
 
   const pageReader = useArticleReader({
     title: displayPageTitle,
@@ -2525,6 +2610,7 @@ function PageDetailView({
   }
 
   const hasPageHtml = Boolean(page.content && page.content.replace(/<[^>]+>/g, '').trim())
+  const hasPageMenus = Array.isArray(page.pageMenus) && page.pageMenus.length > 0
 
   return (
     <>
@@ -2533,22 +2619,24 @@ function PageDetailView({
         lang={t?.locale === 'hi' || t?.lang === 'hi' || t?.nav?.home === 'होम' ? 'hi' : 'en'}
         onOpenPath={onOpenPath}
       />
-      {page.interactiveCard?.enabled &&
-      !(Array.isArray(page.pageMenus) && page.pageMenus.length > 0) ? (
+      {page.interactiveCard?.enabled && !hasPageMenus ? (
         <InteractiveInfoCard card={page.interactiveCard} />
       ) : null}
-      {(hasPageHtml || !page.interactiveCard?.enabled) ? (
+      {!hasPageMenus && (hasPageHtml || !page.interactiveCard?.enabled) ? (
         <article
           className={`panel article-panel article-${pageReader.viewMode}-view`}
           ref={pageReader.articleRef}
           onDoubleClick={pageReader.handleDoubleClick}
           style={{
             paddingTop: 10,
+            position: 'relative',
+            overflow: 'hidden',
             ...(pageReader.viewMode === 'mobile'
               ? { '--post-mobile-zoom': pageReader.mobileZoomScale }
               : {}),
           }}
         >
+          {translatingEn ? <div className="sw-tr-progress-line" aria-hidden="true" /> : null}
           {!page.interactiveCard?.enabled ? (
             <header className="article-head" style={{ marginTop: 0 }}>
               <div className="article-head-top-row">
@@ -2560,10 +2648,28 @@ function PageDetailView({
             </header>
           ) : null}
           {hasPageHtml ? (
-            <div
-              className="article-prose"
-              dangerouslySetInnerHTML={{ __html: renderedHtml }}
+            <>
+              <TocJumpPills headings={renderedParsed.headings} />
+              <div
+                className="article-prose"
+                dangerouslySetInnerHTML={{ __html: renderedHtml }}
               onClick={(e) => {
+                if (handleTemplateCardClick(e, { onOpenHtmlPopup: setActiveHtmlPopup })) {
+                  return
+                }
+                const pdfBtn = e.target.closest('[data-sw-pdf-preview]')
+                if (pdfBtn) {
+                  e.preventDefault()
+                  const pdfUrl = pdfBtn.getAttribute('data-url') || ''
+                  if (pdfUrl && pdfUrl !== '#') {
+                    setActiveDocument({
+                      title: pdfBtn.getAttribute('data-title') || 'PDF दस्तावेज़',
+                      url: pdfUrl,
+                      fileUrl: pdfUrl,
+                    })
+                  }
+                  return
+                }
                 const htmlBtn = e.target.closest('[data-sw-html-toggle]')
                 if (htmlBtn) {
                   e.preventDefault()
@@ -2574,6 +2680,31 @@ function PageDetailView({
                       htmlBtn.getAttribute('data-raw-html') ||
                       '',
                   })
+                  return
+                }
+                const shareBtn = e.target.closest('[data-sw-share-btn]')
+                if (shareBtn) {
+                  e.preventDefault()
+                  const rawShareUrl = shareBtn.getAttribute('data-share-url') || ''
+                  const shareUrl =
+                    rawShareUrl && rawShareUrl !== '#'
+                      ? new URL(rawShareUrl, window.location.origin).href
+                      : window.location.href
+                  const shareTitle = shareBtn.getAttribute('data-share-title') || document.title
+                  if (navigator.share) {
+                    navigator.share({ title: shareTitle, url: shareUrl }).catch(() => {})
+                  } else if (navigator.clipboard?.writeText) {
+                    navigator.clipboard.writeText(shareUrl).then(() => {
+                      const labelEl = shareBtn.querySelector('span')
+                      if (labelEl) {
+                        const prev = labelEl.textContent
+                        labelEl.textContent = 'कॉपी हुआ ✓'
+                        setTimeout(() => {
+                          labelEl.textContent = prev
+                        }, 1600)
+                      }
+                    }).catch(() => {})
+                  }
                   return
                 }
                 const link = e.target.closest('a')
@@ -2589,6 +2720,7 @@ function PageDetailView({
                 }
               }}
             />
+            </>
           ) : null}
           {pageReader.floatingBar}
         </article>
@@ -4690,6 +4822,8 @@ export default function MainContent(props) {
   )
 
   const dismissedQuizRef = useRef('')
+  const [chapterBookmarkModal, setChapterBookmarkModal] = useState(null)
+  const [chapterHtmlPopup, setChapterHtmlPopup] = useState(null)
 
   const handleStartQuiz = useCallback(
     (quiz, options = {}) => {
@@ -4704,6 +4838,101 @@ export default function MainContent(props) {
     },
     [],
   )
+
+  const findPublishedQuizByRef = useCallback(
+    (quizId, url = '') => {
+      const targetId = String(quizId || '').trim()
+      const slugFromUrl = String(url || '').trim().split('/').filter(Boolean).pop() || ''
+      const needle = (targetId || slugFromUrl).toLowerCase()
+      if (!needle) return null
+      const pools = [
+        ...(Array.isArray(props.publishedQuizzes) ? props.publishedQuizzes : []),
+        ...(Array.isArray(props.publishedPracticeSets) ? props.publishedPracticeSets : []),
+        ...(Array.isArray(props.publishedNcertQuizzes) ? props.publishedNcertQuizzes : []),
+      ]
+      return (
+        pools.find(
+          (q) =>
+            String(q?.id || '').toLowerCase() === needle ||
+            String(q?.slug || '').toLowerCase() === needle,
+        ) || null
+      )
+    },
+    [props.publishedQuizzes, props.publishedPracticeSets, props.publishedNcertQuizzes],
+  )
+
+  useEffect(() => {
+    const onOpenPdf = (ev) => {
+      const { title, url } = ev.detail || {}
+      if (!url || url === '#') return
+      setActiveDocument({ title: title || 'PDF दस्तावेज़', url, fileUrl: url })
+    }
+    const onOpenHtmlPopup = (ev) => {
+      const { title, html } = ev.detail || {}
+      setChapterHtmlPopup({ title: title || 'विवरण', html: html || '' })
+    }
+    const onToast = (ev) => {
+      if (ev.detail) showToast(String(ev.detail))
+    }
+    const onOpenQuiz = (ev) => {
+      const { quizId, url, title } = ev.detail || {}
+      const found = findPublishedQuizByRef(quizId, url)
+      if (found) {
+        handleStartQuiz(found)
+      } else if (quizId) {
+        handleStartQuiz({ id: quizId, title: title || 'Quiz', collectionId: 'quizzes', active: true })
+      } else if (url && url !== '#' && props.onOpenPath) {
+        props.onOpenPath(url)
+      } else {
+        showToast('अभी इस बटन में क्विज़ जोड़ी नहीं गई है।')
+      }
+    }
+    const onOpenLeaderboard = (ev) => {
+      const { quizId, title } = ev.detail || {}
+      const found = findPublishedQuizByRef(quizId)
+      if (found) {
+        setLeaderboardQuiz(found)
+      } else if (quizId) {
+        setLeaderboardQuiz({ id: quizId, title: title || 'Quiz', collectionId: 'quizzes', active: true })
+      } else {
+        showToast('अभी इस अध्याय में कोई क्विज़ लिंक नहीं है।')
+      }
+    }
+    const onOpenBookmarks = (ev) => {
+      const { quizId, title } = ev.detail || {}
+      if (!quizId) {
+        showToast('अभी इस अध्याय में कोई क्विज़ लिंक नहीं है।')
+        return
+      }
+      const allBm = getEffectiveBookmarks(user?.uid, profile?.bookmarks)
+      const filtered = (Array.isArray(allBm) ? allBm : []).filter(
+        (b) => String(b?.quizId || '') === String(quizId),
+      )
+      if (filtered.length === 0) {
+        showToast('इस क्विज़ में अभी कोई प्रश्न बुकमार्क नहीं किया गया है।')
+        return
+      }
+      setChapterBookmarkModal({
+        title: title || 'बुकमार्क प्रश्न',
+        questions: filtered,
+      })
+    }
+
+    window.addEventListener('swadhyay:open-pdf', onOpenPdf)
+    window.addEventListener('swadhyay:open-html-popup', onOpenHtmlPopup)
+    window.addEventListener('swadhyay:toast', onToast)
+    window.addEventListener('swadhyay:open-quiz', onOpenQuiz)
+    window.addEventListener('swadhyay:open-quiz-leaderboard', onOpenLeaderboard)
+    window.addEventListener('swadhyay:open-quiz-bookmarks', onOpenBookmarks)
+    return () => {
+      window.removeEventListener('swadhyay:open-pdf', onOpenPdf)
+      window.removeEventListener('swadhyay:open-html-popup', onOpenHtmlPopup)
+      window.removeEventListener('swadhyay:toast', onToast)
+      window.removeEventListener('swadhyay:open-quiz', onOpenQuiz)
+      window.removeEventListener('swadhyay:open-quiz-leaderboard', onOpenLeaderboard)
+      window.removeEventListener('swadhyay:open-quiz-bookmarks', onOpenBookmarks)
+    }
+  }, [findPublishedQuizByRef, handleStartQuiz, profile?.bookmarks, props.onOpenPath, showToast, user?.uid])
 
   const handleCloseQuiz = useCallback(() => {
     const closingQuiz = activeQuiz
@@ -4893,6 +5122,18 @@ export default function MainContent(props) {
           </Suspense>
         </ErrorBoundary>
       ) : null}
+      {chapterBookmarkModal ? (
+        <Suspense fallback={null}>
+          <BookmarkedQuizModal
+            questions={chapterBookmarkModal.questions}
+            title={chapterBookmarkModal.title}
+            user={user}
+            profile={profile}
+            onClose={() => setChapterBookmarkModal(null)}
+          />
+        </Suspense>
+      ) : null}
+      <SwHtmlViewerModal item={chapterHtmlPopup} onClose={() => setChapterHtmlPopup(null)} />
       {toastMsg ? (
         <div className="share-floating-toast" role="status" aria-live="polite">
           {toastMsg}

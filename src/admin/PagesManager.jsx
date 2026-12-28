@@ -280,6 +280,7 @@ export default function PagesManager() {
   }
 
   async function handleSave(targetStatus) {
+    window.dispatchEvent(new CustomEvent('sw-editor-flush-blocks'))
     if (!form.title.trim()) {
       setStatusMessage('Please enter a page title.')
       return

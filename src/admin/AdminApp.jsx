@@ -482,7 +482,7 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
         ) : currentSection.id === 'dashboard' ? (
           <AdminDashboard onSelectSection={selectSection} refreshTick={dashboardRefreshTick} />
         ) : currentSection.id === 'posts' ? (
-          <PostsManager />
+          <PostsManager onEditorOpenChange={setPageEditorActive} />
         ) : currentSection.id === 'pages' ? (
           <PagesNavManager initialTab="pages" onEditorOpenChange={setPageEditorActive} />
         ) : currentSection.id === 'categories' ? (

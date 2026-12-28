@@ -122,6 +122,51 @@ export async function uploadMediaFile({ file, folder = 'general', idToken, user,
   return { id: created.id, ...metadata }
 }
 
+export function resolveReliableMediaUrl(uploaded) {
+  if (!uploaded) return ''
+  if (uploaded.objectKey) {
+    const encodedKey = encodeURIComponent(uploaded.objectKey).replace(/%2F/g, '/')
+    return `${WORKER_API_URL}/media/${encodedKey}`
+  }
+  return uploaded.url || ''
+}
+
+export async function uploadInlineDataImagesInHtml(html, { idToken, user } = {}) {
+  const raw = String(html || '')
+  if (!raw || !raw.includes('data:image/') || !idToken) return raw
+  try {
+    const doc = new DOMParser().parseFromString(raw, 'text/html')
+    const imgs = Array.from(doc.querySelectorAll('img[src^="data:image/"]'))
+    if (imgs.length === 0) return raw
+
+    for (let i = 0; i < imgs.length; i += 1) {
+      const img = imgs[i]
+      const dataUrl = img.getAttribute('src') || ''
+      if (!dataUrl.startsWith('data:image/')) continue
+      try {
+        const resp = await fetch(dataUrl)
+        const blob = await resp.blob()
+        const ext = (blob.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '') || 'png'
+        const altBase = (img.getAttribute('alt') || `pasted-image-${i + 1}`)
+          .replace(/\.[^.]+$/, '')
+          .replace(/[^a-z0-9_-]+/gi, '-')
+          .slice(0, 40) || `image-${i + 1}`
+        const file = new File([blob], `${altBase}.${ext}`, { type: blob.type || 'image/png' })
+        const uploaded = await uploadMediaFile({ file, folder: 'general', idToken, user })
+        const finalUrl = resolveReliableMediaUrl(uploaded)
+        if (finalUrl) {
+          img.setAttribute('src', finalUrl)
+        }
+      } catch {
+        // leave as-is if individual upload fails
+      }
+    }
+    return doc.body.innerHTML
+  } catch {
+    return raw
+  }
+}
+
 export async function replaceMediaFile({ mediaItem, file, idToken, onProgress }) {
   const firestore = ensureDb()
   if (!idToken) throw new Error('Missing Firebase auth token. Please sign in again.')

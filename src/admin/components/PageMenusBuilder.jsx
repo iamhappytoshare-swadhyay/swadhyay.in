@@ -6,7 +6,9 @@ import {
   ChevronRight,
   FileText,
   FolderTree,
+  GripVertical,
   Link2,
+  Pencil,
   Plus,
   Trash2,
 } from 'lucide-react'
@@ -28,7 +30,10 @@ function reorderList(list, fromIdx, toIdx) {
 }
 
 function hasTextContent(html) {
-  return Boolean(html && String(html).replace(/<[^>]+>/g, '').trim())
+  if (!html) return false
+  const s = String(html)
+  if (/data-sw-|<(?:img|iframe|video|audio|svg|table|hr)\b/i.test(s)) return true
+  return Boolean(s.replace(/<[^>]+>/g, '').trim())
 }
 
 function hasItemContent(item) {
@@ -44,12 +49,35 @@ export default function PageMenusBuilder({
   allowPdfUpload = false,
   canvasMode = false,
   onEditorActivate,
+  onSelectTarget,
 }) {
   const menus = Array.isArray(value) ? value : []
-  const [expanded, setExpanded] = useState(menus.length > 0)
+  const [expanded, setExpanded] = useState(!canvasMode && menus.length > 0)
   const [openContentKey, setOpenContentKey] = useState('')
   const [targetMenuIdx, setTargetMenuIdx] = useState(0)
+  const [targetSubIdx, setTargetSubIdx] = useState(0)
+
+  function selectTarget(nextMenuIdx, nextSubIdx = 0) {
+    setTargetMenuIdx(nextMenuIdx)
+    setTargetSubIdx(nextSubIdx)
+    onSelectTarget?.({ menuIdx: nextMenuIdx, subIdx: nextSubIdx })
+  }
+  const [dragMenuIdx, setDragMenuIdx] = useState(-1)
+  const [dragSub, setDragSub] = useState(null)
   const editorRefs = useRef({})
+  const menuInputRefs = useRef({})
+  const subInputRefs = useRef({})
+
+  function focusAndScrollTo(refMap, key) {
+    setExpanded(true)
+    setTimeout(() => {
+      const el = refMap.current[key]
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        el.focus()
+      }
+    }, 40)
+  }
 
   function emit(nextMenus) {
     onChange(nextMenus)
@@ -68,11 +96,15 @@ export default function PageMenusBuilder({
       submenus: [],
     }
     emit([...menus, nextMenu])
+    selectTarget(menus.length, 0)
   }
 
   function handleUpdateMenu(menuIdx, patch) {
     const next = menus.map((m, idx) => (idx === menuIdx ? { ...m, ...patch } : m))
     emit(next)
+    if (menuIdx === targetMenuIdx) {
+      selectTarget(menuIdx, currentSubs.length)
+    }
   }
 
   function handleDeleteMenu(menuIdx) {
@@ -217,6 +249,70 @@ export default function PageMenusBuilder({
       {/* Stacked Quick Controls: मेन्यू जोड़ें -> सब मेन्यू जोड़ें */}
       <div style={{ marginTop: canvasMode ? 0 : 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {menus.map((m, idx) => {
+            const label = m.labelHi || m.labelEn || `मेन्यू #${idx + 1}`
+            const isSelected = idx === (targetMenuIdx >= 0 && targetMenuIdx < menus.length ? targetMenuIdx : 0)
+            return (
+              <div
+                key={m.id || idx}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  padding: '4px 6px 4px 10px',
+                  borderRadius: 7,
+                  border: isSelected ? '1.5px solid #2563eb' : '1px solid var(--border, #cbd5e1)',
+                  background: isSelected ? 'rgba(59, 130, 246, 0.14)' : 'var(--input-bg, #ffffff)',
+                  color: 'var(--text, #0f172a)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!canvasMode) setExpanded(true)
+                    selectTarget(idx, 0)
+                  }}
+                  title={label}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    padding: '2px 0',
+                    color: 'inherit',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {label}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectTarget(idx, 0)
+                    focusAndScrollTo(menuInputRefs, idx)
+                  }}
+                  title={`"${label}" को एडिट करें`}
+                  aria-label={`"${label}" को एडिट करें`}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: 22,
+                    height: 22,
+                    padding: 0,
+                    borderRadius: 5,
+                    border: '1px solid transparent',
+                    background: 'transparent',
+                    color: 'inherit',
+                    opacity: 0.72,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Pencil size={12} />
+                </button>
+              </div>
+            )
+          })}
           <button
             type="button"
             className="adm-btn-secondary"
@@ -232,6 +328,73 @@ export default function PageMenusBuilder({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {(() => {
+            const safeIdx = targetMenuIdx >= 0 && targetMenuIdx < menus.length ? targetMenuIdx : 0
+            const activeSubs = Array.isArray(menus[safeIdx]?.submenus) ? menus[safeIdx].submenus : []
+            return activeSubs.map((sub, sIdx) => {
+              const subLabel = sub?.labelHi || sub?.labelEn || `सबमेन्यू #${sIdx + 1}`
+              const isSubSelected = sIdx === targetSubIdx
+              return (
+                <div
+                  key={sub?.id || sIdx}
+                  title={subLabel}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    padding: '4px 6px 4px 10px',
+                    borderRadius: 7,
+                    border: isSubSelected ? '1.5px solid #2563eb' : '1px solid var(--border, #cbd5e1)',
+                    background: isSubSelected ? 'rgba(59, 130, 246, 0.14)' : 'var(--input-bg, #ffffff)',
+                    color: 'var(--text, #0f172a)',
+                    fontSize: '0.8rem',
+                    fontWeight: 500,
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => selectTarget(safeIdx, sIdx)}
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      padding: '1px 0',
+                      color: 'inherit',
+                      fontSize: 'inherit',
+                      fontWeight: isSubSelected ? 600 : 500,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {subLabel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      selectTarget(safeIdx, sIdx)
+                      focusAndScrollTo(subInputRefs, `${safeIdx}_${sIdx}`)
+                    }}
+                    title={`"${subLabel}" को एडिट करें`}
+                    aria-label={`"${subLabel}" को एडिट करें`}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      width: 20,
+                      height: 20,
+                      padding: 0,
+                      borderRadius: 5,
+                      border: '1px solid transparent',
+                      background: 'transparent',
+                      color: 'inherit',
+                      opacity: 0.72,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <Pencil size={11} />
+                  </button>
+                </div>
+              )
+            })
+          })()}
           <button
             type="button"
             className="adm-btn-secondary"
@@ -273,7 +436,7 @@ export default function PageMenusBuilder({
           {menus.length > 1 ? (
             <select
               value={targetMenuIdx >= 0 && targetMenuIdx < menus.length ? targetMenuIdx : 0}
-              onChange={(e) => setTargetMenuIdx(Number(e.target.value) || 0)}
+              onChange={(e) => selectTarget(Number(e.target.value) || 0, 0)}
               style={{
                 padding: '5px 8px',
                 borderRadius: 7,
@@ -302,6 +465,18 @@ export default function PageMenusBuilder({
 
       {expanded && (!canvasMode || menus.length > 0) ? (
         <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {canvasMode ? (
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                className="adm-btn-secondary"
+                onClick={() => setExpanded(false)}
+                style={{ padding: '4px 10px', fontSize: '0.76rem' }}
+              >
+                ✕ बंद करें
+              </button>
+            </div>
+          ) : null}
           {menus.length > 0 && onChangeDefault ? (
             <div
               style={{
@@ -412,8 +587,24 @@ export default function PageMenusBuilder({
               return (
                 <div
                   key={menu.id || mIdx}
+                  draggable
+                  onDragStart={(e) => {
+                    setDragMenuIdx(mIdx)
+                    e.dataTransfer.effectAllowed = 'move'
+                  }}
+                  onDragOver={(e) => {
+                    if (dragMenuIdx >= 0 && dragMenuIdx !== mIdx) e.preventDefault()
+                  }}
+                  onDrop={(e) => {
+                    if (dragMenuIdx >= 0 && dragMenuIdx !== mIdx) {
+                      e.preventDefault()
+                      handleMoveMenu(dragMenuIdx, mIdx)
+                    }
+                    setDragMenuIdx(-1)
+                  }}
+                  onDragEnd={() => setDragMenuIdx(-1)}
                   style={{
-                    border: '1px solid var(--border, #cbd5e1)',
+                    border: dragMenuIdx === mIdx ? '1.5px dashed #2563eb' : '1px solid var(--border, #cbd5e1)',
                     borderRadius: 10,
                     padding: 12,
                     background: 'var(--card-bg, #ffffff)',
@@ -433,15 +624,21 @@ export default function PageMenusBuilder({
                     }}
                   >
                     <span
+                      title="खींचकर क्रम बदलें"
                       style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
                         fontSize: '0.78rem',
                         fontWeight: 700,
                         padding: '2px 8px',
                         borderRadius: 6,
                         background: 'rgba(59, 130, 246, 0.12)',
                         color: '#2563eb',
+                        cursor: 'grab',
                       }}
                     >
+                      <GripVertical size={13} />
                       मेन्यू #{mIdx + 1}
                     </span>
 
@@ -528,6 +725,9 @@ export default function PageMenusBuilder({
                       }}
                     />
                     <input
+                      ref={(el) => {
+                        menuInputRefs.current[mIdx] = el
+                      }}
                       type="text"
                       value={menu.labelHi || ''}
                       onChange={(e) => handleUpdateMenu(mIdx, { labelHi: e.target.value })}
@@ -638,8 +838,32 @@ export default function PageMenusBuilder({
                       return (
                         <div
                           key={sub.id || sIdx}
+                          draggable
+                          onDragStart={(e) => {
+                            e.stopPropagation()
+                            setDragSub({ menuIdx: mIdx, subIdx: sIdx })
+                            e.dataTransfer.effectAllowed = 'move'
+                          }}
+                          onDragOver={(e) => {
+                            if (dragSub && dragSub.menuIdx === mIdx && dragSub.subIdx !== sIdx) {
+                              e.preventDefault()
+                              e.stopPropagation()
+                            }
+                          }}
+                          onDrop={(e) => {
+                            if (dragSub && dragSub.menuIdx === mIdx && dragSub.subIdx !== sIdx) {
+                              e.preventDefault()
+                              e.stopPropagation()
+                              handleMoveSubmenu(mIdx, dragSub.subIdx, sIdx)
+                            }
+                            setDragSub(null)
+                          }}
+                          onDragEnd={() => setDragSub(null)}
                           style={{
-                            border: '1px solid var(--border, #cbd5e1)',
+                            border:
+                              dragSub && dragSub.menuIdx === mIdx && dragSub.subIdx === sIdx
+                                ? '1.5px dashed #2563eb'
+                                : '1px solid var(--border, #cbd5e1)',
                             borderRadius: 8,
                             padding: 9,
                             background: 'var(--surface-2, rgba(148, 163, 184, 0.05))',
@@ -657,7 +881,19 @@ export default function PageMenusBuilder({
                               flexWrap: 'wrap',
                             }}
                           >
-                            <span style={{ fontSize: '0.75rem', fontWeight: 700, opacity: 0.78 }}>
+                            <span
+                              title="खींचकर क्रम बदलें"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 3,
+                                fontSize: '0.75rem',
+                                fontWeight: 700,
+                                opacity: 0.82,
+                                cursor: 'grab',
+                              }}
+                            >
+                              <GripVertical size={12} />
                               सबमेन्यू #{sIdx + 1}
                             </span>
                             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -744,6 +980,9 @@ export default function PageMenusBuilder({
                               }}
                             />
                             <input
+                              ref={(el) => {
+                                subInputRefs.current[`${mIdx}_${sIdx}`] = el
+                              }}
                               type="text"
                               value={sub.labelHi || ''}
                               onChange={(e) =>

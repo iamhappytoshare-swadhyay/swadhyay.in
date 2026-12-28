@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
-import { EditorContent, useEditor } from '@tiptap/react'
+import { EditorContent, ReactNodeViewRenderer, useEditor } from '@tiptap/react'
 import { CellSelection, cellAround } from '@tiptap/pm/tables'
 import StarterKit from '@tiptap/starter-kit'
 import Image from '@tiptap/extension-image'
@@ -46,23 +46,89 @@ import {
 } from 'lucide-react'
 import { renderLatexPreview, renderMathInHtml } from '../../utils/renderMathHtml.js'
 import { decodeUtf8B64 } from '../../utils/swCodec.js'
+import { useAuth } from '../../context/AuthContext.jsx'
+import { WORKER_API_URL } from '../../config/constants.js'
+import { resolveReliableMediaUrl, uploadMediaFile } from '../../services/mediaService.js'
 import SwHtmlViewerModal from '../../components/SwHtmlViewerModal.jsx'
 import MediaLibrary from '../MediaLibrary.jsx'
-import { ActionButton, JumpBreak, LineHeight, StyledText, SwContainerCard, SwHtmlBlock, TableStyling, VideoEmbed, resolveVideoEmbed } from './tiptapExtensions.js'
+import {
+  ActionButton,
+  JumpBreak,
+  LineHeight,
+  StyledText,
+  SwAlertBox,
+  SwContainerCard,
+  SwFaqBox,
+  SwHtmlBlock,
+  SwKeyInfoBox,
+  SwPdfCard,
+  SwQuickLinks,
+  SwTemplateContainer,
+  TableStyling,
+  VideoEmbed,
+  resolveVideoEmbed,
+} from './tiptapExtensions.js'
+import { SwEffectCheckboxes } from './SwBlockNodeViews.jsx'
+import { SwImageNodeView } from './SwRichBlockNodeViews.jsx'
 
 const ResizableImage = Image.extend({
+  draggable: true,
   addAttributes() {
     return {
       ...this.parent?.(),
       width: {
-        default: '100%',
-        parseHTML: (element) => element.style.width || element.getAttribute('width') || '100%',
+        default: '320px',
+        parseHTML: (element) => element.getAttribute('data-sw-width') || element.style.width || element.getAttribute('width') || '320px',
         renderHTML: (attributes) =>
           attributes.width
-            ? { style: `width: ${attributes.width}; max-width: 100%; height: auto;` }
+            ? {
+                'data-sw-width': attributes.width,
+                style: `width: ${attributes.width}; max-width: 100%; height: auto;`,
+              }
             : {},
       },
+      align: {
+        default: 'right',
+        parseHTML: (element) => element.getAttribute('data-sw-align') || 'right',
+        renderHTML: (attributes) => ({ 'data-sw-align': attributes.align || 'right' }),
+      },
+      wrap: {
+        default: 'right',
+        parseHTML: (element) => element.getAttribute('data-sw-wrap') || 'right',
+        renderHTML: (attributes) => ({ 'data-sw-wrap': attributes.wrap || 'right' }),
+      },
+      border: {
+        default: false,
+        parseHTML: (element) => element.getAttribute('data-sw-border') === 'true',
+        renderHTML: (attributes) => (attributes.border ? { 'data-sw-border': 'true' } : {}),
+      },
+      rounded: {
+        default: true,
+        parseHTML: (element) => element.getAttribute('data-sw-rounded') !== 'false',
+        renderHTML: (attributes) => (attributes.rounded === false ? { 'data-sw-rounded': 'false' } : {}),
+      },
+      caption: {
+        default: '',
+        parseHTML: (element) => element.getAttribute('data-sw-caption') || '',
+        renderHTML: (attributes) => (attributes.caption ? { 'data-sw-caption': attributes.caption } : {}),
+      },
     }
+  },
+  renderHTML({ HTMLAttributes }) {
+    const align = HTMLAttributes['data-sw-align'] || 'right'
+    const wrap = HTMLAttributes['data-sw-wrap'] || 'right'
+    const border = HTMLAttributes['data-sw-border'] === 'true'
+    const rounded = HTMLAttributes['data-sw-rounded'] !== 'false'
+    return [
+      'img',
+      {
+        ...HTMLAttributes,
+        class: `sw-rich-img sw-img-wrap-${wrap} sw-img-align-${align}${border ? ' is-bordered' : ''}${rounded ? ' is-rounded' : ''}`,
+      },
+    ]
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(SwImageNodeView)
   },
 })
 
@@ -155,11 +221,71 @@ function stripHtmlText(html) {
     .trim()
 }
 
-function normalizePastedTableHtml(html) {
+function normalizePastedHtml(html) {
   const raw = String(html || '')
-  if (!/<table[\s>]/i.test(raw)) return raw
+  if (!raw || !/<[a-z][\s\S]*>/i.test(raw)) return raw
   try {
     const doc = new DOMParser().parseFromString(raw, 'text/html')
+
+    // 1. Convert legacy <font> tags to <span>
+    const FONT_SIZE_MAP = { 1: '10px', 2: '13px', 3: '16px', 4: '18px', 5: '24px', 6: '32px', 7: '48px' }
+    doc.querySelectorAll('font').forEach((fontEl) => {
+      const span = doc.createElement('span')
+      if (fontEl.getAttribute('color')) span.style.color = fontEl.getAttribute('color')
+      if (fontEl.getAttribute('face')) span.style.fontFamily = fontEl.getAttribute('face')
+      const sz = fontEl.getAttribute('size')
+      if (sz && FONT_SIZE_MAP[sz]) span.style.fontSize = FONT_SIZE_MAP[sz]
+      if (fontEl.getAttribute('style')) {
+        span.setAttribute('style', `${fontEl.getAttribute('style')};${span.getAttribute('style') || ''}`)
+      }
+      span.innerHTML = fontEl.innerHTML
+      fontEl.replaceWith(span)
+    })
+
+    // 2. Convert <mark> to <span style="background-color: ...">
+    doc.querySelectorAll('mark').forEach((markEl) => {
+      const span = doc.createElement('span')
+      span.style.backgroundColor = markEl.style.backgroundColor || '#fef08a'
+      if (markEl.style.color) span.style.color = markEl.style.color
+      span.innerHTML = markEl.innerHTML
+      markEl.replaceWith(span)
+    })
+
+    // 3. Preserve CSS bold/italic/underline/strikethrough on <span> (Google Docs / MS Word)
+    doc.querySelectorAll('span').forEach((span) => {
+      const fw = (span.style.fontWeight || '').toLowerCase()
+      const fs = (span.style.fontStyle || '').toLowerCase()
+      const td = (span.style.textDecoration || span.style.textDecorationLine || '').toLowerCase()
+      const isBold = fw === 'bold' || fw === 'bolder' || (Number(fw) >= 600)
+      const isItalic = fs === 'italic' || fs === 'oblique'
+      const isUnderline = td.includes('underline')
+      const isStrike = td.includes('line-through')
+      if (!isBold && !isItalic && !isUnderline && !isStrike) return
+
+      let inner = span.innerHTML
+      if (isStrike) inner = `<s>${inner}</s>`
+      if (isUnderline) inner = `<u>${inner}</u>`
+      if (isItalic) inner = `<em>${inner}</em>`
+      if (isBold) inner = `<strong>${inner}</strong>`
+      span.innerHTML = inner
+    })
+
+    // 4. Lift inline text styles from block elements (<p>, <div>, <li>, <h1>-<h6>) to inner <span>
+    doc.querySelectorAll('p, div, li, h1, h2, h3, h4, h5, h6').forEach((blk) => {
+      const { color, backgroundColor, fontSize, fontFamily } = blk.style || {}
+      if (!color && !backgroundColor && !fontSize && !fontFamily) return
+      const span = doc.createElement('span')
+      if (color) span.style.color = color
+      if (backgroundColor) span.style.backgroundColor = backgroundColor
+      if (fontSize) span.style.fontSize = fontSize
+      if (fontFamily) span.style.fontFamily = fontFamily
+      while (blk.firstChild) {
+        span.appendChild(blk.firstChild)
+      }
+      blk.appendChild(span)
+    })
+
+    // 5. Normalize pasted tables while preserving inner text formatting
     const tables = doc.querySelectorAll('table')
     tables.forEach((tbl) => {
       if (!tbl.getAttribute('data-sw-theme')) {
@@ -192,7 +318,6 @@ function normalizePastedTableHtml(html) {
       tbl.querySelectorAll('tr, th, td').forEach((el) => {
         el.style.removeProperty('background')
         el.style.removeProperty('background-color')
-        el.style.removeProperty('color')
         el.style.removeProperty('width')
         el.style.removeProperty('min-width')
       })
@@ -240,12 +365,14 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
   const [btnLabel, setBtnLabel] = useState('')
   const [btnUrl, setBtnUrl] = useState('')
   const [btnTone, setBtnTone] = useState('primary')
-  const [btnShimmer, setBtnShimmer] = useState(false)
-  const [btnBlinkDot, setBtnBlinkDot] = useState(false)
-  const [btnLiveBadge, setBtnLiveBadge] = useState(false)
+  const [btnSize, setBtnSize] = useState('md')
+  const [btnEffects, setBtnEffects] = useState({ effectsJson: '{}', shimmer: false, blinkDot: false, liveBadge: false })
   const [pasteTableRaw, setPasteTableRaw] = useState('')
   const [activeHtmlPopup, setActiveHtmlPopup] = useState(null)
+  const [imgUploadMsg, setImgUploadMsg] = useState('')
   const savedSelectionRef = useRef(null)
+  const uploadFilesRef = useRef(null)
+  const { user, getIdToken } = useAuth()
 
   const editor = useEditor({
     extensions: [
@@ -254,7 +381,7 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
         link: { openOnClick: false },
       }),
       TextAlign.configure({ types: ['heading', 'paragraph'] }),
-      ResizableImage.configure({ inline: false, allowBase64: false }),
+      ResizableImage.configure({ inline: false, allowBase64: true }),
       TableKit.configure({ table: { resizable: true } }),
       StyledText,
       LineHeight,
@@ -264,6 +391,12 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
       TableStyling,
       SwHtmlBlock,
       SwContainerCard,
+      SwQuickLinks,
+      SwPdfCard,
+      SwAlertBox,
+      SwFaqBox,
+      SwKeyInfoBox,
+      SwTemplateContainer,
     ],
     content: value || '',
     editorProps: {
@@ -272,7 +405,43 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
         'data-placeholder': placeholder,
         spellcheck: spellcheck ? 'true' : 'false',
       },
-      transformPastedHTML: (html) => normalizePastedTableHtml(html),
+      transformPastedHTML: (html) => normalizePastedHtml(html),
+      handlePaste: (view, event) => {
+        const dt = event.clipboardData
+        if (!dt) return false
+        const isImg = (f) =>
+          Boolean((f?.type && f.type.startsWith('image/')) || /\.(png|jpe?g|webp|gif)$/i.test(f?.name || ''))
+        const imageFiles = []
+        if (dt.files && dt.files.length > 0) {
+          for (const f of dt.files) {
+            if (isImg(f)) imageFiles.push(f)
+          }
+        } else if (dt.items && dt.items.length > 0) {
+          for (const item of dt.items) {
+            if (item.kind === 'file') {
+              const f = item.getAsFile()
+              if (f && isImg(f)) imageFiles.push(f)
+            }
+          }
+        }
+        if (imageFiles.length === 0) return false
+        event.preventDefault()
+        uploadFilesRef.current?.(imageFiles, view.state.selection.from)
+        return true
+      },
+      handleDrop: (view, event, _slice, moved) => {
+        if (moved) return false
+        const dt = event.dataTransfer
+        if (!dt || !dt.files || dt.files.length === 0) return false
+        const isImg = (f) =>
+          Boolean((f?.type && f.type.startsWith('image/')) || /\.(png|jpe?g|webp|gif)$/i.test(f?.name || ''))
+        const imageFiles = Array.from(dt.files).filter(isImg)
+        if (imageFiles.length === 0) return false
+        event.preventDefault()
+        const coords = view.posAtCoords({ left: event.clientX, top: event.clientY })
+        uploadFilesRef.current?.(imageFiles, coords?.pos)
+        return true
+      },
     },
     onSelectionUpdate: ({ editor: activeEditor }) => {
       const { from, to } = activeEditor.state.selection
@@ -288,6 +457,68 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
       onActivate?.()
     },
   })
+
+  useEffect(() => {
+    uploadFilesRef.current = async (files, insertPos) => {
+      if (!editor || !files?.length) return
+      setImgUploadMsg(`इमेज अपलोड हो रही है (${files.length})...`)
+      const readAsDataUrl = (file) =>
+        new Promise((resolve) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
+          reader.onerror = () => resolve('')
+          reader.readAsDataURL(file)
+        })
+      try {
+        const idToken = await getIdToken().catch(() => '')
+        let pos = typeof insertPos === 'number' ? insertPos : editor.state.selection.from
+        for (const file of files) {
+          let imgSrc = ''
+          if (idToken) {
+            try {
+              const uploaded = await uploadMediaFile({
+                file,
+                folder: 'general',
+                idToken,
+                user,
+              })
+              imgSrc = resolveReliableMediaUrl(uploaded)
+            } catch {
+              imgSrc = ''
+            }
+          }
+          if (!imgSrc) {
+            imgSrc = await readAsDataUrl(file)
+          }
+          if (imgSrc) {
+            const maxPos = editor.state.doc.content.size
+            const safePos = Math.min(Math.max(0, pos), maxPos)
+            editor
+              .chain()
+              .focus()
+              .setTextSelection(safePos)
+              .insertContent({
+                type: 'image',
+                attrs: {
+                  src: imgSrc,
+                  alt: file.name || 'Image',
+                  width: '320px',
+                  wrap: 'right',
+                  align: 'right',
+                },
+              })
+              .run()
+            pos = editor.state.selection.to
+          }
+        }
+        setImgUploadMsg('इमेज जुड़ गई ✓')
+        window.setTimeout(() => setImgUploadMsg(''), 2500)
+      } catch (err) {
+        setImgUploadMsg(`इमेज अपलोड त्रुटि: ${err?.message || 'विफल'}`)
+        window.setTimeout(() => setImgUploadMsg(''), 4000)
+      }
+    }
+  }, [editor, getIdToken, user])
 
   useEffect(() => {
     if (!editor?.view?.dom) return
@@ -462,7 +693,7 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
         setMode('visual')
         editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
       },
-      insertButton: ({ label, url, tone = 'primary', shimmer = false, blinkDot = false, liveBadge = false }) => {
+      insertButton: ({ label, url, tone = 'primary', size = 'md', shimmer = false, blinkDot = false, liveBadge = false, effectsJson = '{}' }) => {
         if (!editor) return
         setMode('visual')
         insertAtSavedSelection({
@@ -471,9 +702,11 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
             label: label || 'बटन',
             url: url || '#',
             tone,
+            size,
             shimmer: Boolean(shimmer),
             blinkDot: Boolean(blinkDot),
             liveBadge: Boolean(liveBadge),
+            effectsJson: effectsJson || '{}',
           },
         })
       },
@@ -483,9 +716,8 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
         setBtnLabel('')
         setBtnUrl('')
         setBtnTone('primary')
-        setBtnShimmer(false)
-        setBtnBlinkDot(false)
-        setBtnLiveBadge(false)
+        setBtnSize('md')
+        setBtnEffects({ effectsJson: '{}', shimmer: false, blinkDot: false, liveBadge: false })
         setModal('button')
       },
       openPasteTableModal: () => {
@@ -505,9 +737,123 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
       insertContainerCard: () => {
         if (!editor) return
         setMode('visual')
+        insertAtSavedSelection([
+          {
+            type: 'swContainerCard',
+            attrs: { title: '', theme: 'royal' },
+            content: [{ type: 'paragraph' }],
+          },
+          {
+            type: 'paragraph',
+          },
+        ])
+      },
+      insertQuickLinks: () => {
+        if (!editor) return
+        setMode('visual')
         insertAtSavedSelection({
-          type: 'swContainerCard',
-          attrs: { title: '', theme: 'royal', itemsJson: '[]' },
+          type: 'swQuickLinks',
+          attrs: {
+            linksJson: JSON.stringify([
+              { id: 'ql_1', label: 'Apply Online', url: '#', tone: 'primary' },
+              { id: 'ql_2', label: 'Notification', url: '#', tone: 'emerald' },
+            ]),
+            size: 'sm',
+            align: 'left',
+          },
+        })
+      },
+      insertPdfCard: () => {
+        if (!editor) return
+        setMode('visual')
+        insertAtSavedSelection({
+          type: 'swPdfCard',
+          attrs: { title: '', url: '', sizeLabel: '', note: '', theme: 'royal' },
+        })
+      },
+      insertAlertBox: () => {
+        if (!editor) return
+        setMode('visual')
+        insertAtSavedSelection({
+          type: 'swAlertBox',
+          attrs: { variant: 'info', theme: 'royal', title: 'महत्वपूर्ण सूचना', body: '' },
+        })
+      },
+      insertFaqBox: () => {
+        if (!editor) return
+        setMode('visual')
+        insertAtSavedSelection({
+          type: 'swFaqBox',
+          attrs: {
+            theme: 'royal',
+            itemsJson: JSON.stringify([{ id: 'fq_1', q: '', a: '', defaultOpen: true }]),
+          },
+        })
+      },
+      insertKeyInfoBox: () => {
+        if (!editor) return
+        setMode('visual')
+        insertAtSavedSelection({
+          type: 'swKeyInfoBox',
+          attrs: {
+            title: 'महत्वपूर्ण तिथियाँ एवं जानकारी',
+            theme: 'indigo',
+            cols: '3',
+            itemsJson: JSON.stringify([
+              { id: 'ki_1', label: 'आवेदन शुरू', value: '', highlight: false },
+              { id: 'ki_2', label: 'अंतिम तिथि', value: '', highlight: true },
+              { id: 'ki_3', label: 'परीक्षा तिथि', value: '', highlight: false },
+            ]),
+          },
+        })
+      },
+      insertTemplateContainer: (variant = 'quiz_action') => {
+        if (!editor) return
+        setMode('visual')
+        const isChapter = variant === 'chapter_action'
+        insertAtSavedSelection({
+          type: 'swTemplateContainer',
+          attrs: isChapter
+            ? {
+                variant: 'chapter_action',
+                title: 'अध्याय 1: शीर्षक यहाँ लिखें',
+                theme: 'red',
+                playLabel: 'शेयर',
+                playUrl: '#',
+                row1Json: JSON.stringify([
+                  { id: 'r1_1', label: 'अध्याय पढ़ें', url: '#', action: 'pdf_read' },
+                  { id: 'r1_2', label: 'डाउनलोड', url: '#', action: 'pdf_download' },
+                  { id: 'r1_3', label: 'Download', url: '#', action: 'pdf_download' },
+                ]),
+                row2Json: JSON.stringify([
+                  { id: 'r2_1', label: 'सारांश', url: '#', action: 'doc_popup', rawHtml: '' },
+                  { id: 'r2_2', label: 'शब्दावली', url: '#', action: 'doc_popup', rawHtml: '' },
+                  { id: 'r2_3', label: 'वन लाइनर', url: '#', action: 'doc_popup', rawHtml: '' },
+                ]),
+                row3Json: JSON.stringify([
+                  { id: 'r3_1', label: 'क्विज़', url: '#', action: 'quiz_play', quizId: '', quizTitle: '' },
+                  { id: 'r3_2', label: 'बुकमार्क प्रश्न', url: '#', action: 'quiz_bookmarks', quizId: '', quizTitle: '' },
+                  { id: 'r3_3', label: 'लीडरबोर्ड', url: '#', action: 'quiz_leaderboard', quizId: '', quizTitle: '' },
+                ]),
+              }
+            : {
+                variant: variant || 'quiz_action',
+                title: 'UP PGT 2026 GK All Shift Topicwise Questions',
+                theme: 'red',
+                playLabel: 'Start',
+                playUrl: '/quiz',
+                row1Json: JSON.stringify([
+                  { id: 'r1_1', label: 'कुल प्रश्न : 120', url: '#' },
+                  { id: 'r1_2', label: '1 लाइनर', url: '#' },
+                  { id: 'r1_3', label: 'शेयर', url: '#' },
+                ]),
+                row2Json: JSON.stringify([
+                  { id: 'r2_1', label: 'बुकमार्क्ड प्रश्नों की क्विज', url: '#' },
+                  { id: 'r2_2', label: 'प्रैक्टिस सेट', url: '#' },
+                  { id: 'r2_3', label: 'लीडरबोर्ड', url: '#' },
+                ]),
+                row3Json: '[]',
+              },
         })
       },
       focus: () => {
@@ -1621,9 +1967,8 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
                 label: btnLabel.trim(),
                 url: btnUrl.trim() || '#',
                 tone: btnTone || 'primary',
-                shimmer: btnShimmer,
-                blinkDot: btnBlinkDot,
-                liveBadge: btnLiveBadge,
+                size: btnSize || 'md',
+                ...btnEffects,
               },
             })
             setModal(null)
@@ -1650,20 +1995,16 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
             <option value="rose">लाल / गुलाबी (Rose)</option>
             <option value="purple">बैंगनी (Purple)</option>
           </select>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, width: '100%', fontSize: '0.82rem', fontWeight: 600 }}>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-              <input type="checkbox" checked={btnShimmer} onChange={(e) => setBtnShimmer(e.target.checked)} />
-              <span>✨ शिमर (Shimmer)</span>
-            </label>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-              <input type="checkbox" checked={btnBlinkDot} onChange={(e) => setBtnBlinkDot(e.target.checked)} />
-              <span>🟢 ब्लिंक डॉट (Blink Dot)</span>
-            </label>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-              <input type="checkbox" checked={btnLiveBadge} onChange={(e) => setBtnLiveBadge(e.target.checked)} />
-              <span>Live बैज</span>
-            </label>
-          </div>
+          <select value={btnSize} onChange={(e) => setBtnSize(e.target.value)} aria-label="बटन साइज" title="बटन का आकार">
+            <option value="lg">बड़ा</option>
+            <option value="md">मध्यम</option>
+            <option value="sm">छोटा</option>
+            <option value="xs">बहुत छोटा</option>
+          </select>
+          <SwEffectCheckboxes
+            effects={btnEffects}
+            onChange={(patch) => setBtnEffects(patch)}
+          />
           <button type="submit" className="admin-pill-link is-primary">
             कर्सर पर बटन जोड़ें
           </button>
@@ -1732,6 +2073,21 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
       ) : null}
 
       <div className="rte-body" ref={rteBodyRef} style={{ position: 'relative' }}>
+        {imgUploadMsg ? (
+          <div
+            role="status"
+            style={{
+              padding: '6px 12px',
+              fontSize: '0.78rem',
+              fontWeight: 700,
+              background: imgUploadMsg.includes('त्रुटि') ? 'rgba(239, 68, 68, 0.14)' : 'rgba(37, 99, 235, 0.12)',
+              color: imgUploadMsg.includes('त्रुटि') ? '#dc2626' : '#1d4ed8',
+              borderBottom: '1px solid var(--border, #cbd5e1)',
+            }}
+          >
+            {imgUploadMsg}
+          </div>
+        ) : null}
         {mode === 'visual' && colDragBar && colDragBar.cols.length > 1 ? (
           <div
             aria-label="कॉलम ड्रैग करके क्रम बदलें"

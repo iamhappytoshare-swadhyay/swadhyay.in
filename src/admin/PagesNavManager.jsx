@@ -1,23 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { adminConfirm } from './adminDialog.jsx'
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Calendar,
+  Check,
   CheckCircle2,
   ClipboardPaste,
   Code2,
   Compass,
+  Copy,
   Edit3,
   ExternalLink,
   Eye,
   EyeOff,
   FileText,
+  GripVertical,
   Heading1,
   Heading2,
   HelpCircle,
   Layers,
+  LayoutTemplate,
   Link2,
+  ListChecks,
   Maximize2,
   Menu as MenuIcon,
   Minimize2,
@@ -29,9 +36,11 @@ import {
   Search,
   Send,
   Table2,
+  Tags,
   Trash2,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
+import { uploadInlineDataImagesInHtml } from '../services/mediaService.js'
 import {
   deletePage,
   listPages,
@@ -54,8 +63,31 @@ import { navigateToPath } from '../routes.js'
 import RichTextEditor from './components/RichTextEditor.jsx'
 import InteractiveCardBuilder from './components/InteractiveCardBuilder.jsx'
 import PageMenusBuilder from './components/PageMenusBuilder.jsx'
+import MediaLibrary from './MediaLibrary.jsx'
 
 const BUILTIN_ROUTES = new Set(['/home', '/quiz', '/pyq', '/history', '/geography', '/ncert'])
+
+const PAGE_TEMPLATES = [
+  {
+    id: 'recruitment',
+    label: 'भर्ती / नोटिफिकेशन + डेट्स + बटन',
+    html: `<div data-sw-container-card="true" data-title="भर्ती विवरण एवं महत्वपूर्ण तिथियाँ" data-theme="indigo"><p><strong>संस्था / विभाग:</strong> यहाँ विभाग का नाम लिखें</p><table><thead><tr><th><p>विवरण</p></th><th><p>तिथि / जानकारी</p></th></tr></thead><tbody><tr><td><p>आवेदन प्रारंभ</p></td><td><p>01 Jan 2026</p></td></tr><tr><td><p>अंतिम तिथि</p></td><td><p>31 Jan 2026</p></td></tr><tr><td><p>परीक्षा तिथि</p></td><td><p>जल्द घोषित</p></td></tr></tbody></table><p><a data-action-button="true" data-label="ऑनलाइन आवेदन करें" data-tone="primary" data-size="md" href="#">ऑनलाइन आवेदन करें</a> <a data-action-button="true" data-label="नोटिफिकेशन PDF" data-tone="emerald" data-size="md" href="#">नोटिफिकेशन PDF</a></p></div><p></p>`,
+  },
+  {
+    id: 'syllabus',
+    label: 'परीक्षा सिलेबस व पैटर्न',
+    html: `<div data-sw-container-card="true" data-title="परीक्षा पैटर्न एवं सिलेबस" data-theme="emerald"><table><thead><tr><th><p>विषय</p></th><th><p>प्रश्न</p></th><th><p>अंक</p></th></tr></thead><tbody><tr><td><p>सामान्य ज्ञान</p></td><td><p>25</p></td><td><p>50</p></td></tr><tr><td><p>मुख्य विषय</p></td><td><p>75</p></td><td><p>150</p></td></tr></tbody></table><p><a data-action-button="true" data-label="सिलेबस PDF डाउनलोड" data-tone="emerald" data-size="md" href="#">सिलेबस PDF डाउनलोड</a> <a data-action-button="true" data-label="मॉक क्विज शुरू करें" data-tone="purple" data-size="md" href="/quiz">मॉक क्विज शुरू करें</a></p></div><p></p>`,
+  },
+  {
+    id: 'notes',
+    label: 'अध्ययन सामग्री / चैप्टर नोट्स',
+    html: `<div data-sw-container-card="true" data-title="अध्ययन सामग्री एवं महत्वपूर्ण बिंदु" data-theme="ocean"><h3>मुख्य बिंदु</h3><ul><li><p>बिंदु 1: महत्वपूर्ण तथ्य यहाँ लिखें</p></li><li><p>बिंदु 2: संक्षिप्त नोट्स यहाँ जोड़ें</p></li></ul><p><a data-action-button="true" data-label="नोट्स PDF देखें" data-tone="primary" data-size="md" href="#">नोट्स PDF देखें</a> <a data-action-button="true" data-label="अभ्यास क्विज" data-tone="amber" data-size="md" href="/quiz">अभ्यास क्विज</a></p></div><p></p>`,
+  },
+]
+
+function getAutosaveKey(key) {
+  return `sw_page_nav_autosave_${key || '__create__'}`
+}
 
 const ICON_OPTIONS = [
   { value: '', label: 'कोई आइकन नहीं (None)' },
@@ -135,6 +167,7 @@ const EMPTY_UNIFIED_FORM = {
   allowComments: 'allow',
   seoTitle: '',
   metaDescription: '',
+  ogImage: '',
 }
 
 function readUrlEditParam() {
@@ -154,7 +187,7 @@ function readUrlEditParam() {
 }
 
 export default function PagesNavManager({ onEditorOpenChange }) {
-  const { user } = useAuth()
+  const { user, getIdToken } = useAuth()
   const [pages, setPages] = useState([])
   const [menuItems, setMenuItems] = useState([])
   const [loading, setLoading] = useState(true)
@@ -162,10 +195,12 @@ export default function PagesNavManager({ onEditorOpenChange }) {
   const [statusMessage, setStatusMessage] = useState('')
   const [statusError, setStatusError] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
+  const [sidebarsHidden, setSidebarsHidden] = useState(false)
   const cardBuilderRef = useRef(null)
   const richEditorRef = useRef(null)
   const activeEditorRef = useRef(null)
   const [activeTargetLabel, setActiveTargetLabel] = useState('मुख्य कैनवास')
+  const [selectedMenuLoc, setSelectedMenuLoc] = useState({ menuIdx: 0, subIdx: 0 })
 
   function getTargetEditor() {
     return activeEditorRef.current || richEditorRef.current
@@ -188,13 +223,109 @@ export default function PagesNavManager({ onEditorOpenChange }) {
   const [editingRow, setEditingRow] = useState(null) // { menuItem, page }
   const [form, setForm] = useState(EMPTY_UNIFIED_FORM)
   const [urlTouched, setUrlTouched] = useState(false)
+  const [isDirty, setIsDirty] = useState(false)
+  const [autosaveNote, setAutosaveNote] = useState('')
+  const [restorableDraft, setRestorableDraft] = useState(null)
+  const [dragRowIdx, setDragRowIdx] = useState(-1)
+  const [copiedLink, setCopiedLink] = useState(false)
+  const [ogMediaOpen, setOgMediaOpen] = useState(false)
+  const skipDirtyRef = useRef(true)
+
+  const currentEditKey = editingRow?.page?.id || editingRow?.menuItem?.id || 'new'
+  const pageMenusList = Array.isArray(form.pageMenus) ? form.pageMenus : []
+  const safeMenuIdx =
+    pageMenusList.length > 0
+      ? Math.min(Math.max(0, Number(selectedMenuLoc.menuIdx) || 0), pageMenusList.length - 1)
+      : -1
+  const selectedPageMenu = safeMenuIdx >= 0 ? pageMenusList[safeMenuIdx] : null
+  const selectedMenuSubs = Array.isArray(selectedPageMenu?.submenus) ? selectedPageMenu.submenus : []
+  const safeSubIdx =
+    selectedMenuSubs.length > 0
+      ? Math.min(Math.max(0, Number(selectedMenuLoc.subIdx) || 0), selectedMenuSubs.length - 1)
+      : -1
+  const selectedPageSubmenu = safeSubIdx >= 0 ? selectedMenuSubs[safeSubIdx] : null
+
+  const activeCanvasMode = selectedPageSubmenu
+    ? 'submenu'
+    : selectedPageMenu
+      ? 'menu'
+      : 'page'
+  const activeCanvasTargetKey =
+    activeCanvasMode === 'submenu'
+      ? `sub_${selectedPageSubmenu.id || `${safeMenuIdx}_${safeSubIdx}`}`
+      : activeCanvasMode === 'menu'
+        ? `menu_${selectedPageMenu.id || safeMenuIdx}`
+        : `page_${currentEditKey}`
+  const activeCanvasTitle =
+    activeCanvasMode === 'submenu'
+      ? `${selectedPageMenu.labelHi || selectedPageMenu.labelEn || `मेन्यू #${safeMenuIdx + 1}`} › ${selectedPageSubmenu.labelHi || selectedPageSubmenu.labelEn || `सबमेन्यू #${safeSubIdx + 1}`}`
+      : activeCanvasMode === 'menu'
+        ? `${selectedPageMenu.labelHi || selectedPageMenu.labelEn || `मेन्यू #${safeMenuIdx + 1}`}`
+        : 'मुख्य कैनवास'
+  const activeCanvasContent =
+    activeCanvasMode === 'submenu'
+      ? selectedPageSubmenu.content || ''
+      : activeCanvasMode === 'menu'
+        ? selectedPageMenu.content || ''
+        : form.content || ''
+  const activeCanvasCard =
+    activeCanvasMode === 'submenu'
+      ? selectedPageSubmenu.interactiveCard || null
+      : activeCanvasMode === 'menu'
+        ? selectedPageMenu.interactiveCard || null
+        : form.interactiveCard || null
+
+  useEffect(() => {
+    setSelectedMenuLoc({ menuIdx: 0, subIdx: 0 })
+  }, [currentEditKey])
+
+  useEffect(() => {
+    activeEditorRef.current = null
+    setActiveTargetLabel(activeCanvasTitle)
+  }, [activeCanvasTargetKey, activeCanvasTitle])
+
+  function updateActiveCanvasField(field, val) {
+    if (activeCanvasMode === 'submenu') {
+      setForm((p) => {
+        const menus = Array.isArray(p.pageMenus) ? p.pageMenus : []
+        return {
+          ...p,
+          pageMenus: menus.map((m, mIdx) => {
+            if (mIdx !== safeMenuIdx) return m
+            const subs = Array.isArray(m.submenus) ? m.submenus : []
+            return {
+              ...m,
+              submenus: subs.map((s, sIdx) => (sIdx === safeSubIdx ? { ...s, [field]: val } : s)),
+            }
+          }),
+        }
+      })
+      return
+    }
+    if (activeCanvasMode === 'menu') {
+      setForm((p) => {
+        const menus = Array.isArray(p.pageMenus) ? p.pageMenus : []
+        return {
+          ...p,
+          pageMenus: menus.map((m, mIdx) => (mIdx === safeMenuIdx ? { ...m, [field]: val } : m)),
+        }
+      })
+      return
+    }
+    setForm((p) => ({ ...p, [field]: val }))
+  }
 
   const loadData = useCallback(async () => {
-    setLoading(true)
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('डेटा लोड होने में अधिक समय लग रहा है। कृपया रिफ्रेश करें।')), 8000),
+    )
     try {
-      const [pagesList, menuList] = await Promise.all([
-        listPages(),
-        listMenuItems().catch(() => []),
+      const [pagesList, menuList] = await Promise.race([
+        Promise.all([
+          listPages(),
+          listMenuItems().catch(() => []),
+        ]),
+        timeoutPromise,
       ])
       const resolvedMenus = menuList && menuList.length > 0 ? menuList : DEFAULT_MENU_ITEMS
       setPages(pagesList || [])
@@ -316,7 +447,28 @@ export default function PagesNavManager({ onEditorOpenChange }) {
     }
   }, [menuItems, pages])
 
+  function checkRestorableDraft(draftKey) {
+    try {
+      const raw = localStorage.getItem(getAutosaveKey(draftKey))
+      if (!raw) {
+        setRestorableDraft(null)
+        return
+      }
+      const parsed = JSON.parse(raw)
+      if (parsed && parsed.form) {
+        setRestorableDraft({ key: draftKey, ...parsed })
+      } else {
+        setRestorableDraft(null)
+      }
+    } catch {
+      setRestorableDraft(null)
+    }
+  }
+
   function populateEditForm(row) {
+    skipDirtyRef.current = true
+    setIsDirty(false)
+    setAutosaveNote('')
     setEditingRow(row)
     setUrlTouched(true)
     const m = row.menuItem
@@ -343,7 +495,9 @@ export default function PagesNavManager({ onEditorOpenChange }) {
       allowComments: p?.allowComments || 'allow',
       seoTitle: p?.seoTitle || '',
       metaDescription: p?.metaDescription || '',
+      ogImage: p?.ogImage || '',
     })
+    checkRestorableDraft(row.key)
   }
 
   useEffect(() => {
@@ -357,6 +511,9 @@ export default function PagesNavManager({ onEditorOpenChange }) {
         setModalOpen(true)
       }
     } else if (urlEditor.mode === 'create' && initializedKey !== '__create__') {
+      skipDirtyRef.current = true
+      setIsDirty(false)
+      setAutosaveNote('')
       setEditingRow(null)
       setUrlTouched(false)
       const maxOrder = menuItems.reduce((max, m) => Math.max(max, m.order || 0), 0)
@@ -365,12 +522,46 @@ export default function PagesNavManager({ onEditorOpenChange }) {
         location: viewFilter === 'footer' ? 'footer' : 'header',
         order: maxOrder + 10,
       })
+      checkRestorableDraft('__create__')
       setInitializedKey('__create__')
       setModalOpen(true)
     }
   }, [loading, urlEditor, allUnifiedRows, initializedKey, menuItems, viewFilter])
 
+  useEffect(() => {
+    if (!modalOpen) return undefined
+    if (skipDirtyRef.current) {
+      skipDirtyRef.current = false
+      return undefined
+    }
+    setIsDirty(true)
+    const draftKey = editingRow?.key || '__create__'
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(
+          getAutosaveKey(draftKey),
+          JSON.stringify({ form, savedAt: Date.now() }),
+        )
+        setAutosaveNote('लोकल ऑटो-सेव ✓')
+      } catch {}
+    }, 1200)
+    return () => window.clearTimeout(timer)
+  }, [form, modalOpen, editingRow])
+
+  useEffect(() => {
+    if (!modalOpen || !isDirty) return undefined
+    const handleBeforeUnload = (e) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+  }, [modalOpen, isDirty])
+
   function openCreateModal() {
+    skipDirtyRef.current = true
+    setIsDirty(false)
+    setAutosaveNote('')
     setEditingRow(null)
     setUrlTouched(false)
     const maxOrder = menuItems.reduce((max, m) => Math.max(max, m.order || 0), 0)
@@ -379,12 +570,70 @@ export default function PagesNavManager({ onEditorOpenChange }) {
       location: viewFilter === 'footer' ? 'footer' : 'header',
       order: maxOrder + 10,
     })
+    checkRestorableDraft('__create__')
     setInitializedKey('__create__')
     setUrlEditor({ mode: 'create', key: null })
     setModalOpen(true)
   }
 
-  function closeFullPageEditor() {
+  function handleCloneRow(row) {
+    skipDirtyRef.current = true
+    setIsDirty(false)
+    setAutosaveNote('')
+    setRestorableDraft(null)
+    setEditingRow(null)
+    setUrlTouched(false)
+    const m = row.menuItem
+    const p = row.page
+    const maxOrder = menuItems.reduce((max, item) => Math.max(max, item.order || 0), 0)
+    const baseEn = `${m?.labelEn || p?.title || 'Page'} Copy`
+    const baseHi = `${m?.labelHi || m?.labelEn || p?.title || 'पेज'} (कॉपी)`
+    const nextSlug = toShortAsciiSlug(baseEn, 'page')
+    setForm({
+      ...EMPTY_UNIFIED_FORM,
+      labelEn: baseEn,
+      labelHi: baseHi,
+      slug: nextSlug,
+      url: `/page/${nextSlug}`,
+      icon: m?.icon || '',
+      location: m ? m.location || 'header' : 'header',
+      enabled: true,
+      status: 'draft',
+      order: maxOrder + 10,
+      content: p?.content || '',
+      interactiveCard: p?.interactiveCard || null,
+      pageMenus: Array.isArray(p?.pageMenus) ? JSON.parse(JSON.stringify(p.pageMenus)) : [],
+      defaultPageMenuId: p?.defaultPageMenuId || '',
+      defaultPageSubmenuId: p?.defaultPageSubmenuId || '',
+      allowComments: p?.allowComments || 'allow',
+      seoTitle: p?.seoTitle || '',
+      metaDescription: p?.metaDescription || '',
+      ogImage: p?.ogImage || '',
+    })
+    setInitializedKey('__create__')
+    setUrlEditor({ mode: 'create', key: null })
+    setModalOpen(true)
+  }
+
+  async function handleApplyTemplate(templateId) {
+    const tpl = PAGE_TEMPLATES.find((t) => t.id === templateId)
+    if (!tpl) return
+    const hasExisting = Boolean(form.content && form.content.replace(/<[^>]+>/g, '').trim())
+    if (hasExisting && !(await adminConfirm('मौजूदा कंटेंट के अंत में यह टेम्पलेट जोड़ें? (Cancel करने पर कुछ नहीं बदलेगा)'))) {
+      return
+    }
+    setForm((p) => ({
+      ...p,
+      content: hasExisting ? `${p.content}${tpl.html}` : tpl.html,
+    }))
+    notify(`टेम्पलेट "${tpl.label}" जोड़ा गया।`)
+  }
+
+  async function closeFullPageEditor() {
+    if (isDirty && !(await adminConfirm('बिना सेव किए बदलाव हैं। क्या आप वाकई बाहर जाना चाहते हैं?'))) {
+      return
+    }
+    setIsDirty(false)
     setModalOpen(false)
     setInitializedKey('')
     setUrlEditor({ mode: 'list', key: null })
@@ -405,6 +654,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
   }
 
   async function handleSaveUnified(targetStatus = form.status) {
+    window.dispatchEvent(new CustomEvent('sw-editor-flush-blocks'))
     const cleanTitle = (form.labelEn || form.labelHi || '').trim()
     if (!cleanTitle) {
       notify('कृपया मेन मेन्यू / पेज का नाम दर्ज करें।', true)
@@ -425,6 +675,13 @@ export default function PagesNavManager({ onEditorOpenChange }) {
       let savedPageSlug = form.slug || cleanSlug
       // 1. Save Page content (unless external URL)
       if (!external) {
+        let safeContent = form.content || ''
+        if (safeContent.includes('data:image/')) {
+          const tok = await getIdToken().catch(() => '')
+          if (tok) {
+            safeContent = await uploadInlineDataImagesInHtml(safeContent, { idToken: tok, user })
+          }
+        }
         const pageSlug = finalUrl.startsWith('/page/')
           ? finalUrl.replace(/^\/page\//, '').split('/')[0]
           : extractSlugFromMenuItem({ url: finalUrl }) || cleanSlug
@@ -435,13 +692,14 @@ export default function PagesNavManager({ onEditorOpenChange }) {
           data: {
             title: (form.labelHi || form.labelEn || cleanTitle).trim(),
             slug: pageSlug,
-            content: form.content || '',
+            content: safeContent,
             interactiveCard: form.interactiveCard || null,
             pageMenus: form.pageMenus || [],
             defaultPageMenuId: form.defaultPageMenuId || '',
             defaultPageSubmenuId: form.defaultPageSubmenuId || '',
             seoTitle: form.seoTitle || cleanTitle,
             metaDescription: form.metaDescription || '',
+            ogImage: form.ogImage || '',
             allowComments: form.allowComments || 'allow',
             order: Number(form.order) || 10,
             showInFooter: form.location === 'footer',
@@ -478,7 +736,8 @@ export default function PagesNavManager({ onEditorOpenChange }) {
       }
 
       await loadData()
-      setForm((prev) => ({ ...prev, status: targetStatus, slug: savedPageSlug }))
+      skipDirtyRef.current = true
+      setForm((prev) => ({ ...prev, status: targetStatus, slug: savedPageSlug, url: finalUrl }))
       setEditingRow((prev) => ({
         ...(prev || {}),
         titleEn: (form.labelEn || cleanTitle).trim(),
@@ -494,6 +753,9 @@ export default function PagesNavManager({ onEditorOpenChange }) {
               pageMenus: form.pageMenus || [],
               defaultPageMenuId: form.defaultPageMenuId || '',
               defaultPageSubmenuId: form.defaultPageSubmenuId || '',
+              seoTitle: form.seoTitle || cleanTitle,
+              metaDescription: form.metaDescription || '',
+              ogImage: form.ogImage || '',
               status: targetStatus,
             }
           : prev?.page || null,
@@ -511,11 +773,14 @@ export default function PagesNavManager({ onEditorOpenChange }) {
               }
             : prev?.menuItem || null,
       }))
-      notify(
-        isPublished
-          ? `"${cleanTitle}" सफलतापूर्वक सेव और वेबसाइट पर प्रकाशित हो गया!`
-          : `"${cleanTitle}" ड्राफ्ट के रूप में सहेजा गया।`,
-      )
+      setIsDirty(false)
+      setRestorableDraft(null)
+      setAutosaveNote('')
+      setStatusError(false)
+      setStatusMessage('')
+      try {
+        localStorage.removeItem(getAutosaveKey(editingRow?.key || '__create__'))
+      } catch {}
     } catch (err) {
       notify(err?.message || 'सेव करने में त्रुटि हुई।', true)
     } finally {
@@ -551,6 +816,32 @@ export default function PagesNavManager({ onEditorOpenChange }) {
       notify(`"${row.titleHi || row.titleEn}" की स्थिति अपडेट हो गई।`)
     } catch (err) {
       notify(err?.message || 'स्थिति बदलने में त्रुटि हुई।', true)
+    }
+  }
+
+  async function handleDropRow(fromIdx, toIdx) {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= unifiedRows.length || toIdx >= unifiedRows.length) {
+      return
+    }
+    const current = unifiedRows[fromIdx]
+    const target = unifiedRows[toIdx]
+    if (!current?.menuItem || !target?.menuItem) return
+
+    const menuOnlyRows = unifiedRows.filter((r) => r.menuItem).map((r) => ({ ...r.menuItem }))
+    const curMenuIdx = menuOnlyRows.findIndex((m) => m.id === current.menuItem.id)
+    const tgtMenuIdx = menuOnlyRows.findIndex((m) => m.id === target.menuItem.id)
+    if (curMenuIdx === -1 || tgtMenuIdx === -1) return
+
+    const [moved] = menuOnlyRows.splice(curMenuIdx, 1)
+    menuOnlyRows.splice(tgtMenuIdx, 0, moved)
+
+    const reordered = menuOnlyRows.map((m, idx) => ({ ...m, order: (idx + 1) * 10 }))
+    try {
+      await reorderMenuItems(reordered, user)
+      await loadData()
+      notify('मेन मेन्यू का क्रम ड्रैग-एंड-ड्रॉप से अपडेट हो गया।')
+    } catch (err) {
+      notify(err?.message || 'क्रम बदलने में त्रुटि हुई।', true)
     }
   }
 
@@ -638,8 +929,8 @@ export default function PagesNavManager({ onEditorOpenChange }) {
             flexWrap: 'wrap',
           }}
         >
-          {/* Left Side Vertical Controls & Meta Grid (hides in focusMode) */}
-          {!focusMode ? (
+          {/* Left Side Vertical Controls & Meta Grid (hides in focusMode or sidebarsHidden) */}
+          {!focusMode && !sidebarsHidden ? (
             <aside
               aria-label="पेज सेटिंग्स और सेव पैनल"
               style={{
@@ -682,47 +973,75 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                   <ExternalLink size={14} />
                   <span>देखें</span>
                 </a>
+                <button
+                  type="button"
+                  className="adm-btn-secondary"
+                  onClick={() => setSidebarsHidden(true)}
+                  title="बायाँ और दायाँ साइडबार छुपाएं"
+                  aria-label="बायाँ और दायाँ साइडबार छुपाएं"
+                  style={{ padding: '6px 8px', fontSize: '0.76rem', flexShrink: 0 }}
+                >
+                  <Minus size={14} />
+                </button>
               </div>
 
-              <button
-                type="button"
-                className="adm-btn-secondary"
-                disabled={saving}
-                onClick={() => handleSaveUnified('draft')}
-                style={{ width: '100%', padding: '7px 10px', fontSize: '0.8rem', justifyContent: 'center' }}
-              >
-                <Save size={14} />
-                <span>ड्राफ्ट सहेजें</span>
-              </button>
+              {isExternalUrl(form.url) ? (
+                <>
+                  <button
+                    type="button"
+                    className="adm-btn-secondary"
+                    disabled={saving}
+                    onClick={() => handleSaveUnified('draft')}
+                    style={{ width: '100%', padding: '7px 10px', fontSize: '0.8rem', justifyContent: 'center' }}
+                  >
+                    <Save size={14} />
+                    <span>ड्राफ्ट सहेजें</span>
+                  </button>
 
-              <button
-                type="button"
-                className="adm-btn-primary"
-                disabled={saving}
-                onClick={() => handleSaveUnified('published')}
-                style={{ width: '100%', padding: '7px 10px', fontSize: '0.8rem', justifyContent: 'center' }}
-              >
-                <Send size={14} />
-                <span>{saving ? 'सेव हो रहा है...' : 'सेव एवं प्रकाशित करें'}</span>
-              </button>
+                  <button
+                    type="button"
+                    className="adm-btn-primary"
+                    disabled={saving}
+                    onClick={() => handleSaveUnified('published')}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      fontSize: '0.8rem',
+                      fontWeight: 700,
+                      justifyContent: 'center',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      borderRadius: 8,
+                      border: 'none',
+                      background: 'linear-gradient(135deg, #16a34a, #15803d)',
+                      color: '#ffffff',
+                      cursor: saving ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    <Send size={14} />
+                    <span>{saving ? 'सेव हो रहा है...' : 'सेव एवं प्रकाशित करें'}</span>
+                  </button>
 
-              {statusMessage ? (
-                <div
-                  role="status"
-                  style={{
-                    padding: '7px 9px',
-                    borderRadius: 8,
-                    fontSize: '0.76rem',
-                    fontWeight: 700,
-                    lineHeight: 1.35,
-                    border: `1px solid ${statusError ? '#ef4444' : '#22c55e'}`,
-                    background: statusError ? 'rgba(239, 68, 68, 0.1)' : 'rgba(34, 197, 94, 0.12)',
-                    color: statusError ? '#dc2626' : '#15803d',
-                    wordBreak: 'break-word',
-                  }}
-                >
-                  {statusMessage}
-                </div>
+                  {statusMessage ? (
+                    <div
+                      role="status"
+                      style={{
+                        padding: '7px 9px',
+                        borderRadius: 8,
+                        fontSize: '0.76rem',
+                        fontWeight: 700,
+                        lineHeight: 1.35,
+                        border: `1px solid ${statusError ? '#ef4444' : '#22c55e'}`,
+                        background: statusError ? 'rgba(239, 68, 68, 0.1)' : 'rgba(34, 197, 94, 0.12)',
+                        color: statusError ? '#dc2626' : '#15803d',
+                        wordBreak: 'break-word',
+                      }}
+                    >
+                      {statusMessage}
+                    </div>
+                  ) : null}
+                </>
               ) : null}
 
               <div
@@ -738,7 +1057,30 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                 {editingRow
                   ? `संपादित: ${editingRow.titleHi || editingRow.titleEn}`
                   : 'नया पेज'}
+                {autosaveNote ? (
+                  <div style={{ fontSize: '0.68rem', color: '#16a34a', marginTop: 2 }}>{autosaveNote}</div>
+                ) : null}
               </div>
+
+              {!isExternalUrl(form.url) ? (
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <span style={{ fontSize: '0.73rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <LayoutTemplate size={12} /> रेडीमेड टेम्पलेट
+                  </span>
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value) handleApplyTemplate(e.target.value)
+                    }}
+                    style={{ padding: '6px 8px', borderRadius: 7, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)', fontSize: '0.76rem' }}
+                  >
+                    <option value="">+ टेम्पलेट चुनें ▾</option>
+                    {PAGE_TEMPLATES.map((t) => (
+                      <option key={t.id} value={t.id}>{t.label}</option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
 
               <label style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                 <span style={{ fontSize: '0.73rem', fontWeight: 700 }}>मेन्यू का नाम (हिंदी)</span>
@@ -802,18 +1144,24 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                 />
               </label>
 
-              <div style={{ display: 'flex', gap: 6 }}>
-                <label style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 3 }}>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'flex-end' }}>
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 3 }}>
                   <span style={{ fontSize: '0.72rem', fontWeight: 700 }}>स्थिति</span>
-                  <select
-                    value={form.status}
-                    onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
-                    style={{ padding: '6px 6px', borderRadius: 7, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)', fontSize: '0.76rem' }}
+                  <div
+                    style={{
+                      padding: '6px 8px',
+                      borderRadius: 7,
+                      border: '1px solid var(--border, #cbd5e1)',
+                      background: form.status === 'published' ? 'rgba(34, 197, 94, 0.12)' : 'rgba(245, 158, 11, 0.12)',
+                      color: form.status === 'published' ? '#15803d' : '#b45309',
+                      fontSize: '0.76rem',
+                      fontWeight: 700,
+                    }}
+                    title="दाईं ओर 'ड्राफ्ट सहेजें' या 'सेव एवं प्रकाशित करें' बटन से स्थिति बदलें"
                   >
-                    <option value="published">प्रकाशित</option>
-                    <option value="draft">ड्राफ्ट</option>
-                  </select>
-                </label>
+                    {form.status === 'published' ? 'प्रकाशित ✓' : 'ड्राफ्ट'}
+                  </div>
+                </div>
                 <label style={{ width: 64, display: 'flex', flexDirection: 'column', gap: 3 }}>
                   <span style={{ fontSize: '0.72rem', fontWeight: 700 }}>क्रम</span>
                   <input
@@ -825,14 +1173,123 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                 </label>
               </div>
 
-              <div style={{ fontSize: '0.7rem', opacity: 0.78, wordBreak: 'break-all', lineHeight: 1.35 }}>
-                लिंक:{' '}
-                <a href={livePreviewUrl} target="_blank" rel="noreferrer" style={{ color: '#2563eb', textDecoration: 'underline' }}>
-                  {isExternalUrl(form.url)
-                    ? form.url
-                    : `swadhyay.in/#${normalizeMenuPath(form.url || `/page/${slugify(form.labelEn || form.labelHi || 'page', 'page')}`)}`}
-                </a>
+              <div style={{ fontSize: '0.7rem', opacity: 0.85, wordBreak: 'break-all', lineHeight: 1.35, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div>
+                  लिंक:{' '}
+                  <a href={livePreviewUrl} target="_blank" rel="noreferrer" style={{ color: '#2563eb', textDecoration: 'underline' }}>
+                    {isExternalUrl(form.url)
+                      ? form.url
+                      : `swadhyay.in${normalizeMenuPath(form.url || `/page/${slugify(form.labelEn || form.labelHi || 'page', 'page')}`)}`}
+                  </a>
+                </div>
+                <button
+                  type="button"
+                  className="adm-btn-secondary"
+                  onClick={() => {
+                    const shareUrl = isExternalUrl(form.url)
+                      ? form.url
+                      : `https://swadhyay.in${normalizeMenuPath(form.url || `/page/${slugify(form.labelEn || form.labelHi || 'page', 'page')}`)}`
+                    navigator.clipboard?.writeText(shareUrl).then(() => {
+                      setCopiedLink(true)
+                      window.setTimeout(() => setCopiedLink(false), 2000)
+                    }).catch(() => {})
+                  }}
+                  style={{ padding: '4px 8px', fontSize: '0.72rem', alignSelf: 'flex-start', gap: 5 }}
+                >
+                  {copiedLink ? <Check size={12} style={{ color: '#16a34a' }} /> : <Copy size={12} />}
+                  <span>{copiedLink ? 'लिंक कॉपी हो गया ✓' : 'लिंक कॉपी करें'}</span>
+                </button>
               </div>
+
+              {!isExternalUrl(form.url) ? (
+                <div
+                  style={{
+                    borderTop: '1px solid var(--border, #cbd5e1)',
+                    paddingTop: 8,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ fontSize: '0.74rem', fontWeight: 700, opacity: 0.9 }}>
+                    SEO एवं शेयर प्रिव्यू (Google / WhatsApp)
+                  </div>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <span style={{ fontSize: '0.7rem', fontWeight: 600, opacity: 0.8 }}>
+                      Meta Title ({(form.seoTitle || '').length}/60)
+                    </span>
+                    <input
+                      type="text"
+                      value={form.seoTitle}
+                      onChange={(e) => setForm((p) => ({ ...p, seoTitle: e.target.value }))}
+                      placeholder={form.labelHi || form.labelEn || 'SEO टाइटल...'}
+                      style={{ padding: '5px 7px', borderRadius: 6, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)', fontSize: '0.76rem' }}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <span style={{ fontSize: '0.7rem', fontWeight: 600, opacity: 0.8 }}>
+                      Meta Description ({(form.metaDescription || '').length}/160)
+                    </span>
+                    <textarea
+                      rows={2}
+                      value={form.metaDescription}
+                      onChange={(e) => setForm((p) => ({ ...p, metaDescription: e.target.value }))}
+                      placeholder="सर्च व WhatsApp प्रिव्यू विवरण..."
+                      style={{ padding: '5px 7px', borderRadius: 6, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)', fontSize: '0.75rem', resize: 'vertical' }}
+                    />
+                  </label>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <span style={{ fontSize: '0.7rem', fontWeight: 600, opacity: 0.8 }}>
+                      OG Share Image URL
+                    </span>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <input
+                        type="text"
+                        value={form.ogImage}
+                        onChange={(e) => setForm((p) => ({ ...p, ogImage: e.target.value }))}
+                        placeholder="https://.../image.jpg"
+                        style={{ flex: 1, minWidth: 0, padding: '5px 7px', borderRadius: 6, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)', fontSize: '0.74rem' }}
+                      />
+                      <button
+                        type="button"
+                        className="adm-btn-secondary"
+                        onClick={() => setOgMediaOpen(true)}
+                        style={{ padding: '4px 7px', fontSize: '0.7rem', flexShrink: 0 }}
+                        title="मीडिया से चुनें"
+                      >
+                        चुनें
+                      </button>
+                    </div>
+                    {form.ogImage ? (
+                      <img
+                        src={form.ogImage}
+                        alt="OG Preview"
+                        style={{ width: '100%', maxHeight: 76, objectFit: 'cover', borderRadius: 6, marginTop: 2, border: '1px solid var(--border, #cbd5e1)' }}
+                      />
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
+              {ogMediaOpen ? (
+                <div className="media-modal-backdrop" role="dialog" aria-modal="true" style={{ zIndex: 9999 }}>
+                  <div className="media-modal-card is-wide">
+                    <div className="cms-card-head">
+                      <h2>OG Share Image चुनें</h2>
+                      <button type="button" className="admin-pill-link" onClick={() => setOgMediaOpen(false)}>
+                        बंद करें
+                      </button>
+                    </div>
+                    <MediaLibrary
+                      compact
+                      onSelectMedia={(item) => {
+                        setForm((p) => ({ ...p, ogImage: item.url || '' }))
+                        setOgMediaOpen(false)
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : null}
 
               {BUILTIN_ROUTES.has(normalizeMenuPath(form.url || '')) ? (
                 <div
@@ -854,6 +1311,69 @@ export default function PagesNavManager({ onEditorOpenChange }) {
           {/* Center Main Window (Top & Bottom Completely Clean) */}
           {!isExternalUrl(form.url) ? (
             <div style={{ flex: '1 1 560px', minWidth: 0 }}>
+              {restorableDraft ? (
+                <div
+                  style={{
+                    marginBottom: 10,
+                    padding: '8px 12px',
+                    borderRadius: 9,
+                    border: '1px solid #f59e0b',
+                    background: 'rgba(245, 158, 11, 0.12)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    fontSize: '0.8rem',
+                    fontWeight: 600,
+                  }}
+                >
+                  <span>असहेजा लोकल ऑटो-सेव ड्राफ्ट उपलब्ध है।</span>
+                  <div style={{ display: 'inline-flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="adm-btn-primary"
+                      style={{ padding: '4px 10px', fontSize: '0.76rem' }}
+                      onClick={() => {
+                        skipDirtyRef.current = true
+                        setForm(restorableDraft.form)
+                        setRestorableDraft(null)
+                        setIsDirty(true)
+                        notify('लोकल ड्राफ्ट पुनर्स्थापित किया गया।')
+                      }}
+                    >
+                      पुनर्स्थापित करें
+                    </button>
+                    <button
+                      type="button"
+                      className="adm-btn-secondary"
+                      style={{ padding: '4px 10px', fontSize: '0.76rem' }}
+                      onClick={() => {
+                        try {
+                          localStorage.removeItem(getAutosaveKey(restorableDraft.key))
+                        } catch {}
+                        setRestorableDraft(null)
+                      }}
+                    >
+                      हटाएं
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              {sidebarsHidden ? (
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+                  <button
+                    type="button"
+                    className="adm-btn-secondary"
+                    onClick={() => setSidebarsHidden(false)}
+                    title="बायाँ और दायाँ साइडबार वापस दिखाएं"
+                    style={{ padding: '5px 11px', fontSize: '0.78rem', fontWeight: 600 }}
+                  >
+                    <Plus size={14} />
+                    <span>साइडबार दिखाएं</span>
+                  </button>
+                </div>
+              ) : null}
               {/* मेन्यू जोड़ें एवं सब मेन्यू जोड़ें (slides up in focusMode) */}
               <div
                 style={{
@@ -866,6 +1386,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                 }}
               >
                 <PageMenusBuilder
+                  key={`pmb_${currentEditKey}`}
                   canvasMode
                   value={form.pageMenus}
                   onChange={(val) => setForm((p) => ({ ...p, pageMenus: val }))}
@@ -875,9 +1396,12 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                     normalizeMenuPath(form.url || '') === '/ncert' ||
                     String(form.slug || '').trim().toLowerCase() === 'ncert'
                   }
+                  onSelectTarget={(loc) => {
+                    if (loc) setSelectedMenuLoc({ menuIdx: loc.menuIdx ?? 0, subIdx: loc.subIdx ?? 0 })
+                  }}
                   onEditorActivate={(editorHandle, label) => {
                     activeEditorRef.current = editorHandle || null
-                    setActiveTargetLabel(label || 'मुख्य कैनवास')
+                    setActiveTargetLabel(label || activeCanvasTitle)
                   }}
                   onChangeDefault={({ menuId, submenuId }) =>
                     setForm((p) => ({
@@ -889,26 +1413,28 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                 />
               </div>
 
-              {/* मुख्य एम.एस. वर्ड जैसा टेक्स्ट कैनवास + इंटरैक्टिव एलिमेंट्स */}
+              {/* मुख्य एम.एस. वर्ड जैसा टेक्स्ट कैनवास + इंटरैक्टिव एलिमेंट्स (चुने हुए मेन्यू/सबमेन्यू का यूनिक बॉक्स) */}
               <div style={{ marginBottom: 14 }}>
                 <RichTextEditor
+                  key={activeCanvasTargetKey}
                   ref={richEditorRef}
                   collapsible={false}
-                  value={form.content}
-                  onChange={(val) => setForm((p) => ({ ...p, content: val }))}
+                  value={activeCanvasContent}
+                  onChange={(val) => updateActiveCanvasField('content', val)}
                   onActivate={() => {
                     activeEditorRef.current = richEditorRef.current
-                    setActiveTargetLabel('मुख्य कैनवास')
+                    setActiveTargetLabel(activeCanvasTitle)
                   }}
-                  placeholder="यहाँ एम.एस. वर्ड की तरह कहीं भी कुछ भी टाइप करें..."
+                  placeholder={`${activeCanvasTitle} — यहाँ एम.एस. वर्ड की तरह कहीं भी कुछ भी टाइप करें...`}
                 />
               </div>
 
               <InteractiveCardBuilder
+                key={`ic_${activeCanvasTargetKey}`}
                 ref={cardBuilderRef}
                 canvasMode
-                value={form.interactiveCard}
-                onChange={(val) => setForm((p) => ({ ...p, interactiveCard: val }))}
+                value={activeCanvasCard}
+                onChange={(val) => updateActiveCanvasField('interactiveCard', val)}
                 onQuizSavedOverride={(quizInfo) => {
                   const label = quizInfo.questionCount
                     ? `${quizInfo.title || 'Quiz'} (${quizInfo.questionCount} प्रश्न)`
@@ -932,7 +1458,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
           )}
 
           {/* Right Side Vertical Menu Grid */}
-          {!isExternalUrl(form.url) ? (
+          {!isExternalUrl(form.url) && !sidebarsHidden ? (
             <aside
               aria-label="क्विक एलिमेंट्स टूलबॉक्स"
               style={{
@@ -1011,7 +1537,50 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                 { label: 'टेबल जोड़ें (पेस्ट)', icon: ClipboardPaste, onClick: () => getTargetEditor()?.openPasteTableModal() },
                 { label: 'HTML', icon: Code2, onClick: () => getTargetEditor()?.insertHtmlBlock() },
                 { label: 'कंटेनर', icon: Layers, onClick: () => getTargetEditor()?.insertContainerCard() },
+                {
+                  type: 'select',
+                  label: 'कंटेनर टेम्पलेट',
+                  options: [
+                    { value: 'quiz_action', label: 'क्विज / प्ले कार्ड (3+3 बटन)' },
+                    { value: 'chapter_action', label: 'NCERT Template' },
+                  ],
+                  onSelect: (val) => getTargetEditor()?.insertTemplateContainer(val),
+                },
+                { label: 'लिंक ग्रुप', icon: Tags, onClick: () => getTargetEditor()?.insertQuickLinks() },
+                { label: 'PDF कार्ड', icon: FileText, onClick: () => getTargetEditor()?.insertPdfCard() },
+                { label: 'अलर्ट बॉक्स', icon: AlertTriangle, onClick: () => getTargetEditor()?.insertAlertBox() },
+                { label: 'FAQ / अकॉर्डियन', icon: ListChecks, onClick: () => getTargetEditor()?.insertFaqBox() },
+                { label: 'तिथियाँ / की-कार्ड', icon: Calendar, onClick: () => getTargetEditor()?.insertKeyInfoBox() },
               ].map((item, idx) => {
+                if (item.type === 'select') {
+                  return (
+                    <select
+                      key={idx}
+                      value=""
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        if (e.target.value) item.onSelect(e.target.value)
+                      }}
+                      aria-label={item.label}
+                      style={{
+                        width: '100%',
+                        padding: '8px 8px',
+                        borderRadius: 8,
+                        border: '1px solid var(--border, #cbd5e1)',
+                        background: 'var(--input-bg, #ffffff)',
+                        color: 'var(--text, #0f172a)',
+                        fontSize: '0.8rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <option value="">{item.label} ▾</option>
+                      {item.options.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
+                  )
+                }
                 const IconComp = item.icon
                 return (
                   <button
@@ -1048,6 +1617,75 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                 title={activeTargetLabel}
               >
                 सक्रिय: {activeTargetLabel}
+              </div>
+
+              <div
+                style={{
+                  borderTop: '1px solid var(--border, #cbd5e1)',
+                  paddingTop: 8,
+                  marginTop: 2,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <button
+                  type="button"
+                  className="adm-btn-secondary"
+                  disabled={saving}
+                  onClick={() => handleSaveUnified('draft')}
+                  style={{ width: '100%', padding: '7px 10px', fontSize: '0.8rem', justifyContent: 'center' }}
+                >
+                  <Save size={14} />
+                  <span>ड्राफ्ट सहेजें</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="adm-btn-primary"
+                  disabled={saving}
+                  onClick={() => handleSaveUnified('published')}
+                  style={{
+                    width: '100%',
+                    padding: '8px 10px',
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    justifyContent: 'center',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    borderRadius: 8,
+                    border: 'none',
+                    background: isDirty
+                      ? 'linear-gradient(135deg, #f87171, #ef4444)'
+                      : 'linear-gradient(135deg, #16a34a, #15803d)',
+                    color: '#ffffff',
+                    cursor: saving ? 'not-allowed' : 'pointer',
+                    transition: 'background 0.2s ease',
+                  }}
+                >
+                  <Send size={14} />
+                  <span>{saving ? 'सेव हो रहा है...' : 'सेव एवं प्रकाशित करें'}</span>
+                </button>
+
+                {statusMessage && statusError ? (
+                  <div
+                    role="status"
+                    style={{
+                      padding: '7px 9px',
+                      borderRadius: 8,
+                      fontSize: '0.76rem',
+                      fontWeight: 700,
+                      lineHeight: 1.35,
+                      border: '1px solid #ef4444',
+                      background: 'rgba(239, 68, 68, 0.1)',
+                      color: '#dc2626',
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    {statusMessage}
+                  </div>
+                ) : null}
               </div>
             </aside>
           ) : null}
@@ -1185,10 +1823,36 @@ export default function PagesNavManager({ onEditorOpenChange }) {
               </thead>
               <tbody>
                 {unifiedRows.map((row, idx) => (
-                  <tr key={row.key}>
+                  <tr
+                    key={row.key}
+                    draggable={Boolean(row.menuItem)}
+                    onDragStart={(e) => {
+                      if (!row.menuItem) return
+                      setDragRowIdx(idx)
+                      e.dataTransfer.effectAllowed = 'move'
+                    }}
+                    onDragOver={(e) => {
+                      if (dragRowIdx >= 0 && dragRowIdx !== idx && row.menuItem) e.preventDefault()
+                    }}
+                    onDrop={(e) => {
+                      if (dragRowIdx >= 0 && dragRowIdx !== idx && row.menuItem) {
+                        e.preventDefault()
+                        handleDropRow(dragRowIdx, idx)
+                      }
+                      setDragRowIdx(-1)
+                    }}
+                    onDragEnd={() => setDragRowIdx(-1)}
+                    style={dragRowIdx === idx ? { opacity: 0.55, outline: '1.5px dashed #2563eb' } : undefined}
+                  >
                     <td>
                       {row.menuItem ? (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <span
+                            title="खींचकर क्रम बदलें (Drag & Drop)"
+                            style={{ cursor: 'grab', display: 'inline-flex', alignItems: 'center', opacity: 0.68, padding: '2px' }}
+                          >
+                            <GripVertical size={14} />
+                          </span>
                           <button
                             type="button"
                             className="mnu-icon-btn"
@@ -1295,6 +1959,22 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                         >
                           <Edit3 size={15} />
                         </a>
+                        <button
+                          type="button"
+                          className="mnu-icon-btn"
+                          onClick={() => handleCloneRow(row)}
+                          title="डुप्लीकेट / क्लोन करें"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            width: 32,
+                            height: 32,
+                            borderRadius: 8,
+                          }}
+                        >
+                          <Copy size={15} />
+                        </button>
                         <button
                           type="button"
                           className="mnu-icon-btn mnu-icon-danger"

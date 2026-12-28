@@ -66,7 +66,7 @@ function capitalizeFirstAlpha(str) {
 }
 
 function getCacheKey(id, title, html) {
-  return `swadhyay_tr_en_v4:${String(id || 'post')}:${String(title || '').length}:${String(html || '').length}`
+  return `swadhyay_tr_en_v5:${String(id || 'post')}:${String(title || '').length}:${String(html || '').length}`
 }
 
 async function translateBatchViaGoogleGtx(texts, tl = 'en') {
@@ -151,26 +151,43 @@ async function translateViaMyMemory(texts, tl = 'en') {
   return out
 }
 
-async function requestTranslations(texts, tl = 'en') {
+async function requestTranslations(texts, tl = 'en', onChunkDone = null) {
   if (texts.length === 0) return texts
-  // Tier 1: Worker API
+  const out = new Array(texts.length)
+  // Build progressive chunks: first 24 segments fast, then 45 per chunk
+  const chunks = []
+  let idx = 0
+  while (idx < texts.length) {
+    const size = idx === 0 ? 24 : 45
+    chunks.push({ start: idx, items: texts.slice(idx, idx + size) })
+    idx += size
+  }
+
+  // Tier 1: Worker API (progressive per chunk)
   if (WORKER_API_URL) {
     try {
-      const out = []
-      const chunkSize = 250
-      for (let i = 0; i < texts.length; i += chunkSize) {
-        const slice = texts.slice(i, i + chunkSize)
-        const res = await fetch(`${WORKER_API_URL}/api/public/translate`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sl: 'hi', tl, texts: slice }),
-        })
-        if (!res.ok) throw new Error(`Translate failed (${res.status})`)
-        const data = await res.json()
-        if (!data?.ok || !Array.isArray(data.translations)) {
-          throw new Error('Invalid translation response')
-        }
-        out.push(...data.translations)
+      for (let c = 0; c < chunks.length; c += 2) {
+        const pair = chunks.slice(c, c + 2)
+        await Promise.all(
+          pair.map(async (ch) => {
+            const res = await fetch(`${WORKER_API_URL}/api/public/translate`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ sl: 'hi', tl, texts: ch.items }),
+            })
+            if (!res.ok) throw new Error(`Translate failed (${res.status})`)
+            const data = await res.json()
+            if (!data?.ok || !Array.isArray(data.translations)) {
+              throw new Error('Invalid translation response')
+            }
+            for (let j = 0; j < data.translations.length; j += 1) {
+              out[ch.start + j] = data.translations[j]
+            }
+            if (typeof onChunkDone === 'function') {
+              onChunkDone(out)
+            }
+          }),
+        )
       }
       return out
     } catch {
@@ -179,21 +196,30 @@ async function requestTranslations(texts, tl = 'en') {
   }
   // Tier 2: Browser Google Translate GTX
   try {
-    const out = []
     let cur = []
+    let curStart = 0
     let curLen = 0
     for (let i = 0; i < texts.length; i += 1) {
       const s = String(texts[i] ?? '')
       if (cur.length > 0 && curLen + s.length + 1 > 1200) {
-        out.push(...(await translateBatchViaGoogleGtx(cur, tl)))
+        const resParts = await translateBatchViaGoogleGtx(cur, tl)
+        resParts.forEach((p, j) => {
+          out[curStart + j] = p
+        })
+        if (typeof onChunkDone === 'function') onChunkDone(out)
         cur = []
+        curStart = i
         curLen = 0
       }
       cur.push(s)
       curLen += s.length + 1
     }
     if (cur.length > 0) {
-      out.push(...(await translateBatchViaGoogleGtx(cur, tl)))
+      const resParts = await translateBatchViaGoogleGtx(cur, tl)
+      resParts.forEach((p, j) => {
+        out[curStart + j] = p
+      })
+      if (typeof onChunkDone === 'function') onChunkDone(out)
     }
     return out
   } catch {
@@ -209,7 +235,7 @@ export async function translateTextsToEnglish(texts = [], tl = 'en') {
   return requestTranslations(list, tl)
 }
 
-export async function translatePostToEnglish({ id = '', title = '', html = '' }) {
+export async function translatePostToEnglish({ id = '', title = '', html = '', onProgress = null }) {
   const rawTitle = String(title || '')
   const rawHtml = String(html || '')
 
@@ -234,6 +260,32 @@ export async function translatePostToEnglish({ id = '', title = '', html = '' })
 
   const parser = new DOMParser()
   const doc = parser.parseFromString(rawHtml, 'text/html')
+
+  // Merge fragmented inline text in simple blocks so Google Translate gets full sentence context
+  doc.querySelectorAll('p, li, td, th, h1, h2, h3, h4, h5, h6, summary').forEach((blk) => {
+    if (blk.querySelector('a, button, img, video, iframe, script, style, .katex, .sw-ef-eq, .sw-ef-countdown')) {
+      return
+    }
+    const text = (blk.textContent || '').replace(/\s+/g, ' ').trim()
+    if (!text || !hasDevanagari(text)) return
+    const walkerTest = doc.createTreeWalker(blk, NodeFilter.SHOW_TEXT)
+    let tnCount = 0
+    while (walkerTest.nextNode()) tnCount += 1
+    if (tnCount > 1) {
+      const firstStyled = blk.querySelector('span[style], strong, em, u')
+      if (firstStyled && blk.children.length === 1 && firstStyled.textContent === blk.textContent) {
+        return
+      }
+      // Preserve single dominant color/font style if present while unifying sentence
+      const styleAttr = firstStyled?.getAttribute('style') || ''
+      if (styleAttr) {
+        blk.innerHTML = `<span style="${styleAttr}">${text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</span>`
+      } else {
+        blk.textContent = text
+      }
+    }
+  })
+
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
 
   const textNodes = []
@@ -249,7 +301,7 @@ export async function translatePostToEnglish({ id = '', title = '', html = '' })
     const parentEl = node.parentElement
     const skip =
       !parentEl ||
-      parentEl.closest('script, style, code, pre, .katex, .katex-mathml, .katex-html')
+      parentEl.closest('script, style, code, pre, .katex, .katex-mathml, .katex-html, .sw-ef-countdown')
     const val = node.nodeValue || ''
     if (!skip && val.trim() && hasDevanagari(val)) {
       const lead = (val.match(/^\s*/) || [''])[0]
@@ -270,40 +322,46 @@ export async function translatePostToEnglish({ id = '', title = '', html = '' })
     return { title: rawTitle, html: rawHtml }
   }
 
-  const translated = await requestTranslations(segmentsToTranslate, 'en')
-  let offset = 0
-  const rawFinalTitle = includeTitle ? translated[offset++] || rawTitle : rawTitle
-  const finalTitle = toTitleCase(rawFinalTitle)
-
-  for (let i = 0; i < textNodes.length; i++) {
-    const { node: targetNode, lead, trail, isHeading, isLabelOrBold, isBlockStart } = textNodes[i]
-    let tr = translated[offset + i]
-    if (tr) {
-      tr = polishEnglishTranslation(tr)
-      if (isHeading || (isLabelOrBold && tr.trim().split(/\s+/).length <= 6)) {
-        tr = toTitleCase(tr)
-      } else if (isBlockStart) {
-        tr = capitalizeFirstAlpha(tr)
-      }
-      targetNode.nodeValue = `${lead}${tr}${trail}`
-    }
-  }
-
   const isFullDoc = /<html[\s>]/i.test(rawHtml) || /<body[\s>]/i.test(rawHtml)
-  let finalHtml = ''
-  if (isFullDoc) {
-    const doctypeMatch = rawHtml.match(/^\s*<!doctype[^>]*>/i)
-    const prefix = doctypeMatch ? `${doctypeMatch[0].trim()}\n` : ''
-    finalHtml = `${prefix}${doc.documentElement.outerHTML}`
-  } else {
-    const headHtml = doc.head ? doc.head.innerHTML.trim() : ''
-    finalHtml = headHtml ? `${headHtml}\n${doc.body.innerHTML}` : doc.body.innerHTML
+  const doctypeMatch = rawHtml.match(/^\s*<!doctype[^>]*>/i)
+  const docPrefix = doctypeMatch ? `${doctypeMatch[0].trim()}\n` : ''
+
+  const buildSnapshot = (translatedArr) => {
+    let offset = 0
+    const rawFinalTitle = includeTitle ? translatedArr[offset++] || rawTitle : rawTitle
+    const finalTitle = toTitleCase(rawFinalTitle)
+
+    for (let i = 0; i < textNodes.length; i++) {
+      const { node: targetNode, lead, trail, isHeading, isLabelOrBold, isBlockStart } = textNodes[i]
+      let tr = translatedArr[offset + i]
+      if (tr) {
+        tr = polishEnglishTranslation(tr)
+        if (isHeading || (isLabelOrBold && tr.trim().split(/\s+/).length <= 6)) {
+          tr = toTitleCase(tr)
+        } else if (isBlockStart) {
+          tr = capitalizeFirstAlpha(tr)
+        }
+        targetNode.nodeValue = `${lead}${tr}${trail}`
+      }
+    }
+
+    let finalHtml = ''
+    if (isFullDoc) {
+      finalHtml = `${docPrefix}${doc.documentElement.outerHTML}`
+    } else {
+      const headHtml = doc.head ? doc.head.innerHTML.trim() : ''
+      finalHtml = headHtml ? `${headHtml}\n${doc.body.innerHTML}` : doc.body.innerHTML
+    }
+    return { title: finalTitle, html: finalHtml }
   }
 
-  const result = {
-    title: finalTitle,
-    html: finalHtml,
-  }
+  const translated = await requestTranslations(segmentsToTranslate, 'en', (partialArr) => {
+    if (typeof onProgress === 'function') {
+      onProgress(buildSnapshot(partialArr))
+    }
+  })
+
+  const result = buildSnapshot(translated)
 
   memoryCache.set(cacheKey, result)
   try {

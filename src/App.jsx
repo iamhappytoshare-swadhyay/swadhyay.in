@@ -393,6 +393,9 @@ export default function App() {
 
   useEffect(() => {
     let active = true
+    const safetyTimer = setTimeout(() => {
+      if (active) setContentLoading(false)
+    }, 4500)
     Promise.allSettled([
       listPublishedPosts(),
       listPublishedPages(),
@@ -435,10 +438,12 @@ export default function App() {
         localStorage.setItem('swadhyay_public_sync_ts', String(Date.now()))
       } catch {}
     }).finally(() => {
+      clearTimeout(safetyTimer)
       if (active) setContentLoading(false)
     })
     return () => {
       active = false
+      clearTimeout(safetyTimer)
     }
   }, [isAdmin, updateCachedPosts, updateCachedPages, updateCachedMenus, updateCachedQuizzes])
 
@@ -693,20 +698,36 @@ export default function App() {
       view === 'post'
         ? publishedPosts.find((p) => p.slug === routeSlug || p.id === routeSlug)
         : null
+    const activePage =
+      view === 'page'
+        ? publishedPages.find((p) => p.slug === routeSlug || p.id === routeSlug)
+        : null
     const desc =
       activePost?.metaDescription ||
       activePost?.shortDescription ||
+      activePage?.metaDescription ||
       seoSettings?.metaDescription ||
       ''
-    if (desc) {
-      let metaDesc = document.querySelector('meta[name="description"]')
-      if (!metaDesc) {
-        metaDesc = document.createElement('meta')
-        metaDesc.name = 'description'
-        document.head.appendChild(metaDesc)
+    const ogImg =
+      activePage?.ogImage ||
+      activePost?.featuredImage ||
+      seoSettings?.ogImage ||
+      ''
+    const setMetaTag = (attrName, attrVal, contentVal) => {
+      if (!contentVal) return
+      let tag = document.querySelector(`meta[${attrName}="${attrVal}"]`)
+      if (!tag) {
+        tag = document.createElement('meta')
+        tag.setAttribute(attrName, attrVal)
+        document.head.appendChild(tag)
       }
-      metaDesc.content = desc
+      tag.setAttribute('content', contentVal)
     }
+    setMetaTag('name', 'description', desc)
+    setMetaTag('property', 'og:title', activePage?.seoTitle || activePost?.seoTitle || document.title)
+    setMetaTag('property', 'og:description', desc)
+    setMetaTag('property', 'og:image', ogImg)
+    setMetaTag('name', 'twitter:image', ogImg)
 
     const rawPath = window.location.pathname || '/'
     const cleanPath = rawPath === '/' || rawPath === '/index.html' ? '/home' : rawPath

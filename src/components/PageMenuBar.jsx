@@ -5,11 +5,15 @@ import { renderMathInHtml } from '../utils/renderMathHtml.js'
 import { slugify } from '../utils/slugify.js'
 import { hasDevanagari, translatePostToEnglish, translateTextsToEnglish } from '../utils/translateHtml.js'
 import { decodeUtf8B64 } from '../utils/swCodec.js'
+import { handleTemplateCardClick } from '../utils/templateActionHandler.js'
 import InteractiveInfoCard from './InteractiveInfoCard.jsx'
 import SwHtmlViewerModal from './SwHtmlViewerModal.jsx'
 
 function hasTextContent(html) {
-  return Boolean(html && String(html).replace(/<[^>]+>/g, '').trim())
+  if (!html) return false
+  const s = String(html)
+  if (/data-sw-|<(?:img|iframe|video|audio|svg|table|hr)\b/i.test(s)) return true
+  return Boolean(s.replace(/<[^>]+>/g, '').trim())
 }
 
 function hasItemContent(item) {
@@ -117,7 +121,7 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
         const subs = sortByOrder(matchedMenu.submenus)
         const matchedSub = subParam
           ? subs.find((s) => matchesItemParam(s, subParam))
-          : null
+          : subs[0] || null
         setActiveSubmenuId(matchedSub ? matchedSub.id : '')
         return
       }
@@ -125,13 +129,13 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
 
     const defMenuId = String(page?.defaultPageMenuId || '').trim()
     const defSubId = String(page?.defaultPageSubmenuId || '').trim()
-    const matchedDefMenu = defMenuId ? menus.find((m) => m.id === defMenuId) : null
-    if (matchedDefMenu) {
-      setActiveMenuId(matchedDefMenu.id)
-      const subs = sortByOrder(matchedDefMenu.submenus)
-      const matchedDefSub = defSubId ? subs.find((s) => s.id === defSubId) : null
-      setActiveSubmenuId(matchedDefSub ? matchedDefSub.id : '')
-      syncUrlMenuParams(page, matchedDefMenu, matchedDefSub, { replace: true })
+    const targetMenu = (defMenuId ? menus.find((m) => m.id === defMenuId) : null) || menus[0] || null
+    if (targetMenu) {
+      setActiveMenuId(targetMenu.id)
+      const subs = sortByOrder(targetMenu.submenus)
+      const targetSub = (defSubId ? subs.find((s) => s.id === defSubId) : null) || subs[0] || null
+      setActiveSubmenuId(targetSub ? targetSub.id : '')
+      syncUrlMenuParams(page, targetMenu, targetSub, { replace: true })
     } else {
       setActiveMenuId('')
       setActiveSubmenuId('')
@@ -158,9 +162,13 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
   const activeSubmenus = activeMenu ? sortByOrder(activeMenu.submenus) : []
   const activeSubmenu = activeSubmenus.find((s) => s.id === activeSubmenuId) || null
 
-  const activeContentItem =
-    (activeSubmenu && hasItemContent(activeSubmenu) ? activeSubmenu : null) ||
-    (activeMenu && hasItemContent(activeMenu) ? activeMenu : null)
+  const activeContentItem = activeSubmenu
+    ? hasItemContent(activeSubmenu)
+      ? activeSubmenu
+      : null
+    : activeMenu && hasItemContent(activeMenu)
+      ? activeMenu
+      : null
 
   const [translatedLabels, setTranslatedLabels] = useState({})
 
@@ -276,10 +284,10 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
     }
 
     setActiveMenuId(menu.id)
-    if (!menuHasBody && subs.length > 0) {
-      const firstWithContent = subs.find((s) => hasItemContent(s)) || null
-      setActiveSubmenuId(firstWithContent ? firstWithContent.id : '')
-      syncUrlMenuParams(page, menu, firstWithContent)
+    if (subs.length > 0) {
+      const firstSub = subs[0] || null
+      setActiveSubmenuId(firstSub ? firstSub.id : '')
+      syncUrlMenuParams(page, menu, firstSub)
     } else {
       setActiveSubmenuId('')
       syncUrlMenuParams(page, menu, null)
@@ -373,23 +381,14 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
                       <ExternalLink size={13} />
                     </button>
                   ) : null}
-                  <button
-                    type="button"
-                    className="page-menu-close-btn"
-                    onClick={() => {
-                      setActiveMenuId('')
-                      setActiveSubmenuId('')
-                      syncUrlMenuParams(page, null, null)
-                    }}
-                    title={lang === 'hi' ? 'बंद करें' : 'Close'}
-                  >
-                    <X size={15} />
-                  </button>
                 </div>
               </div>
               <div
                 className="article-prose"
                 onClick={(e) => {
+                  if (handleTemplateCardClick(e, { onOpenHtmlPopup: setActiveHtmlPopup })) {
+                    return
+                  }
                   const htmlBtn = e.target.closest('[data-sw-html-toggle]')
                   if (htmlBtn) {
                     e.preventDefault()

@@ -112,7 +112,8 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
   const [typeFilter, setTypeFilter] = useState('all')
   const [folderFilter, setFolderFilter] = useState('all')
   const [uploadFolder, setUploadFolder] = useState('general')
-  const [viewMode, setViewMode] = useState('grid')
+  const [viewMode, setViewMode] = useState('folders')
+  const [openFolders, setOpenFolders] = useState({})
   const [dragActive, setDragActive] = useState(false)
   const [uploads, setUploads] = useState([])
   const [copiedId, setCopiedId] = useState('')
@@ -196,7 +197,7 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
         const qItem = queueItems[idx]
         const qId = qItem.queueId
         try {
-          await uploadMediaFile({
+          const uploadedMeta = await uploadMediaFile({
             file,
             folder: qItem.targetFolder,
             idToken,
@@ -211,6 +212,9 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
           setUploads((prev) =>
             prev.map((u) => (u.queueId === qId ? { ...u, progress: 100, status: 'done' } : u)),
           )
+          if (items.length === 1 && typeof onSelectMedia === 'function' && uploadedMeta?.url) {
+            onSelectMedia(uploadedMeta)
+          }
         } catch (error) {
           setUploads((prev) =>
             prev.map((u) =>
@@ -524,6 +528,14 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
             <div className="rte-mode-tabs">
               <button
                 type="button"
+                className={viewMode === 'folders' ? 'rte-mode-btn is-active' : 'rte-mode-btn'}
+                onClick={() => setViewMode('folders')}
+                title="Folder-wise view (फोल्डर के अनुसार)"
+              >
+                <Folder size={14} />
+              </button>
+              <button
+                type="button"
                 className={viewMode === 'grid' ? 'rte-mode-btn is-active' : 'rte-mode-btn'}
                 onClick={() => setViewMode('grid')}
                 title="Grid view"
@@ -548,6 +560,149 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
               ? 'Loading media files…'
               : 'No media files match the current filter. Upload files above to store them on Cloudflare R2.'}
           </p>
+        ) : viewMode === 'folders' ? (
+          (() => {
+            const grouped = new Map()
+            filteredFiles.forEach((item) => {
+              const fName = item.folder || 'general'
+              if (!grouped.has(fName)) grouped.set(fName, [])
+              grouped.get(fName).push(item)
+            })
+            const folderEntries = Array.from(grouped.entries()).sort((a, b) => a[0].localeCompare(b[0]))
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {folderEntries.map(([fName, itemsInFolder]) => {
+                  const isOpen = openFolders[fName] !== undefined ? openFolders[fName] : folderEntries.length === 1
+                  return (
+                    <div
+                      key={fName}
+                      style={{
+                        border: '1px solid var(--border, #cbd5e1)',
+                        borderRadius: 10,
+                        overflow: 'hidden',
+                        background: 'var(--surface-2, rgba(148, 163, 184, 0.05))',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setOpenFolders((prev) => ({ ...prev, [fName]: !isOpen }))}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '10px 14px',
+                          background: 'transparent',
+                          border: 'none',
+                          color: 'inherit',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                          fontWeight: 700,
+                          fontSize: '0.88rem',
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                          <Folder size={16} />
+                          <span>{fName}</span>
+                        </span>
+                        <span style={{ fontSize: '0.78rem', opacity: 0.75 }}>
+                          {itemsInFolder.length} फ़ाइलें {isOpen ? '▾' : '▸'}
+                        </span>
+                      </button>
+                      {isOpen ? (
+                        <div className="media-grid" style={{ padding: '0 12px 12px' }}>
+                          {itemsInFolder.map((item) => {
+                            const kind = item.kind || getMediaKind(item.mimeType, item.name)
+                            return (
+                              <article key={item.id} className="media-card">
+                                <div className="media-thumb-box">
+                                  {kind === 'image' ? (
+                                    <img src={item.url} alt={item.name} loading="lazy" />
+                                  ) : (
+                                    <div className="media-file-placeholder">
+                                      <FileTypeIcon kind={kind} />
+                                      <span>{kind.toUpperCase()}</span>
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="media-card-body">
+                                  <strong className="media-card-title" title={item.name}>
+                                    {item.name}
+                                  </strong>
+                                  <div className="cms-subtext">
+                                    {formatBytes(item.size)} · {formatDateTime(item.createdAt)}
+                                  </div>
+                                </div>
+                                <div className="media-card-actions">
+                                  {onSelectMedia ? (
+                                    <button
+                                      type="button"
+                                      className="admin-pill-link is-primary"
+                                      onClick={() => onSelectMedia(item)}
+                                    >
+                                      Select
+                                    </button>
+                                  ) : null}
+                                  <button
+                                    type="button"
+                                    className="admin-icon-btn"
+                                    onClick={() => setPreviewItem(item)}
+                                    title="Preview"
+                                  >
+                                    <Eye size={14} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="admin-icon-btn"
+                                    onClick={() => handleCopyUrl(item)}
+                                    title="Copy URL"
+                                  >
+                                    {copiedId === item.id ? <Check size={14} /> : <Copy size={14} />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="admin-icon-btn"
+                                    onClick={() => {
+                                      setEditingItem(item)
+                                      setEditName(item.name || '')
+                                      setEditFolder(item.folder || 'general')
+                                    }}
+                                    title="Rename / Move"
+                                  >
+                                    <Edit3 size={14} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="admin-icon-btn"
+                                    onClick={() => {
+                                      setReplacingItem(item)
+                                      replaceInputRef.current?.click()
+                                    }}
+                                    title="Replace file"
+                                  >
+                                    <Replace size={14} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="admin-icon-btn"
+                                    onClick={() => handleDelete(item)}
+                                    title="Delete file"
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                </div>
+                              </article>
+                            )
+                          })}
+                        </div>
+                      ) : null}
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          })()
         ) : viewMode === 'grid' ? (
           <div className="media-grid">
             {filteredFiles.map((item) => {

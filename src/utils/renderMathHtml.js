@@ -1,6 +1,12 @@
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import { decodeUtf8B64, encodeUtf8B64 } from './swCodec.js'
+import {
+  buildEffectInnerHtml,
+  ensureCountdownTicker,
+  getEffectContainerClasses,
+  parseEffects,
+} from './swEffects.js'
 
 export function sanitizeBasicHtml(html) {
   if (!html) return ''
@@ -85,7 +91,7 @@ function brightenForDarkMode(rawColor) {
   const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1))
 
   if (s < 0.2) {
-    return '#e2e8f0'
+    return '#f1f5f9'
   }
 
   let h = 0
@@ -121,13 +127,25 @@ function injectDarkModeColors(html) {
     /style\s*=\s*(["'])([\s\S]*?)\1/gi,
     (full, quote, styleBody) => {
       if (styleBody.includes('--dark-fg')) return full
+      const bgMatch = styleBody.match(/(?:^|;)\s*background(?:-color)?\s*:\s*([^;]+)/i)
       const colorMatch = styleBody.match(/(?:^|;)\s*color\s*:\s*([^;]+)/i)
-      if (!colorMatch) return full
-      const bright = brightenForDarkMode(colorMatch[1])
-      if (!bright) return full
+      let darkFg = null
+      if (bgMatch) {
+        const bgRgb = parseCssColorToRgb(bgMatch[1])
+        if (bgRgb) {
+          const bgLum = (0.299 * bgRgb[0] + 0.587 * bgRgb[1] + 0.114 * bgRgb[2]) / 255
+          if (bgLum >= 0.55 && !colorMatch) {
+            darkFg = '#0f172a'
+          }
+        }
+      }
+      if (!darkFg && colorMatch) {
+        darkFg = brightenForDarkMode(colorMatch[1])
+      }
+      if (!darkFg) return full
       const trimmed = styleBody.trim()
       const sep = trimmed && !trimmed.endsWith(';') ? '; ' : ' '
-      return `style=${quote}${trimmed}${sep}--dark-fg: ${bright};${quote}`
+      return `style=${quote}${trimmed}${sep}--dark-fg: ${darkFg};${quote}`
     },
   )
   out = out.replace(
@@ -150,97 +168,315 @@ function escHtml(str) {
     .replace(/"/g, '&quot;')
 }
 
-function buildEffectInnerHtml(labelText, { blinkDot = false, liveBadge = false } = {}) {
-  const dotHtml = blinkDot ? '<span class="interactive-btn-live-dot" aria-hidden="true"></span>' : ''
-  const pillHtml = liveBadge ? '<span class="interactive-btn-live-pill">LIVE</span>' : ''
-  return `${dotHtml}${escHtml(labelText)}${pillHtml}`
-}
-
 function hydrateSwBlocksInHtml(html) {
   if (!html || (typeof DOMParser === 'undefined')) return html
-  if (!html.includes('data-sw-html-block') && !html.includes('data-sw-container-card')) return html
+  ensureCountdownTicker()
+  if (
+    !html.includes('data-sw-html-block') &&
+    !html.includes('data-sw-container-card') &&
+    !html.includes('data-action-button') &&
+    !html.includes('data-sw-quick-links') &&
+    !html.includes('data-sw-pdf-card') &&
+    !html.includes('data-sw-alert-box') &&
+    !html.includes('data-sw-faq-box') &&
+    !html.includes('data-sw-keyinfo-box') &&
+    !html.includes('data-sw-template-container')
+  ) return html
   try {
     const doc = new DOMParser().parseFromString(html, 'text/html')
+
+    doc.querySelectorAll('a[data-action-button]').forEach((el) => {
+      const label = el.getAttribute('data-label') || el.textContent || 'बटन'
+      const ef = parseEffects({
+        effectsJson: decodeUtf8B64(el.getAttribute('data-effects-b64')) || el.getAttribute('data-effects') || '{}',
+        shimmer: el.getAttribute('data-shimmer') === 'true',
+        blinkDot: el.getAttribute('data-blink-dot') === 'true',
+        liveBadge: el.getAttribute('data-live-badge') === 'true',
+      })
+      el.innerHTML = buildEffectInnerHtml(label, ef)
+    })
 
     doc.querySelectorAll('div[data-sw-html-block]').forEach((el) => {
       const title = el.getAttribute('data-title') || ''
       const theme = (el.getAttribute('data-theme') || 'royal').replace(/[^a-z0-9_-]/gi, '') || 'royal'
+      const size = (el.getAttribute('data-size') || 'md').replace(/[^a-z0-9_-]/gi, '') || 'md'
+      const depth = (el.getAttribute('data-gradient-depth') || '80').replace(/[^0-9]/g, '') || '80'
       const rawB64 = el.getAttribute('data-raw-html-b64') || ''
       const rawHtml = rawB64 ? decodeUtf8B64(rawB64) : (el.getAttribute('data-raw-html') || '')
-      const shimmer = el.getAttribute('data-shimmer') === 'true'
-      const blinkDot = el.getAttribute('data-blink-dot') === 'true'
-      const liveBadge = el.getAttribute('data-live-badge') === 'true'
+      const ef = parseEffects({
+        effectsJson: decodeUtf8B64(el.getAttribute('data-effects-b64')) || el.getAttribute('data-effects') || '{}',
+        shimmer: el.getAttribute('data-shimmer') === 'true',
+        blinkDot: el.getAttribute('data-blink-dot') === 'true',
+        liveBadge: el.getAttribute('data-live-badge') === 'true',
+      })
+      const efCls = getEffectContainerClasses(ef)
       const wrap = doc.createElement('div')
       wrap.className = 'sw-html-trigger-wrap'
       const btn = doc.createElement('button')
       btn.type = 'button'
-      btn.className = `sw-html-trigger-btn sw-card-theme-${theme}${shimmer ? ' is-shimmer' : ''}`
+      btn.className = `sw-html-trigger-btn sw-card-theme-${theme} sw-grad-${depth} sw-chip-size-${size}${efCls ? ` ${efCls}` : ''}`
       btn.setAttribute('data-sw-html-toggle', 'true')
       btn.setAttribute('data-title', title || 'HTML')
       btn.setAttribute('data-raw-html-b64', rawB64 || encodeUtf8B64(rawHtml))
-      btn.innerHTML = buildEffectInnerHtml(title || 'HTML', { blinkDot, liveBadge })
+      btn.innerHTML = buildEffectInnerHtml(title || 'HTML', ef)
       wrap.appendChild(btn)
       el.replaceWith(wrap)
     })
 
-    doc.querySelectorAll('div[data-sw-container-card]').forEach((el) => {
+    doc.querySelectorAll('div[data-sw-quick-links]').forEach((el) => {
+      const size = (el.getAttribute('data-size') || 'sm').replace(/[^a-z0-9_-]/gi, '') || 'sm'
+      const align = (el.getAttribute('data-align') || 'left').replace(/[^a-z]/gi, '') || 'left'
+      let links = []
+      try {
+        const parsed = JSON.parse(decodeUtf8B64(el.getAttribute('data-links-b64')) || '[]')
+        if (Array.isArray(parsed)) links = parsed
+      } catch {
+        links = []
+      }
+      const wrap = doc.createElement('div')
+      wrap.className = `sw-quick-links sw-ql-align-${align}`
+      wrap.innerHTML = links
+        .map((lk) => {
+          const tone = (lk?.tone || 'primary').replace(/[^a-z0-9_-]/gi, '') || 'primary'
+          return `<a class="sw-inline-btn sw-inline-btn--${tone} sw-chip-size-${size}" href="${escHtml(lk?.url || '#')}" target="_blank" rel="noopener noreferrer">${escHtml(lk?.label || 'लिंक')}</a>`
+        })
+        .join('')
+      el.replaceWith(wrap)
+    })
+
+    doc.querySelectorAll('div[data-sw-pdf-card]').forEach((el) => {
+      const title = el.getAttribute('data-title') || 'PDF दस्तावेज़'
+      const url = el.getAttribute('data-url') || '#'
+      const sizeLabel = el.getAttribute('data-size-label') || ''
+      const note = el.getAttribute('data-note') || ''
+      const theme = (el.getAttribute('data-theme') || 'royal').replace(/[^a-z0-9_-]/gi, '') || 'royal'
+      const card = doc.createElement('div')
+      card.className = `sw-pdf-card sw-card-theme-${theme}`
+      card.innerHTML = `<div class="sw-pdf-card-info"><div class="sw-pdf-card-icon">📄</div><div style="min-width:0;flex:1"><div class="sw-pdf-card-title">${escHtml(title)}</div><div class="sw-pdf-card-meta">${sizeLabel ? `<span class="sw-pdf-size-pill">${escHtml(sizeLabel)}</span>` : ''}${note ? `<span>${escHtml(note)}</span>` : ''}</div></div></div><div class="sw-pdf-card-actions"><button type="button" class="sw-inline-btn sw-inline-btn--primary sw-chip-size-sm" data-sw-pdf-preview="true" data-title="${escHtml(title)}" data-url="${escHtml(url)}">👁️ देखें</button><a class="sw-inline-btn sw-inline-btn--emerald sw-chip-size-sm" href="${escHtml(url)}" target="_blank" rel="noopener noreferrer" download>⬇️ डाउनलोड</a></div>`
+      el.replaceWith(card)
+    })
+
+    doc.querySelectorAll('div[data-sw-alert-box]').forEach((el) => {
+      const variant = (el.getAttribute('data-variant') || 'info').replace(/[^a-z]/gi, '') || 'info'
+      const theme = (el.getAttribute('data-theme') || 'royal').replace(/[^a-z0-9_-]/gi, '') || 'royal'
       const title = el.getAttribute('data-title') || ''
+      const body = decodeUtf8B64(el.getAttribute('data-body-b64')) || el.getAttribute('data-body') || ''
+      const box = doc.createElement('div')
+      box.className = `sw-alert-box sw-card-theme-${theme} sw-alert-${variant}`
+      box.innerHTML = `${title ? `<div class="sw-alert-head"><span>${escHtml(title)}</span></div>` : ''}${body ? `<div class="sw-alert-body">${escHtml(body)}</div>` : ''}`
+      el.replaceWith(box)
+    })
+
+    doc.querySelectorAll('div[data-sw-faq-box]').forEach((el) => {
       const theme = (el.getAttribute('data-theme') || 'royal').replace(/[^a-z0-9_-]/gi, '') || 'royal'
       let items = []
       try {
-        const itemsStr =
-          decodeUtf8B64(el.getAttribute('data-items-b64')) ||
-          el.getAttribute('data-items') ||
-          '[]'
-        const parsed = JSON.parse(itemsStr)
+        const parsed = JSON.parse(decodeUtf8B64(el.getAttribute('data-items-b64')) || '[]')
+        if (Array.isArray(parsed)) items = parsed
+      } catch {
+        items = []
+      }
+      const group = doc.createElement('div')
+      group.className = `sw-faq-group sw-card-theme-${theme}`
+      group.innerHTML = items
+        .map(
+          (it, idx) =>
+            `<details class="sw-faq-item"${it?.defaultOpen ? ' open' : ''}><summary class="sw-faq-q">${escHtml(it?.q || `प्रश्न #${idx + 1}`)}</summary><div class="sw-faq-a">${escHtml(it?.a || '')}</div></details>`,
+        )
+        .join('')
+      el.replaceWith(group)
+    })
+
+    doc.querySelectorAll('div[data-sw-keyinfo-box]').forEach((el) => {
+      const title = el.getAttribute('data-title') || ''
+      const theme = (el.getAttribute('data-theme') || 'royal').replace(/[^a-z0-9_-]/gi, '') || 'royal'
+      const cols = (el.getAttribute('data-cols') || '3').replace(/[^2-4]/g, '') || '3'
+      let items = []
+      try {
+        const parsed = JSON.parse(decodeUtf8B64(el.getAttribute('data-items-b64')) || '[]')
         if (Array.isArray(parsed)) items = parsed
       } catch {
         items = []
       }
       const sec = doc.createElement('section')
-      sec.className = `sw-container-card sw-card-theme-${theme}`
-      const headHtml = title
-        ? `<div class="sw-container-card-head"><span class="sw-container-card-title">${escHtml(title)}</span></div>`
-        : ''
-      const bodyParts = items.map((item) => {
-        if (!item || !item.kind) return ''
-        if (item.kind === 'button') {
-          const tone = (item.tone || 'primary').replace(/[^a-z0-9_-]/gi, '') || 'primary'
-          const shimmerCls = item.shimmer ? ' is-shimmer' : ''
-          const inner = buildEffectInnerHtml(item.label || 'बटन', {
-            blinkDot: Boolean(item.blinkDot),
-            liveBadge: Boolean(item.liveBadge),
-          })
-          return `<a class="sw-inline-btn sw-inline-btn--${tone}${shimmerCls}" href="${escHtml(item.url || '#')}" target="_blank" rel="noopener noreferrer">${inner}</a>`
-        }
-        if (item.kind === 'quiz') {
-          return `<a class="sw-inline-btn sw-inline-btn--emerald" href="${escHtml(item.url || '/quiz')}">❓ ${escHtml(item.label || 'क्विज शुरू करें')}</a>`
-        }
-        if (item.kind === 'date') {
-          return `<div class="sw-container-date-box"><div class="sw-container-date-label">${escHtml(item.label || '')}</div><div class="sw-container-date-val">${escHtml(item.value || '')}</div>${item.sub ? `<div class="sw-container-date-sub">${escHtml(item.sub)}</div>` : ''}</div>`
-        }
-        if (item.kind === 'html') {
-          const iTheme = (item.theme || theme || 'royal').replace(/[^a-z0-9_-]/gi, '') || 'royal'
-          const iTitle = item.title || 'HTML'
-          const shimmerCls = item.shimmer ? ' is-shimmer' : ''
-          const inner = buildEffectInnerHtml(iTitle, {
-            blinkDot: Boolean(item.blinkDot),
-            liveBadge: Boolean(item.liveBadge),
-          })
-          return `<button type="button" class="sw-html-trigger-btn sw-card-theme-${iTheme}${shimmerCls}" data-sw-html-toggle="true" data-title="${escHtml(iTitle)}" data-raw-html-b64="${encodeUtf8B64(item.rawHtml || '')}">${inner}</button>`
-        }
-        if (item.kind === 'text') {
-          return `<div class="sw-container-note">${escHtml(item.text || '')}</div>`
-        }
-        return ''
-      })
-      sec.innerHTML = `${headHtml}<div class="sw-container-card-grid">${bodyParts.join('')}</div>`
+      sec.className = `sw-keyinfo-card sw-card-theme-${theme}`
+      const head = title ? `<div class="sw-keyinfo-head"><span>${escHtml(title)}</span></div>` : ''
+      const grid = items
+        .map(
+          (it) =>
+            `<div class="sw-keyinfo-cell${it?.highlight ? ' is-highlight' : ''}"><div class="sw-keyinfo-label">${escHtml(it?.label || '')}</div><div class="sw-keyinfo-val">${escHtml(it?.value || '—')}</div></div>`,
+        )
+        .join('')
+      sec.innerHTML = `${head}<div class="sw-keyinfo-grid sw-ki-cols-${cols}">${grid}</div>`
       el.replaceWith(sec)
     })
+
+    doc.querySelectorAll('div[data-sw-template-container]').forEach((el) => {
+      const variant = el.getAttribute('data-variant') || 'quiz_action'
+      const title = el.getAttribute('data-title') || ''
+      const theme = (el.getAttribute('data-theme') || 'red').replace(/[^a-z0-9_-]/gi, '') || 'red'
+      const playLabel = el.getAttribute('data-play-label') || (variant === 'chapter_action' ? 'शेयर' : 'Start')
+      const playUrl = el.getAttribute('data-play-url') || '#'
+      const parseRow = (attr) => {
+        try {
+          const parsed = JSON.parse(decodeUtf8B64(el.getAttribute(attr)) || '[]')
+          return Array.isArray(parsed) ? parsed : []
+        } catch {
+          return []
+        }
+      }
+      const row1 = parseRow('data-row1-b64')
+      const row2 = parseRow('data-row2-b64')
+      const row3 = parseRow('data-row3-b64')
+      const getActionIconSvg = (action) => {
+        const base = 'width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0" aria-hidden="true"'
+        if (action === 'pdf_read') return `<svg ${base}><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`
+        if (action === 'pdf_download') return `<svg ${base}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`
+        if (action === 'doc_popup') return `<svg ${base}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`
+        if (action === 'quiz_play') return `<svg ${base}><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`
+        if (action === 'quiz_bookmarks') return `<svg ${base}><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>`
+        if (action === 'quiz_leaderboard') return `<svg ${base}><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>`
+        return ''
+      }
+      const inferChapterAction = (b) => {
+        if (b?.action) return String(b.action).trim()
+        if (variant !== 'chapter_action') return ''
+        const id = String(b?.id || '')
+        const label = String(b?.label || '').trim().toLowerCase()
+        if (id === 'r1_1' || label.includes('पढ़ें') || label.includes('read')) return 'pdf_read'
+        if (id === 'r1_2' || id === 'r1_3' || label.includes('डाउनलोड') || label.includes('download')) return 'pdf_download'
+        if (id === 'r2_1' || id === 'r2_2' || id === 'r2_3' || label.includes('सारांश') || label.includes('कीवर्ड') || label.includes('शब्दावली') || label.includes('वन लाइनर')) return 'doc_popup'
+        if (id === 'r3_1' || label === 'क्विज़' || label === 'क्विज' || label === 'quiz') return 'quiz_play'
+        if (id === 'r3_2' || label.includes('बुकमार्क')) return 'quiz_bookmarks'
+        if (id === 'r3_3' || label.includes('लीडरबोर्ड') || label.includes('leaderboard')) return 'quiz_leaderboard'
+        return ''
+      }
+      const renderBtnRow = (arr) =>
+        arr.length > 0
+          ? `<div class="sw-tpl-row">${arr
+              .map((b) => {
+                const action = inferChapterAction(b)
+                const label = b?.label || ''
+                const url = b?.url || '#'
+                if (action) {
+                  const quizId = b?.quizId || ''
+                  const fileName = b?.fileName || ''
+                  const rawB64 = b?.rawHtml ? encodeUtf8B64(b.rawHtml) : ''
+                  return `<button type="button" class="sw-tpl-rect-btn" data-sw-tpl-action="${escHtml(action)}" data-title="${escHtml(label)}" data-url="${escHtml(url)}" data-quiz-id="${escHtml(quizId)}"${fileName ? ` data-filename="${escHtml(fileName)}"` : ''}${rawB64 ? ` data-raw-html-b64="${rawB64}"` : ''}>${getActionIconSvg(action)}<span>${escHtml(label)}</span></button>`
+                }
+                return `<a class="sw-tpl-rect-btn" href="${escHtml(url)}" target="_blank" rel="noopener noreferrer">${escHtml(label)}</a>`
+              })
+              .join('')}</div>`
+          : ''
+      const shareSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>'
+      const topActionHtml =
+        variant === 'chapter_action'
+          ? `<button type="button" class="sw-tpl-play-btn sw-tpl-share-btn" data-sw-share-btn="true" data-share-title="${escHtml(title)}" data-share-url="${escHtml(playUrl)}">${shareSvg}<span>${escHtml(playLabel)}</span></button>`
+          : `<a class="sw-tpl-play-btn" href="${escHtml(playUrl)}" target="_blank" rel="noopener noreferrer">▶ ${escHtml(playLabel)}</a>`
+      const sec = doc.createElement('section')
+      sec.className = `sw-tpl-card sw-tpl-theme-${theme}${variant === 'chapter_action' ? ' sw-tpl-card-3d' : ''}`
+      sec.innerHTML = `<div class="sw-tpl-head"><div class="sw-tpl-title">${escHtml(title)}</div>${topActionHtml}</div>${renderBtnRow(row1)}${renderBtnRow(row2)}${renderBtnRow(row3)}`
+      el.replaceWith(sec)
+    })
+
+    Array.from(doc.querySelectorAll('div[data-sw-container-card]'))
+      .reverse()
+      .forEach((el) => {
+        const title = el.getAttribute('data-title') || ''
+        const theme = (el.getAttribute('data-theme') || 'royal').replace(/[^a-z0-9_-]/gi, '') || 'royal'
+        const cols = (el.getAttribute('data-cols') || '1').replace(/[^1-3]/g, '') || '1'
+        const sec = doc.createElement('section')
+        sec.className = `sw-container-card sw-card-theme-${theme}`
+        const headHtml = title
+          ? `<div class="sw-container-card-head"><span class="sw-container-card-title">${escHtml(title)}</span></div>`
+          : ''
+
+        if (el.children && el.children.length > 0) {
+          sec.innerHTML = `${headHtml}<div class="sw-container-card-body sw-container-cols-${cols}">${el.innerHTML}</div>`
+          el.replaceWith(sec)
+          return
+        }
+
+        let items = []
+        try {
+          const itemsStr =
+            decodeUtf8B64(el.getAttribute('data-items-b64')) ||
+            el.getAttribute('data-items') ||
+            '[]'
+          const parsed = JSON.parse(itemsStr)
+          if (Array.isArray(parsed)) items = parsed
+        } catch {
+          items = []
+        }
+        const bodyParts = items.map((item) => {
+          if (!item || !item.kind) return ''
+          if (item.kind === 'button') {
+            const tone = (item.tone || 'primary').replace(/[^a-z0-9_-]/gi, '') || 'primary'
+            const shimmerCls = item.shimmer ? ' is-shimmer' : ''
+            const inner = buildEffectInnerHtml(item.label || 'बटन', {
+              blinkDot: Boolean(item.blinkDot),
+              liveBadge: Boolean(item.liveBadge),
+            })
+            return `<a class="sw-inline-btn sw-inline-btn--${tone}${shimmerCls}" href="${escHtml(item.url || '#')}" target="_blank" rel="noopener noreferrer">${inner}</a>`
+          }
+          if (item.kind === 'quiz') {
+            return `<a class="sw-inline-btn sw-inline-btn--emerald" href="${escHtml(item.url || '/quiz')}">❓ ${escHtml(item.label || 'क्विज शुरू करें')}</a>`
+          }
+          if (item.kind === 'date') {
+            return `<div class="sw-container-date-box"><div class="sw-container-date-label">${escHtml(item.label || '')}</div><div class="sw-container-date-val">${escHtml(item.value || '')}</div>${item.sub ? `<div class="sw-container-date-sub">${escHtml(item.sub)}</div>` : ''}</div>`
+          }
+          if (item.kind === 'html') {
+            const iTheme = (item.theme || theme || 'royal').replace(/[^a-z0-9_-]/gi, '') || 'royal'
+            const iDepth = String(item.gradientDepth || '80').replace(/[^0-9]/g, '') || '80'
+            const iTitle = item.title || 'HTML'
+            const shimmerCls = item.shimmer ? ' is-shimmer' : ''
+            const inner = buildEffectInnerHtml(iTitle, {
+              blinkDot: Boolean(item.blinkDot),
+              liveBadge: Boolean(item.liveBadge),
+            })
+            return `<button type="button" class="sw-html-trigger-btn sw-card-theme-${iTheme} sw-grad-${iDepth}${shimmerCls}" data-sw-html-toggle="true" data-title="${escHtml(iTitle)}" data-raw-html-b64="${encodeUtf8B64(item.rawHtml || '')}">${inner}</button>`
+          }
+          if (item.kind === 'text') {
+            return `<div class="sw-container-note">${escHtml(item.text || '')}</div>`
+          }
+          return ''
+        })
+        sec.innerHTML = `${headHtml}<div class="sw-container-card-grid sw-container-cols-${cols}">${bodyParts.join('')}</div>`
+        el.replaceWith(sec)
+      })
 
     return doc.body.innerHTML
   } catch {
     return html
+  }
+}
+
+export function extractHeadingsAndInjectIds(html) {
+  if (!html || typeof DOMParser === 'undefined') {
+    return { html: html || '', headings: [] }
+  }
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    const headings = []
+    let seq = 1
+    doc.querySelectorAll('h2, h3').forEach((el) => {
+      const text = (el.textContent || '').replace(/\s+/g, ' ').trim()
+      if (!text) return
+      let id = el.getAttribute('id')
+      if (!id) {
+        id = `sw-sec-${seq}`
+        seq += 1
+        el.setAttribute('id', id)
+      }
+      headings.push({
+        id,
+        text,
+        level: el.tagName.toLowerCase(),
+      })
+    })
+    return { html: doc.body.innerHTML, headings }
+  } catch {
+    return { html, headings: [] }
   }
 }
 
