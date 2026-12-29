@@ -288,13 +288,16 @@ function TableItemsList({ tables }) {
                   </thead>
                 ) : null}
                 <tbody>
-                  {rows.map((row, rIdx) => (
-                    <tr key={rIdx}>
-                      {headers.map((_, cIdx) => (
-                        <td key={cIdx}>{row?.[cIdx] ?? ''}</td>
-                      ))}
-                    </tr>
-                  ))}
+                  {rows.map((row, rIdx) => {
+                    const cells = Array.isArray(row) ? row : Array.isArray(row?.cells) ? row.cells : []
+                    return (
+                      <tr key={rIdx}>
+                        {headers.map((_, cIdx) => (
+                          <td key={cIdx}>{cells[cIdx] ?? ''}</td>
+                        ))}
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             </div>

@@ -277,11 +277,11 @@
   gap: 8px !important;
 }
 .article-panel.article-mobile-view .sw-tpl-card-3d .sw-tpl-title {
-  font-size: 0.94rem !important;
+  font-size: 1.14rem !important;
 }
 .article-panel.article-mobile-view .sw-tpl-card-3d .sw-tpl-share-btn {
   padding: 5px 10px !important;
-  font-size: 0.74rem !important;
+  font-size: 0.82rem !important;
   gap: 4px !important;
 }
 .article-panel.article-mobile-view .sw-tpl-card-3d .sw-tpl-row {
@@ -290,7 +290,7 @@
 }
 .article-panel.article-mobile-view .sw-tpl-card-3d .sw-tpl-rect-btn {
   padding: 7px 3px !important;
-  font-size: 0.68rem !important;
+  font-size: 0.78rem !important;
   line-height: 1.2 !important;
   gap: 4px !important;
   border-radius: 9px !important;

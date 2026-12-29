@@ -59,8 +59,14 @@ export default class ErrorBoundary extends React.Component {
     }
   }
 
-  handleReload = () => {
+  handleReload = async () => {
     clearCorruptedCaches()
+    try {
+      if (typeof caches !== 'undefined') {
+        const keys = await caches.keys()
+        await Promise.all(keys.map((k) => caches.delete(k)))
+      }
+    } catch {}
     window.location.reload()
   }
 

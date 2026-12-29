@@ -419,9 +419,10 @@ export async function translateInteractiveCardToEnglish(card, id = 'card') {
   const tableSlots = (Array.isArray(next.tables) ? next.tables : []).map((tbl) => {
     const titleI = queueText(tbl?.title, 'title')
     const headerIs = (Array.isArray(tbl?.headers) ? tbl.headers : []).map((h) => queueText(h, 'title'))
-    const rowIs = (Array.isArray(tbl?.rows) ? tbl.rows : []).map((row) =>
-      (Array.isArray(row) ? row : []).map((cell) => queueText(cell, 'sentence')),
-    )
+    const rowIs = (Array.isArray(tbl?.rows) ? tbl.rows : []).map((row) => {
+      const cells = Array.isArray(row) ? row : Array.isArray(row?.cells) ? row.cells : []
+      return cells.map((cell) => queueText(cell, 'sentence'))
+    })
     const tblBtnIs = (Array.isArray(tbl?.buttons) ? tbl.buttons : []).map((b) => ({
       labelIdx: queueText(b?.label, 'title'),
       descIdx: queueText(b?.description, 'sentence'),
@@ -497,9 +498,11 @@ export async function translateInteractiveCardToEnglish(card, id = 'card') {
         updated.headers = tbl.headers.map((h, cIdx) => getVal(ts.headerIs[cIdx], h))
       }
       if (Array.isArray(tbl.rows)) {
-        updated.rows = tbl.rows.map((row, rIdx) =>
-          (Array.isArray(row) ? row : []).map((cell, cIdx) => getVal(ts.rowIs[rIdx]?.[cIdx], cell)),
-        )
+        updated.rows = tbl.rows.map((row, rIdx) => {
+          const cells = Array.isArray(row) ? row : Array.isArray(row?.cells) ? row.cells : []
+          const mapped = cells.map((cell, cIdx) => getVal(ts.rowIs[rIdx]?.[cIdx], cell))
+          return Array.isArray(row) ? mapped : { ...row, cells: mapped }
+        })
       }
       if (Array.isArray(tbl.buttons)) {
         updated.buttons = tbl.buttons.map((b, bIdx) => ({

@@ -15,6 +15,35 @@ import {
 import RichTextEditor from './RichTextEditor.jsx'
 import InteractiveCardBuilder from './InteractiveCardBuilder.jsx'
 
+function resolveNcertBooksDefaults(menu, sub) {
+  const menuText = `${menu?.labelHi || ''} ${menu?.labelEn || ''}`.toLowerCase()
+  const classMatch = menuText.match(/\b(6|7|8|9|10|11|12)\b/)
+  const category = classMatch ? `class-${classMatch[1]}` : ''
+  let subCategory = ''
+  if (category && sub) {
+    const subText = `${sub?.labelHi || ''} ${sub?.labelEn || ''}`.toLowerCase()
+    if (subText.includes('सामाजिक') || subText.includes('social')) {
+      subCategory = `${category}-social-science`
+    } else if (subText.includes('विज्ञान') || subText.includes('science')) {
+      subCategory = `${category}-science`
+    } else if (subText.includes('इतिहास') || subText.includes('history')) {
+      subCategory = `${category}-history`
+    } else if (subText.includes('भूगोल') || subText.includes('geography')) {
+      subCategory = `${category}-geography`
+    } else if (subText.includes('नागरिक') || subText.includes('civic') || subText.includes('political')) {
+      subCategory = `${category}-civics`
+    } else {
+      const slug = String(sub?.labelEn || sub?.labelHi || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+      if (slug) subCategory = `${category}-${slug}`
+    }
+  }
+  return { itemType: 'ncert_books', category, subCategory }
+}
+
 function createId(prefix) {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
 }
@@ -50,6 +79,12 @@ export default function PageMenusBuilder({
   canvasMode = false,
   onEditorActivate,
   onSelectTarget,
+  showMainContent = true,
+  onToggleMainContent,
+  mainPageSelected = false,
+  onSelectMainPage,
+  showLeftSidebarRestore = false,
+  onRestoreLeftSidebar,
 }) {
   const menus = Array.isArray(value) ? value : []
   const [expanded, setExpanded] = useState(!canvasMode && menus.length > 0)
@@ -102,9 +137,6 @@ export default function PageMenusBuilder({
   function handleUpdateMenu(menuIdx, patch) {
     const next = menus.map((m, idx) => (idx === menuIdx ? { ...m, ...patch } : m))
     emit(next)
-    if (menuIdx === targetMenuIdx) {
-      selectTarget(menuIdx, currentSubs.length)
-    }
   }
 
   function handleDeleteMenu(menuIdx) {
@@ -116,10 +148,17 @@ export default function PageMenusBuilder({
     if (onChangeDefault && removed?.id && removed.id === defaultMenuId) {
       onChangeDefault({ menuId: '', submenuId: '' })
     }
+    if (targetMenuIdx >= next.length) {
+      selectTarget(Math.max(0, next.length - 1), 0)
+    }
   }
 
   function handleMoveMenu(menuIdx, toIdx) {
+    if (toIdx < 0 || toIdx >= menus.length) return
     emit(reorderList(menus, menuIdx, toIdx))
+    if (menuIdx === targetMenuIdx) {
+      selectTarget(toIdx, targetSubIdx)
+    }
   }
 
   function handleAddSubmenu(menuIdx) {
@@ -135,6 +174,9 @@ export default function PageMenusBuilder({
       order: (currentSubs.length + 1) * 10,
     }
     handleUpdateMenu(menuIdx, { submenus: [...currentSubs, nextSub] })
+    if (menuIdx === targetMenuIdx) {
+      selectTarget(menuIdx, currentSubs.length)
+    }
   }
 
   function handleUpdateSubmenu(menuIdx, subIdx, patch) {
@@ -249,9 +291,96 @@ export default function PageMenusBuilder({
       {/* Stacked Quick Controls: मेन्यू जोड़ें -> सब मेन्यू जोड़ें */}
       <div style={{ marginTop: canvasMode ? 0 : 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {canvasMode && showLeftSidebarRestore && onRestoreLeftSidebar ? (
+            <button
+              type="button"
+              className="adm-btn-secondary"
+              onClick={onRestoreLeftSidebar}
+              title="बायाँ साइडबार वापस दिखाएं"
+              aria-label="बायाँ साइडबार वापस दिखाएं"
+              style={{
+                padding: '6px 9px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderRadius: 7,
+              }}
+            >
+              <Plus size={14} />
+            </button>
+          ) : null}
+          {canvasMode && onSelectMainPage ? (
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '4px 7px 4px 10px',
+                borderRadius: 7,
+                border: mainPageSelected
+                  ? '1.5px solid #2563eb'
+                  : '1px solid var(--border, #cbd5e1)',
+                background: mainPageSelected
+                  ? 'rgba(59, 130, 246, 0.14)'
+                  : 'var(--input-bg, #ffffff)',
+                color: 'var(--text, #0f172a)',
+                opacity: showMainContent ? 1 : 0.7,
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setExpanded(false)
+                  onSelectMainPage()
+                }}
+                title="जब कोई मेन्यू सलेक्ट न हो तब दिखने वाला मुख्य पेज विवरण लिखें"
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  padding: '2px 0',
+                  color: 'inherit',
+                  fontSize: '0.82rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                }}
+              >
+                <FileText size={13} />
+                <span>मुख्य पेज</span>
+              </button>
+              {onToggleMainContent ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onToggleMainContent(!showMainContent)
+                  }}
+                  title={
+                    showMainContent
+                      ? 'मुख्य पेज विवरण चालू है — बंद करने के लिए क्लिक करें'
+                      : 'मुख्य पेज विवरण बंद है — चालू करने के लिए क्लिक करें'
+                  }
+                  style={{
+                    padding: '2px 7px',
+                    borderRadius: 5,
+                    border: 'none',
+                    fontSize: '0.7rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    background: showMainContent ? '#16a34a' : '#64748b',
+                    color: '#ffffff',
+                  }}
+                >
+                  {showMainContent ? 'चालू' : 'बंद'}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           {menus.map((m, idx) => {
             const label = m.labelHi || m.labelEn || `मेन्यू #${idx + 1}`
-            const isSelected = idx === (targetMenuIdx >= 0 && targetMenuIdx < menus.length ? targetMenuIdx : 0)
+            const isSelected = !mainPageSelected && idx === (targetMenuIdx >= 0 && targetMenuIdx < menus.length ? targetMenuIdx : 0)
             return (
               <div
                 key={m.id || idx}
@@ -579,6 +708,8 @@ export default function PageMenusBuilder({
             </div>
           ) : (
             menus.map((menu, mIdx) => {
+              const activeMenuIdx = targetMenuIdx >= 0 && targetMenuIdx < menus.length ? targetMenuIdx : 0
+              if (canvasMode && mIdx !== activeMenuIdx) return null
               const subs = Array.isArray(menu.submenus) ? menu.submenus : []
               const menuContentKey = `menu_${menu.id || mIdx}`
               const isMenuContentOpen = openContentKey === menuContentKey
@@ -778,12 +909,14 @@ export default function PageMenusBuilder({
                         value={menu.interactiveCard || null}
                         onChange={(val) => handleUpdateMenu(mIdx, { interactiveCard: val })}
                         allowPdfUpload={allowPdfUpload}
+                        quizDefaults={allowPdfUpload ? resolveNcertBooksDefaults(menu, null) : null}
                       />
                       <RichTextEditor
                         ref={(el) => {
                           editorRefs.current[menuContentKey] = el
                         }}
                         collapsible={false}
+                        quizDefaults={allowPdfUpload ? resolveNcertBooksDefaults(menu, null) : null}
                         value={menu.content || ''}
                         onChange={(val) => handleUpdateMenu(mIdx, { content: val })}
                         onActivate={() =>
@@ -1034,12 +1167,14 @@ export default function PageMenusBuilder({
                                   handleUpdateSubmenu(mIdx, sIdx, { interactiveCard: val })
                                 }
                                 allowPdfUpload={allowPdfUpload}
+                                quizDefaults={allowPdfUpload ? resolveNcertBooksDefaults(menu, sub) : null}
                               />
                               <RichTextEditor
                                 ref={(el) => {
                                   editorRefs.current[subContentKey] = el
                                 }}
                                 collapsible={false}
+                                quizDefaults={allowPdfUpload ? resolveNcertBooksDefaults(menu, sub) : null}
                                 value={sub.content || ''}
                                 onChange={(val) =>
                                   handleUpdateSubmenu(mIdx, sIdx, { content: val })

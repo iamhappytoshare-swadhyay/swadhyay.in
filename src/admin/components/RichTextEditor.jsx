@@ -334,7 +334,10 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
     onChange,
     placeholder = 'Write your page or article content…',
     showTopModeTabs = true,
+    fullHeight = false,
+    hideStatusBar = false,
     onActivate,
+    quizDefaults = null,
   },
   ref,
 ) {
@@ -363,9 +366,12 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
   const [replaceQuery, setReplaceQuery] = useState('')
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false)
   const [btnLabel, setBtnLabel] = useState('')
+  const [btnDesc, setBtnDesc] = useState('')
   const [btnUrl, setBtnUrl] = useState('')
   const [btnTone, setBtnTone] = useState('primary')
   const [btnSize, setBtnSize] = useState('md')
+  const [btnIcon, setBtnIcon] = useState('download')
+  const [btnModalPos, setBtnModalPos] = useState(null)
   const [btnEffects, setBtnEffects] = useState({ effectsJson: '{}', shimmer: false, blinkDot: false, liveBadge: false })
   const [pasteTableRaw, setPasteTableRaw] = useState('')
   const [activeHtmlPopup, setActiveHtmlPopup] = useState(null)
@@ -374,7 +380,7 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
   const uploadFilesRef = useRef(null)
   const { user, getIdToken } = useAuth()
 
-  const editor = useEditor({
+  const rawEditor = useEditor({
     extensions: [
       StarterKit.configure({
         heading: { levels: [1, 2, 3, 4, 5, 6] },
@@ -444,11 +450,13 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
       },
     },
     onSelectionUpdate: ({ editor: activeEditor }) => {
+      if (!activeEditor || activeEditor.destroyed || !activeEditor.schema) return
       const { from, to } = activeEditor.state.selection
       savedSelectionRef.current = { from, to }
       setSelectionTick((t) => (t + 1) & 0xffff)
     },
     onUpdate: ({ editor: activeEditor }) => {
+      if (!activeEditor || activeEditor.destroyed || !activeEditor.schema) return
       const { from, to } = activeEditor.state.selection
       savedSelectionRef.current = { from, to }
       onChange(activeEditor.getHTML())
@@ -457,6 +465,14 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
       onActivate?.()
     },
   })
+
+  const editor = rawEditor && !rawEditor.destroyed && !rawEditor.isDestroyed && rawEditor.schema ? rawEditor : null
+
+  useEffect(() => {
+    if (editor && editor.storage) {
+      editor.storage.quizDefaults = quizDefaults
+    }
+  }, [editor, quizDefaults])
 
   useEffect(() => {
     uploadFilesRef.current = async (files, insertPos) => {
@@ -521,9 +537,13 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
   }, [editor, getIdToken, user])
 
   useEffect(() => {
-    if (!editor?.view?.dom) return
-    editor.view.dom.setAttribute('spellcheck', spellcheck ? 'true' : 'false')
-    editor.view.dom.setAttribute('lang', inputLang === 'hi' ? 'hi' : 'en')
+    if (!editor || editor.isDestroyed) return
+    try {
+      const dom = editor.view?.dom
+      if (!dom) return
+      dom.setAttribute('spellcheck', spellcheck ? 'true' : 'false')
+      dom.setAttribute('lang', inputLang === 'hi' ? 'hi' : 'en')
+    } catch {}
   }, [editor, spellcheck, inputLang])
 
   useEffect(() => {
@@ -714,10 +734,33 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
         saveCurrentSelection()
         setMode('visual')
         setBtnLabel('')
+        setBtnDesc('')
         setBtnUrl('')
         setBtnTone('primary')
         setBtnSize('md')
+        setBtnIcon('download')
         setBtnEffects({ effectsJson: '{}', shimmer: false, blinkDot: false, liveBadge: false })
+        let posCoords = null
+        try {
+          if (editor && editor.view) {
+            const sel = savedSelectionRef.current || editor.state.selection
+            const pos = typeof sel?.from === 'number' ? sel.from : editor.state.selection.from
+            const maxPos = editor.state.doc.content.size
+            const coords = editor.view.coordsAtPos(Math.min(Math.max(0, pos), maxPos))
+            if (coords && Number.isFinite(coords.bottom) && Number.isFinite(coords.left)) {
+              const vw = typeof window !== 'undefined' ? window.innerWidth : 1200
+              const vh = typeof window !== 'undefined' ? window.innerHeight : 800
+              const boxW = Math.min(540, vw - 24)
+              const left = Math.max(12, Math.min(coords.left, vw - boxW - 12))
+              const top =
+                coords.bottom + 8 + 260 > vh && coords.top > 280
+                  ? Math.max(12, coords.top - 260)
+                  : Math.max(12, Math.min(coords.bottom + 8, vh - 260))
+              posCoords = { top, left, width: boxW }
+            }
+          }
+        } catch {}
+        setBtnModalPos(posCoords)
         setModal('button')
       },
       openPasteTableModal: () => {
@@ -816,29 +859,26 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
           attrs: isChapter
             ? {
                 variant: 'chapter_action',
-                title: 'अध्याय 1: शीर्षक यहाँ लिखें',
-                theme: 'red',
-                playLabel: 'शेयर',
+                title: 'शीर्षक',
+                theme: 'green',
+                playLabel: 'सारांश',
                 playUrl: '#',
+                summaryHtml: '',
                 row1Json: JSON.stringify([
-                  { id: 'r1_1', label: 'अध्याय पढ़ें', url: '#', action: 'pdf_read' },
-                  { id: 'r1_2', label: 'डाउनलोड', url: '#', action: 'pdf_download' },
-                  { id: 'r1_3', label: 'Download', url: '#', action: 'pdf_download' },
+                  { id: 'r1_1', label: 'हिंदी में पढ़ें', url: '#', action: 'pdf_read' },
+                  { id: 'r1_2', label: 'Read in English', url: '#', action: 'pdf_read' },
+                  { id: 'r1_3', label: 'वन लाइनर', url: '#', action: 'doc_popup', rawHtml: '' },
                 ]),
                 row2Json: JSON.stringify([
-                  { id: 'r2_1', label: 'सारांश', url: '#', action: 'doc_popup', rawHtml: '' },
-                  { id: 'r2_2', label: 'शब्दावली', url: '#', action: 'doc_popup', rawHtml: '' },
-                  { id: 'r2_3', label: 'वन लाइनर', url: '#', action: 'doc_popup', rawHtml: '' },
+                  { id: 'r2_1', label: 'क्विज', url: '#', action: 'quiz_play', quizId: '', quizTitle: '' },
+                  { id: 'r2_2', label: 'बुकमार्क प्रश्न', url: '#', action: 'quiz_bookmarks', quizId: '', quizTitle: '' },
+                  { id: 'r2_3', label: 'लीडरबोर्ड', url: '#', action: 'quiz_leaderboard', quizId: '', quizTitle: '' },
                 ]),
-                row3Json: JSON.stringify([
-                  { id: 'r3_1', label: 'क्विज़', url: '#', action: 'quiz_play', quizId: '', quizTitle: '' },
-                  { id: 'r3_2', label: 'बुकमार्क प्रश्न', url: '#', action: 'quiz_bookmarks', quizId: '', quizTitle: '' },
-                  { id: 'r3_3', label: 'लीडरबोर्ड', url: '#', action: 'quiz_leaderboard', quizId: '', quizTitle: '' },
-                ]),
+                row3Json: '[]',
               }
             : {
                 variant: variant || 'quiz_action',
-                title: 'UP PGT 2026 GK All Shift Topicwise Questions',
+                title: 'शीर्षक',
                 theme: 'red',
                 playLabel: 'Start',
                 playUrl: '/quiz',
@@ -983,16 +1023,18 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
     const parsed = parseFloat(detectedFontSize)
     if (Number.isFinite(parsed) && parsed > 0) detectedFontSize = `${Math.round(parsed)}px`
   }
-  if (!detectedFontSize && editor?.view?.dom) {
+  if (!detectedFontSize && editor && !editor.isDestroyed) {
     try {
-      const { from } = editor.state.selection
-      const domInfo = editor.view.domAtPos(from)
-      const node = domInfo?.node
-      const el = node?.nodeType === 1 ? node : node?.parentElement
-      if (el && typeof window !== 'undefined') {
-        const px = parseFloat(window.getComputedStyle(el).fontSize)
-        if (Number.isFinite(px) && px > 0) {
-          detectedFontSize = `${Math.round(px)}px`
+      if (editor.view?.dom) {
+        const { from } = editor.state.selection
+        const domInfo = editor.view.domAtPos(from)
+        const node = domInfo?.node
+        const el = node?.nodeType === 1 ? node : node?.parentElement
+        if (el && typeof window !== 'undefined') {
+          const px = parseFloat(window.getComputedStyle(el).fontSize)
+          if (Number.isFinite(px) && px > 0) {
+            detectedFontSize = `${Math.round(px)}px`
+          }
         }
       }
     } catch {}
@@ -1007,9 +1049,25 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
         ]
       : FONT_SIZES
 
+  if (!editor) {
+    return (
+      <div
+        className={fullscreen ? 'rte-wrap is-fullscreen' : 'rte-wrap'}
+        style={{ padding: 24, textAlign: 'center' }}
+      >
+        एडिटर लोड हो रहा है...
+      </div>
+    )
+  }
+
   return (
     <div
       className={fullscreen ? 'rte-wrap is-fullscreen' : 'rte-wrap'}
+      style={
+        fullHeight && !fullscreen
+          ? { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }
+          : undefined
+      }
       onMouseDown={() => onActivate?.()}
     >
       <div className="rte-toolbar">
@@ -1958,6 +2016,24 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
       {modal === 'button' ? (
         <form
           className="rte-inline-modal"
+          style={
+            btnModalPos
+              ? {
+                  position: 'fixed',
+                  top: btnModalPos.top,
+                  left: btnModalPos.left,
+                  width: btnModalPos.width,
+                  maxWidth: 'calc(100vw - 24px)',
+                  zIndex: 1200,
+                  margin: 0,
+                  padding: 12,
+                  borderRadius: 12,
+                  border: '1.5px solid #2563eb',
+                  background: 'var(--card-bg, #0f172a)',
+                  boxShadow: '0 14px 36px rgba(15, 23, 42, 0.35)',
+                }
+              : undefined
+          }
           onSubmit={(event) => {
             event.preventDefault()
             if (!editor || !btnLabel.trim()) return
@@ -1965,9 +2041,11 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
               type: 'actionButton',
               attrs: {
                 label: btnLabel.trim(),
+                description: btnDesc.trim(),
                 url: btnUrl.trim() || '#',
                 tone: btnTone || 'primary',
                 size: btnSize || 'md',
+                icon: btnIcon || 'none',
                 ...btnEffects,
               },
             })
@@ -1981,6 +2059,12 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
             value={btnLabel}
             onChange={(e) => setBtnLabel(e.target.value)}
             autoFocus
+          />
+          <input
+            type="text"
+            placeholder="डिस्क्रिप्शन / उप-शीर्षक (वैकल्पिक, जैसे: एकल अवसरीय पंजीकरण करें)"
+            value={btnDesc}
+            onChange={(e) => setBtnDesc(e.target.value)}
           />
           <input
             type="text"
@@ -2000,6 +2084,17 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
             <option value="md">मध्यम</option>
             <option value="sm">छोटा</option>
             <option value="xs">बहुत छोटा</option>
+          </select>
+          <select value={btnIcon} onChange={(e) => setBtnIcon(e.target.value)} aria-label="बटन आइकन" title="बटन का आइकन">
+            <option value="download">⬇ डाउनलोड</option>
+            <option value="external">↗ लिंक</option>
+            <option value="file">📄 PDF / फाइल</option>
+            <option value="check">✓ आवेदन / OTR</option>
+            <option value="book">📖 सिलेबस</option>
+            <option value="calendar">📅 तिथि</option>
+            <option value="sparkles">✨ नया / स्टार</option>
+            <option value="link">🔗 URL</option>
+            <option value="none">कोई आइकन नहीं</option>
           </select>
           <SwEffectCheckboxes
             effects={btnEffects}
@@ -2072,7 +2167,14 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
         </form>
       ) : null}
 
-      <div className="rte-body" ref={rteBodyRef} style={{ position: 'relative' }}>
+      <div
+        className="rte-body"
+        ref={rteBodyRef}
+        style={{
+          position: 'relative',
+          ...(fullHeight && !fullscreen ? { flex: 1, minHeight: 0, overflowY: 'auto' } : {}),
+        }}
+      >
         {imgUploadMsg ? (
           <div
             role="status"
@@ -2224,16 +2326,18 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
       </div>
       <SwHtmlViewerModal item={activeHtmlPopup} onClose={() => setActiveHtmlPopup(null)} />
 
-      <div className="rte-statusbar">
-        <span>{stats.words} words</span>
-        <span>·</span>
-        <span>{stats.chars} characters</span>
-        <span>·</span>
-        <span>~{stats.minutes} min read</span>
-        <span className="rte-status-right">
-          Spellcheck: {spellcheck ? 'On' : 'Off'} · Input: {inputLang === 'hi' ? 'Hindi (hi)' : 'EN/HI'}
-        </span>
-      </div>
+      {!hideStatusBar ? (
+        <div className="rte-statusbar">
+          <span>{stats.words} words</span>
+          <span>·</span>
+          <span>{stats.chars} characters</span>
+          <span>·</span>
+          <span>~{stats.minutes} min read</span>
+          <span className="rte-status-right">
+            Spellcheck: {spellcheck ? 'On' : 'Off'} · Input: {inputLang === 'hi' ? 'Hindi (hi)' : 'EN/HI'}
+          </span>
+        </div>
+      ) : null}
     </div>
   )
 })

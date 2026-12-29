@@ -1,17 +1,17 @@
 .admin-shell {
   min-height: 100svh;
   display: grid;
-  grid-template-columns: 264px minmax(0, 1fr);
+  grid-template-columns: 248px minmax(0, 1fr) 248px;
   grid-template-rows: auto 1fr;
   grid-template-areas:
-    "topbar topbar"
-    "sidebar main";
+    "topbar topbar topbar"
+    "sidebar main rightbar";
   background: var(--bg);
   color: var(--text);
 }
 
 .admin-shell.is-collapsed {
-  grid-template-columns: 76px minmax(0, 1fr);
+  grid-template-columns: 76px minmax(0, 1fr) 76px;
 }
 
 .admin-shell.is-page-editing {
@@ -21,7 +21,8 @@
 }
 
 .admin-shell.is-page-editing .admin-topbar,
-.admin-shell.is-page-editing .admin-sidebar {
+.admin-shell.is-page-editing .admin-sidebar,
+.admin-shell.is-page-editing .admin-right-sidebar {
   display: none;
 }
 
@@ -262,6 +263,24 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.admin-right-sidebar {
+  grid-area: rightbar;
+  position: sticky;
+  top: 61px;
+  height: calc(100svh - 61px);
+  overflow-y: auto;
+  padding: 14px 10px 24px;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.admin-mobile-only-groups {
+  display: none;
 }
 
 .admin-nav-group-title {
@@ -665,6 +684,16 @@
     transform: translateX(0);
   }
 
+  .admin-right-sidebar {
+    display: none;
+  }
+
+  .admin-mobile-only-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
   .admin-backdrop.is-visible {
     display: block;
     position: fixed;
@@ -677,6 +706,80 @@
     padding: 16px;
   }
 }
+
+/* ==================== Main Menu & Pages (PagesNavManager) ==================== */
+.mnu-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.mnu-top-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.mnu-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 900px) {
+  .mnu-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.mnu-stat-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.mnu-stat-card > div:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mnu-stat-card strong {
+  font-size: 1.05rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.mnu-stat-card span {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  line-height: 1.25;
+}
+
+.mnu-stat-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mnu-stat-blue { background: rgba(59, 130, 246, 0.14); color: #3b82f6; }
+.mnu-stat-green { background: rgba(34, 197, 94, 0.14); color: #22c55e; }
+.mnu-stat-amber { background: rgba(245, 158, 11, 0.14); color: #f59e0b; }
+.mnu-stat-purple { background: rgba(168, 85, 247, 0.14); color: #a855f7; }
 
 @media (max-width: 640px) {
   .admin-topbar {
@@ -1298,6 +1401,25 @@ html[data-theme="dark"] .cms-badge.is-published {
   font-size: 0.84rem;
 }
 
+.media-folders-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .media-folders-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .media-folders-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .media-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
@@ -1347,9 +1469,10 @@ html[data-theme="dark"] .cms-badge.is-published {
 .media-card-title {
   display: block;
   font-size: 0.86rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.35;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .media-card-actions {

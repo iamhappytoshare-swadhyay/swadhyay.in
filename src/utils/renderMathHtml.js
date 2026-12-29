@@ -185,15 +185,41 @@ function hydrateSwBlocksInHtml(html) {
   try {
     const doc = new DOMParser().parseFromString(html, 'text/html')
 
+    const getBtnIconHtml = (iconKey) => {
+      if (!iconKey || iconKey === 'none') return ''
+      const base = 'xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'
+      const paths = {
+        download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+        external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+        file: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+        check: '<path d="M20 6 9 17l-5-5"/>',
+        book: '<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
+        calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+        sparkles: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>',
+        link: '<path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" x2="16" y1="12" y2="12"/>',
+      }
+      if (!paths[iconKey]) return ''
+      return `<span class="sw-inline-btn-icon" style="display:inline-flex;align-items:center;flex-shrink:0;" aria-hidden="true"><svg ${base}>${paths[iconKey]}</svg></span>`
+    }
+
     doc.querySelectorAll('a[data-action-button]').forEach((el) => {
       const label = el.getAttribute('data-label') || el.textContent || 'बटन'
+      const description = String(el.getAttribute('data-description') || '').trim()
+      const icon = el.getAttribute('data-icon') || 'none'
+      const iconHtml = getBtnIconHtml(icon)
       const ef = parseEffects({
         effectsJson: decodeUtf8B64(el.getAttribute('data-effects-b64')) || el.getAttribute('data-effects') || '{}',
         shimmer: el.getAttribute('data-shimmer') === 'true',
         blinkDot: el.getAttribute('data-blink-dot') === 'true',
         liveBadge: el.getAttribute('data-live-badge') === 'true',
       })
-      el.innerHTML = buildEffectInnerHtml(label, ef)
+      const titleInner = `${iconHtml}${buildEffectInnerHtml(label, ef)}`
+      if (description) {
+        el.classList.add('sw-inline-btn--has-desc')
+        el.innerHTML = `<span class="sw-inline-btn-inner"><span class="sw-inline-btn-title">${titleInner}</span><span class="sw-inline-btn-desc">${escHtml(description)}</span></span>`
+      } else {
+        el.innerHTML = titleInner
+      }
     })
 
     doc.querySelectorAll('div[data-sw-html-block]').forEach((el) => {
@@ -315,8 +341,13 @@ function hydrateSwBlocksInHtml(html) {
       const variant = el.getAttribute('data-variant') || 'quiz_action'
       const title = el.getAttribute('data-title') || ''
       const theme = (el.getAttribute('data-theme') || 'red').replace(/[^a-z0-9_-]/gi, '') || 'red'
-      const playLabel = el.getAttribute('data-play-label') || (variant === 'chapter_action' ? 'शेयर' : 'Start')
+      const playLabel = el.getAttribute('data-play-label') || (variant === 'chapter_action' ? 'सारांश' : 'Start')
       const playUrl = el.getAttribute('data-play-url') || '#'
+      const cardEf = parseEffects({ effectsJson: decodeUtf8B64(el.getAttribute('data-effects-b64')) || '{}' })
+      const cardEfCls = getEffectContainerClasses(cardEf)
+      const playEf = parseEffects({ effectsJson: decodeUtf8B64(el.getAttribute('data-play-effects-b64')) || '{}' })
+      const playEfCls = getEffectContainerClasses(playEf)
+      const summaryHtml = decodeUtf8B64(el.getAttribute('data-summary-b64')) || ''
       const parseRow = (attr) => {
         try {
           const parsed = JSON.parse(decodeUtf8B64(el.getAttribute(attr)) || '[]')
@@ -343,9 +374,14 @@ function hydrateSwBlocksInHtml(html) {
         if (variant !== 'chapter_action') return ''
         const id = String(b?.id || '')
         const label = String(b?.label || '').trim().toLowerCase()
-        if (id === 'r1_1' || label.includes('पढ़ें') || label.includes('read')) return 'pdf_read'
-        if (id === 'r1_2' || id === 'r1_3' || label.includes('डाउनलोड') || label.includes('download')) return 'pdf_download'
-        if (id === 'r2_1' || id === 'r2_2' || id === 'r2_3' || label.includes('सारांश') || label.includes('कीवर्ड') || label.includes('शब्दावली') || label.includes('वन लाइनर')) return 'doc_popup'
+        if (id === 'r1_1' || id === 'r1_2' || label.includes('पढ़ें') || label.includes('read')) return 'pdf_read'
+        if (label.includes('डाउनलोड') || label.includes('download')) return 'pdf_download'
+        if (id === 'r1_3' || id === 'r2_1' || id === 'r2_2' || id === 'r2_3' || label.includes('सारांश') || label.includes('कीवर्ड') || label.includes('शब्दावली') || label.includes('वन लाइनर')) {
+          if (label === 'क्विज' || label === 'क्विज़' || label === 'quiz') return 'quiz_play'
+          if (label.includes('बुकमार्क')) return 'quiz_bookmarks'
+          if (label.includes('लीडरबोर्ड') || label.includes('leaderboard')) return 'quiz_leaderboard'
+          return 'doc_popup'
+        }
         if (id === 'r3_1' || label === 'क्विज़' || label === 'क्विज' || label === 'quiz') return 'quiz_play'
         if (id === 'r3_2' || label.includes('बुकमार्क')) return 'quiz_bookmarks'
         if (id === 'r3_3' || label.includes('लीडरबोर्ड') || label.includes('leaderboard')) return 'quiz_leaderboard'
@@ -358,23 +394,27 @@ function hydrateSwBlocksInHtml(html) {
                 const action = inferChapterAction(b)
                 const label = b?.label || ''
                 const url = b?.url || '#'
+                const bEf = parseEffects(b || {})
+                const bEfCls = getEffectContainerClasses(bEf)
+                const labelHtml = buildEffectInnerHtml(label, bEf)
                 if (action) {
                   const quizId = b?.quizId || ''
                   const fileName = b?.fileName || ''
                   const rawB64 = b?.rawHtml ? encodeUtf8B64(b.rawHtml) : ''
-                  return `<button type="button" class="sw-tpl-rect-btn" data-sw-tpl-action="${escHtml(action)}" data-title="${escHtml(label)}" data-url="${escHtml(url)}" data-quiz-id="${escHtml(quizId)}"${fileName ? ` data-filename="${escHtml(fileName)}"` : ''}${rawB64 ? ` data-raw-html-b64="${rawB64}"` : ''}>${getActionIconSvg(action)}<span>${escHtml(label)}</span></button>`
+                  const hideIcon = variant === 'chapter_action' && action === 'pdf_read'
+                  return `<button type="button" class="sw-tpl-rect-btn${bEfCls ? ` ${bEfCls}` : ''}" data-sw-tpl-action="${escHtml(action)}" data-title="${escHtml(label)}" data-url="${escHtml(url)}" data-quiz-id="${escHtml(quizId)}"${fileName ? ` data-filename="${escHtml(fileName)}"` : ''}${rawB64 ? ` data-raw-html-b64="${rawB64}"` : ''}>${hideIcon ? '' : getActionIconSvg(action)}<span>${labelHtml}</span></button>`
                 }
-                return `<a class="sw-tpl-rect-btn" href="${escHtml(url)}" target="_blank" rel="noopener noreferrer">${escHtml(label)}</a>`
+                return `<a class="sw-tpl-rect-btn${bEfCls ? ` ${bEfCls}` : ''}" href="${escHtml(url)}" target="_blank" rel="noopener noreferrer">${labelHtml}</a>`
               })
               .join('')}</div>`
           : ''
-      const shareSvg = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>'
+      const summaryB64 = summaryHtml ? encodeUtf8B64(summaryHtml) : ''
       const topActionHtml =
         variant === 'chapter_action'
-          ? `<button type="button" class="sw-tpl-play-btn sw-tpl-share-btn" data-sw-share-btn="true" data-share-title="${escHtml(title)}" data-share-url="${escHtml(playUrl)}">${shareSvg}<span>${escHtml(playLabel)}</span></button>`
-          : `<a class="sw-tpl-play-btn" href="${escHtml(playUrl)}" target="_blank" rel="noopener noreferrer">▶ ${escHtml(playLabel)}</a>`
+          ? `<button type="button" class="sw-tpl-play-btn sw-tpl-share-btn${playEfCls ? ` ${playEfCls}` : ''}" data-sw-tpl-action="doc_popup" data-title="${escHtml(playLabel)}"${summaryB64 ? ` data-raw-html-b64="${summaryB64}"` : ''}>${getActionIconSvg('doc_popup')}<span>${buildEffectInnerHtml(playLabel, playEf)}</span></button>`
+          : `<a class="sw-tpl-play-btn${playEfCls ? ` ${playEfCls}` : ''}" href="${escHtml(playUrl)}" target="_blank" rel="noopener noreferrer">${buildEffectInnerHtml(`▶ ${playLabel}`, playEf)}</a>`
       const sec = doc.createElement('section')
-      sec.className = `sw-tpl-card sw-tpl-theme-${theme}${variant === 'chapter_action' ? ' sw-tpl-card-3d' : ''}`
+      sec.className = `sw-tpl-card sw-tpl-theme-${theme}${variant === 'chapter_action' ? ' sw-tpl-card-3d' : ''}${cardEfCls ? ` ${cardEfCls}` : ''}`
       sec.innerHTML = `<div class="sw-tpl-head"><div class="sw-tpl-title">${escHtml(title)}</div>${topActionHtml}</div>${renderBtnRow(row1)}${renderBtnRow(row2)}${renderBtnRow(row3)}`
       el.replaceWith(sec)
     })
@@ -383,13 +423,15 @@ function hydrateSwBlocksInHtml(html) {
       .reverse()
       .forEach((el) => {
         const title = el.getAttribute('data-title') || ''
+        const subtitle = el.getAttribute('data-subtitle') || ''
         const theme = (el.getAttribute('data-theme') || 'royal').replace(/[^a-z0-9_-]/gi, '') || 'royal'
         const cols = (el.getAttribute('data-cols') || '1').replace(/[^1-3]/g, '') || '1'
         const sec = doc.createElement('section')
         sec.className = `sw-container-card sw-card-theme-${theme}`
-        const headHtml = title
-          ? `<div class="sw-container-card-head"><span class="sw-container-card-title">${escHtml(title)}</span></div>`
-          : ''
+        const headHtml =
+          title || subtitle
+            ? `<div class="sw-container-card-head">${title ? `<span class="sw-container-card-title">${escHtml(title)}</span>` : ''}${subtitle ? `<span class="sw-container-card-subtitle">${escHtml(subtitle)}</span>` : ''}</div>`
+            : ''
 
         if (el.children && el.children.length > 0) {
           sec.innerHTML = `${headHtml}<div class="sw-container-card-body sw-container-cols-${cols}">${el.innerHTML}</div>`
@@ -510,4 +552,97 @@ export function formatExplanationText(text) {
     return str
   }
   return str.replace(/\r\n/g, '\n').replace(/\n/g, '<br />')
+}
+
+export function adjustNarrowFloatedImages(container) {
+  if (!container || typeof window === 'undefined') return () => {}
+  if (typeof container.__swFloatCleanup === 'function') {
+    container.__swFloatCleanup()
+  }
+  const hasSideText = (img, imgRect, side) => {
+    if (typeof document === 'undefined' || !document.createTreeWalker) return true
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    let node = walker.nextNode()
+    while (node) {
+      if (node.nodeValue && node.nodeValue.trim() && !img.contains(node)) {
+        try {
+          range.selectNodeContents(node)
+          const rects = range.getClientRects()
+          for (let i = 0; i < rects.length; i++) {
+            const r = rects[i]
+            if (r.width <= 0 || r.height <= 0) continue
+            const vOverlap = r.bottom > imgRect.top + 6 && r.top < imgRect.bottom - 6
+            if (!vOverlap) continue
+            if (side === 'right' && r.right <= imgRect.left + 8) return true
+            if (side === 'left' && r.left >= imgRect.right - 8) return true
+          }
+        } catch {}
+      }
+      node = walker.nextNode()
+    }
+    return false
+  }
+
+  const checkImages = () => {
+    const imgs = container.querySelectorAll('img')
+    imgs.forEach((img) => {
+      if (img.dataset.origFloat === undefined) {
+        const computed = window.getComputedStyle(img)
+        img.dataset.origFloat = computed.float || 'none'
+      }
+      const origFloat = img.dataset.origFloat
+      if (origFloat !== 'left' && origFloat !== 'right') return
+      if (img.dataset.clearedNarrowFloat === '1') {
+        delete img.dataset.clearedNarrowFloat
+        img.style.removeProperty('float')
+        img.style.removeProperty('display')
+        img.style.removeProperty('margin-top')
+        img.style.removeProperty('margin-bottom')
+        img.style.removeProperty('margin-left')
+        img.style.removeProperty('margin-right')
+      }
+      const box = img.parentElement || container
+      const containerW = box.clientWidth || container.clientWidth || 0
+      const imgRect = img.getBoundingClientRect()
+      const imgW = imgRect.width || img.naturalWidth || 0
+      if (containerW <= 0 || imgW <= 0) return
+      const remaining = containerW - imgW
+      if (remaining < containerW / 3 || !hasSideText(img, imgRect, origFloat)) {
+        img.dataset.clearedNarrowFloat = '1'
+        img.style.setProperty('float', 'none', 'important')
+        img.style.setProperty('display', 'block', 'important')
+        img.style.setProperty('margin-top', '2px', 'important')
+        img.style.setProperty('margin-bottom', '4px', 'important')
+        img.style.setProperty('margin-left', 'auto', 'important')
+        img.style.setProperty('margin-right', 'auto', 'important')
+      }
+    })
+  }
+  checkImages()
+  const imgs = container.querySelectorAll('img')
+  const loadHandlers = []
+  imgs.forEach((img) => {
+    if (!img.complete) {
+      const onLoad = () => checkImages()
+      img.addEventListener('load', onLoad, { once: true })
+      loadHandlers.push([img, onLoad])
+    }
+  })
+  let ro = null
+  if (typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver(() => checkImages())
+    ro.observe(container)
+  }
+  window.addEventListener('resize', checkImages)
+  const cleanup = () => {
+    loadHandlers.forEach(([img, fn]) => img.removeEventListener('load', fn))
+    ro?.disconnect()
+    window.removeEventListener('resize', checkImages)
+    if (container.__swFloatCleanup === cleanup) {
+      delete container.__swFloatCleanup
+    }
+  }
+  container.__swFloatCleanup = cleanup
+  return cleanup
 }

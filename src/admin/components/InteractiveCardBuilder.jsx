@@ -343,7 +343,14 @@ function ResizablePastedTablePreview({ rawHtml, colWidths, onChangeHtml, onChang
 }
 
 const InteractiveCardBuilder = forwardRef(function InteractiveCardBuilder(
-  { value, onChange, allowPdfUpload = false, canvasMode = false, onQuizSavedOverride = null },
+  {
+    value,
+    onChange,
+    allowPdfUpload = false,
+    canvasMode = false,
+    onQuizSavedOverride = null,
+    quizDefaults = null,
+  },
   ref,
 ) {
   const card = value && typeof value === 'object' ? { ...DEFAULT_CARD, ...value } : { ...DEFAULT_CARD }
@@ -1398,7 +1405,9 @@ const InteractiveCardBuilder = forwardRef(function InteractiveCardBuilder(
             {tables.map((tbl, tIdx) => {
               const isHtmlTable = tbl.mode === 'html' && Boolean(tbl.rawHtml)
               const headers = Array.isArray(tbl.headers) ? tbl.headers : ['कॉलम 1', 'कॉलम 2']
-              const rows = Array.isArray(tbl.rows) ? tbl.rows : []
+              const rows = (Array.isArray(tbl.rows) ? tbl.rows : []).map((r) =>
+                Array.isArray(r) ? r : Array.isArray(r?.cells) ? r.cells : [],
+              )
               const colCount = Math.max(1, isHtmlTable ? (Array.isArray(tbl.colWidths) && tbl.colWidths.length > 0 ? tbl.colWidths.length : headers.length) : headers.length)
               const colWidths = Array.from({ length: colCount }, (_, i) => (Array.isArray(tbl.colWidths) ? tbl.colWidths[i] || '' : ''))
               const updateTable = (patch) => {
@@ -1947,8 +1956,11 @@ const InteractiveCardBuilder = forwardRef(function InteractiveCardBuilder(
             </div>
             <Suspense fallback={<div style={{ padding: 24, textAlign: 'center' }}>क्विज इंटरफ़ेस लोड हो रहा है...</div>}>
               <LazyQuizManager
-                mode={allowPdfUpload ? 'ncert' : 'quizzes'}
-                hideCategory={allowPdfUpload}
+                mode={quizDefaults?.itemType || (allowPdfUpload ? 'ncert' : 'quizzes')}
+                hideCategory={allowPdfUpload && quizDefaults?.itemType !== 'ncert_books'}
+                defaultItemType={quizDefaults?.itemType || ''}
+                defaultCategory={quizDefaults?.category || ''}
+                defaultSubCategory={quizDefaults?.subCategory || ''}
                 onQuizSaved={(quizInfo) => {
                   if (typeof onQuizSavedOverride === 'function') {
                     onQuizSavedOverride(quizInfo)

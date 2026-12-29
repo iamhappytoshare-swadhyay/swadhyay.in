@@ -40,12 +40,14 @@ import {
 } from '../services/settingsService.js'
 import {
   computeQuizAnalytics,
+  DEFAULT_NCERT_BOOKS_FILTER_CHIPS,
   DEFAULT_NCERT_FILTER_CHIPS,
   DEFAULT_PRACTICE_FILTER_CHIPS,
   DEFAULT_QUIZ_FILTER_CHIPS,
   DEFAULT_QUIZ_SUB_CHIPS,
   deleteQuiz,
   deleteQuizAttempt,
+  getQuizFilterChips,
   getQuizSubChips,
   listQuizAttempts,
   listQuizQuestions,
@@ -120,7 +122,7 @@ function toDatetimeLocalValue(val) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-function buildEmptyQuizForm(defaultItemType = 'quiz') {
+function buildEmptyQuizForm(defaultItemType = 'quiz', defaultCategory = '', defaultSubCategory = '') {
   return {
     title: '',
     collectionId: '',
@@ -130,30 +132,49 @@ function buildEmptyQuizForm(defaultItemType = 'quiz') {
     negativeMarkingMode: '1/3',
     totalMarks: 0,
     publishedAt: '',
-    category: '',
-    subCategory: '',
+    category: defaultCategory || '',
+    subCategory: defaultSubCategory || '',
     itemType: defaultItemType,
     active: true,
     showOneLiner: true,
   }
 }
 
-export default function QuizManager({ mode = 'quizzes', onQuizSaved = null, hideCategory = false }) {
-  const isPracticeMode = mode === 'practice'
-  const isNcertMode = mode === 'ncert'
-  const chipMode = isNcertMode ? 'ncert' : 'quiz'
-  const defaultFilterChips = isNcertMode
-    ? DEFAULT_NCERT_FILTER_CHIPS
-    : isPracticeMode
-      ? DEFAULT_PRACTICE_FILTER_CHIPS
-      : DEFAULT_QUIZ_FILTER_CHIPS
+export default function QuizManager({
+  mode = 'quizzes',
+  onQuizSaved = null,
+  hideCategory = false,
+  defaultItemType = '',
+  defaultCategory = '',
+  defaultSubCategory = '',
+}) {
+  const effectiveMode = defaultItemType || mode
+  const isPracticeMode = effectiveMode === 'practice'
+  const isNcertMode = effectiveMode === 'ncert'
+  const isNcertBooksMode = effectiveMode === 'ncert_books'
+  const chipMode = isNcertBooksMode ? 'ncert_books' : isNcertMode ? 'ncert' : 'quiz'
+  const defaultFilterChips = isNcertBooksMode
+    ? DEFAULT_NCERT_BOOKS_FILTER_CHIPS
+    : isNcertMode
+      ? DEFAULT_NCERT_FILTER_CHIPS
+      : isPracticeMode
+        ? DEFAULT_PRACTICE_FILTER_CHIPS
+        : DEFAULT_QUIZ_FILTER_CHIPS
   const targetQuizCollection = 'quizzes'
-  const targetItemType = isPracticeMode ? 'practice' : isNcertMode ? 'ncert' : 'quiz'
+  const targetItemType = isPracticeMode
+    ? 'practice'
+    : isNcertBooksMode
+      ? 'ncert_books'
+      : isNcertMode
+        ? 'ncert'
+        : 'quiz'
   const targetFilterChipsDoc = isPracticeMode
     ? 'practice_filter_chips'
-    : isNcertMode
-      ? 'ncert_filter_chips'
-      : 'quiz_filter_chips'
+    : isNcertBooksMode
+      ? 'ncert_books_filter_chips'
+      : isNcertMode
+        ? 'ncert_filter_chips'
+        : 'quiz_filter_chips'
   const { user } = useAuth()
   const [quizzes, setQuizzes] = useState([])
   const [categories, setCategories] = useState([])
@@ -258,7 +279,9 @@ export default function QuizManager({ mode = 'quizzes', onQuizSaved = null, hide
   // Screen 1: Quiz Details
   const [editingQuizId, setEditingQuizId] = useState(null)
   const [initialQuestionCount, setInitialQuestionCount] = useState(null)
-  const [quizForm, setQuizForm] = useState(() => buildEmptyQuizForm(targetItemType))
+  const [quizForm, setQuizForm] = useState(() =>
+    buildEmptyQuizForm(targetItemType, defaultCategory, defaultSubCategory),
+  )
   const [totalMarksManual, setTotalMarksManual] = useState(false)
   const [durationManual, setDurationManual] = useState(false)
   const [isCustomCategory, setIsCustomCategory] = useState(false)
@@ -382,6 +405,11 @@ export default function QuizManager({ mode = 'quizzes', onQuizSaved = null, hide
 
   // Dynamic Filter Chips State & Subscription
   const [filterChips, setFilterChips] = useState(defaultFilterChips)
+  const [formChipsOverride, setFormChipsOverride] = useState(null)
+  const [addingSubForCat, setAddingSubForCat] = useState('')
+  const [subDraftHi, setSubDraftHi] = useState('')
+  const [subDraftEn, setSubDraftEn] = useState('')
+  const [subSaving, setSubSaving] = useState(false)
   const [showChipsModal, setShowChipsModal] = useState(false)
   const [editingChip, setEditingChip] = useState(null)
   const [chipDraft, setChipDraft] = useState({
@@ -396,10 +424,87 @@ export default function QuizManager({ mode = 'quizzes', onQuizSaved = null, hide
   const [chipFeedback, setChipFeedback] = useState('')
 
   useEffect(() => {
+    setFilterChips(defaultFilterChips)
     return subscribeQuizFilterChips((chips) => {
       setFilterChips(chips)
     }, targetFilterChipsDoc)
   }, [targetFilterChipsDoc])
+
+  const activeFormItemType = quizForm.itemType || targetItemType
+  const activeFormChipMode =
+    activeFormItemType === 'ncert_books'
+      ? 'ncert_books'
+      : activeFormItemType === 'ncert'
+        ? 'ncert'
+        : 'quiz'
+  const activeFormChipsDoc =
+    activeFormItemType === 'practice'
+      ? 'practice_filter_chips'
+      : activeFormItemType === 'ncert_books'
+        ? 'ncert_books_filter_chips'
+        : activeFormItemType === 'ncert'
+          ? 'ncert_filter_chips'
+          : 'quiz_filter_chips'
+
+  useEffect(() => {
+    if (activeFormChipsDoc === targetFilterChipsDoc) {
+      setFormChipsOverride(null)
+      return
+    }
+    let alive = true
+    getQuizFilterChips(activeFormChipsDoc).then((chips) => {
+      if (alive) setFormChipsOverride(chips)
+    })
+    return () => {
+      alive = false
+    }
+  }, [activeFormChipsDoc, targetFilterChipsDoc])
+
+  const formFilterChips = formChipsOverride || filterChips
+
+  async function handleAddCustomSubCategory(e, targetCatId) {
+    e?.preventDefault()
+    const hi = subDraftHi.trim()
+    const en = subDraftEn.trim() || hi
+    if (!hi || !targetCatId) return
+    const subId = `${targetCatId}-${slugify(en, 'sub')}`
+    setSubSaving(true)
+    try {
+      const sourceChips = activeFormChipsDoc === targetFilterChipsDoc ? filterChips : formFilterChips
+      const existingSubs = getQuizSubChips(targetCatId, sourceChips, activeFormChipMode)
+      if (existingSubs.some((s) => s.id === subId)) {
+        setSubSaving(false)
+        return
+      }
+      const newSub = {
+        id: subId,
+        parentId: targetCatId,
+        labelHi: hi,
+        labelEn: en,
+        keywords: `${subId}, ${en.toLowerCase()}, ${hi.toLowerCase()}`,
+        isCustom: true,
+      }
+      const updatedChips = sourceChips.map((c) =>
+        c && c.id === targetCatId
+          ? { ...c, subChips: [...(Array.isArray(c.subChips) ? c.subChips : []), newSub] }
+          : c,
+      )
+      await saveQuizFilterChips(updatedChips, user, activeFormChipsDoc)
+      if (activeFormChipsDoc === targetFilterChipsDoc) {
+        setFilterChips(updatedChips)
+      } else {
+        setFormChipsOverride(updatedChips)
+      }
+      if (quizForm.category === targetCatId) {
+        setQuizForm((p) => ({ ...p, subCategory: subId }))
+      }
+      setSubDraftHi('')
+      setSubDraftEn('')
+      setAddingSubForCat('')
+    } finally {
+      setSubSaving(false)
+    }
+  }
 
   useEffect(() => {
     return subscribeQuizzes((quizList) => {
@@ -701,7 +806,7 @@ export default function QuizManager({ mode = 'quizzes', onQuizSaved = null, hide
   function resetForm() {
     setEditingQuizId(null)
     setInitialQuestionCount(null)
-    setQuizForm(buildEmptyQuizForm(targetItemType))
+    setQuizForm(buildEmptyQuizForm(targetItemType, defaultCategory, defaultSubCategory))
     setTotalMarksManual(false)
     setDurationManual(false)
     setIsCustomCategory(false)
@@ -729,13 +834,16 @@ export default function QuizManager({ mode = 'quizzes', onQuizSaved = null, hide
       publishedAt: toDatetimeLocalValue(quiz.publishedAt || quiz.createdAt || ''),
       category: quiz.category || quiz.subject || '',
       subCategory:
-        quiz.subject && quiz.category && quiz.subject !== quiz.category ? quiz.subject : '',
+        quiz.subCategory ||
+        (quiz.subject && quiz.category && quiz.subject !== quiz.category ? quiz.subject : ''),
       itemType:
         quiz.itemType === 'practice'
           ? 'practice'
-          : quiz.itemType === 'ncert'
-            ? 'ncert'
-            : targetItemType,
+          : quiz.itemType === 'ncert_books'
+            ? 'ncert_books'
+            : quiz.itemType === 'ncert'
+              ? 'ncert'
+              : targetItemType,
       active: quiz.active !== false && quiz.status !== 'draft',
       showOneLiner: quiz.showOneLiner !== false,
     })
@@ -962,6 +1070,7 @@ export default function QuizManager({ mode = 'quizzes', onQuizSaved = null, hide
         legacyCollectionName: finalCollectionId,
         description: quizForm.description.trim(),
         category: selectedCat,
+        subCategory: selectedSubCat,
         subject: selectedSubCat || selectedCat,
         durationMinutes: Number(displayedDuration || 1),
         marksPerQuestion: Number(quizForm.marksPerQuestion || 1),
@@ -1674,11 +1783,19 @@ export default function QuizManager({ mode = 'quizzes', onQuizSaved = null, hide
               <select
                 id="quiz-item-type"
                 value={quizForm.itemType || targetItemType}
-                onChange={(e) => setQuizForm((p) => ({ ...p, itemType: e.target.value }))}
+                onChange={(e) =>
+                  setQuizForm((p) => ({
+                    ...p,
+                    itemType: e.target.value,
+                    category: '',
+                    subCategory: '',
+                  }))
+                }
               >
                 <option value="quiz">Quiz (क्विज़ सेक्शन)</option>
                 <option value="practice">Practice (प्रैक्टिस सेट)</option>
                 <option value="ncert">NCERT (एनसीईआरटी)</option>
+                <option value="ncert_books">NCERT Books (एनसीईआरटी बुक्स)</option>
               </select>
             </div>
 
@@ -1694,7 +1811,7 @@ export default function QuizManager({ mode = 'quizzes', onQuizSaved = null, hide
                 }
               >
                 <option value="">-- श्रेणी चुनें (Select Category) * --</option>
-                {filterChips
+                {formFilterChips
                   .filter((c) => c && c.id && c.id !== 'all')
                   .map((chip) => {
                     const label =
@@ -1710,7 +1827,7 @@ export default function QuizManager({ mode = 'quizzes', onQuizSaved = null, hide
                     )
                   })}
                 {quizForm.category &&
-                  !filterChips.some(
+                  !formFilterChips.some(
                     (c) =>
                       c &&
                       (c.id === quizForm.category ||
@@ -1725,14 +1842,33 @@ export default function QuizManager({ mode = 'quizzes', onQuizSaved = null, hide
             </div>
             ) : null}
 
-            {!hideCategory && (() => {
-              const formSubChips = getQuizSubChips(quizForm.category, filterChips, chipMode)
-              if (!formSubChips.length) return null
+            {!hideCategory && quizForm.category ? (() => {
+              const formSubChips = getQuizSubChips(
+                quizForm.category,
+                formFilterChips,
+                activeFormChipMode,
+              )
+              if (!formSubChips.length && activeFormItemType !== 'ncert_books') return null
               return (
                 <div className="cms-field">
-                  <label htmlFor="quiz-subcategory">
-                    {isNcertMode ? 'Book / Sub-Menu (पुस्तक / उप-श्रेणी)' : 'Sub-Category (उप-श्रेणी)'}
-                  </label>
+                  <div className="qz-label-row">
+                    <label htmlFor="quiz-subcategory">
+                      {activeFormItemType === 'ncert' || activeFormItemType === 'ncert_books'
+                        ? 'Subject / Sub-Category (विषय / उप-श्रेणी)'
+                        : 'Sub-Category (उप-श्रेणी)'}
+                    </label>
+                    <button
+                      type="button"
+                      className="qz-link-btn"
+                      onClick={() =>
+                        setAddingSubForCat((prev) =>
+                          prev === quizForm.category ? '' : quizForm.category,
+                        )
+                      }
+                    >
+                      + नई सब-कैटगरी
+                    </button>
+                  </div>
                   <select
                     id="quiz-subcategory"
                     value={quizForm.subCategory || ''}
@@ -1745,9 +1881,44 @@ export default function QuizManager({ mode = 'quizzes', onQuizSaved = null, hide
                       </option>
                     ))}
                   </select>
+                  {addingSubForCat === quizForm.category ? (
+                    <div
+                      style={{
+                        display: 'flex',
+                        gap: 6,
+                        marginTop: 6,
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <input
+                        type="text"
+                        placeholder="हिंदी नाम (जैसे: अर्थशास्त्र)"
+                        value={subDraftHi}
+                        onChange={(e) => setSubDraftHi(e.target.value)}
+                        style={{ flex: '1 1 130px', padding: '5px 8px', fontSize: '0.8rem' }}
+                      />
+                      <input
+                        type="text"
+                        placeholder="English (e.g. Economics)"
+                        value={subDraftEn}
+                        onChange={(e) => setSubDraftEn(e.target.value)}
+                        style={{ flex: '1 1 130px', padding: '5px 8px', fontSize: '0.8rem' }}
+                      />
+                      <button
+                        type="button"
+                        className="adm-btn-primary"
+                        disabled={subSaving || !subDraftHi.trim()}
+                        onClick={(e) => handleAddCustomSubCategory(e, quizForm.category)}
+                        style={{ padding: '5px 10px', fontSize: '0.78rem' }}
+                      >
+                        {subSaving ? 'सेव...' : 'जोड़ें'}
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
               )
-            })()}
+            })() : null}
 
             <div className="cms-field">
               <div className="qz-label-row">
@@ -2141,10 +2312,10 @@ export default function QuizManager({ mode = 'quizzes', onQuizSaved = null, hide
           </button>
         </div>
 
-        {activeSubChips.length > 0 ? (
+        {(activeSubChips.length > 0 || (selectedCategoryFilter !== 'all' && isNcertBooksMode)) ? (
           <div
             className="quiz-chips-bar quiz-subchips-admin-bar"
-            style={{ margin: '-8px 0 14px', gap: 6 }}
+            style={{ margin: '-8px 0 14px', gap: 6, flexWrap: 'wrap' }}
           >
             {activeSubChips.map((sub) => {
               const active = selectedSubCategoryFilter === sub.id
@@ -2166,6 +2337,59 @@ export default function QuizManager({ mode = 'quizzes', onQuizSaved = null, hide
                 </button>
               )
             })}
+            {selectedCategoryFilter !== 'all' ? (
+              <button
+                type="button"
+                className="quiz-chip-btn quiz-chip-manage-btn"
+                style={{ fontSize: '0.76rem', padding: '5px 10px' }}
+                onClick={() =>
+                  setAddingSubForCat((prev) =>
+                    prev === selectedCategoryFilter ? '' : selectedCategoryFilter,
+                  )
+                }
+              >
+                <span>+ नई सब-कैटगरी</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {addingSubForCat && addingSubForCat === selectedCategoryFilter ? (
+          <div
+            style={{
+              display: 'flex',
+              gap: 8,
+              margin: '-6px 0 14px',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              padding: '8px 10px',
+              borderRadius: 8,
+              border: '1px solid var(--border, #cbd5e1)',
+              background: 'var(--surface-2, rgba(148, 163, 184, 0.08))',
+            }}
+          >
+            <input
+              type="text"
+              placeholder="सब-कैटगरी नाम (हिंदी में)"
+              value={subDraftHi}
+              onChange={(e) => setSubDraftHi(e.target.value)}
+              style={{ flex: '1 1 160px', padding: '6px 10px', fontSize: '0.82rem' }}
+            />
+            <input
+              type="text"
+              placeholder="English Name"
+              value={subDraftEn}
+              onChange={(e) => setSubDraftEn(e.target.value)}
+              style={{ flex: '1 1 160px', padding: '6px 10px', fontSize: '0.82rem' }}
+            />
+            <button
+              type="button"
+              className="adm-btn-primary"
+              disabled={subSaving || !subDraftHi.trim()}
+              onClick={(e) => handleAddCustomSubCategory(e, selectedCategoryFilter)}
+              style={{ padding: '6px 12px', fontSize: '0.8rem' }}
+            >
+              {subSaving ? 'सेव हो रहा है...' : 'सब-कैटगरी जोड़ें'}
+            </button>
           </div>
         ) : null}
 

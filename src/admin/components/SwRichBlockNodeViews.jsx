@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom'
 import { NodeViewWrapper } from '@tiptap/react'
 import { BookOpen, Bookmark, Check, Download, FileText, HelpCircle, Move, Pencil, Plus, Settings, Share2, Trash2, Trophy, X } from 'lucide-react'
 import MediaLibrary from '../MediaLibrary.jsx'
-import { SW_BLOCK_THEMES } from './SwBlockNodeViews.jsx'
+import { SW_BLOCK_THEMES, SwEffectCheckboxes, SwEffectInner } from './SwBlockNodeViews.jsx'
+import { getEffectContainerClasses, parseEffects } from '../../utils/swEffects.js'
 
 const LazyRichTextEditor = lazy(() => import('./RichTextEditor.jsx'))
 const LazyQuizManager = lazy(() => import('../QuizManager.jsx'))
@@ -1203,20 +1204,30 @@ const DEFAULT_TPL_ROW2 = [
 ]
 
 /* 7. Template Container (Quiz / Chapter Action Card) */
-export function SwTemplateContainerView({ node, updateAttributes, deleteNode }) {
+export function SwTemplateContainerView({ node, updateAttributes, deleteNode, editor }) {
   const {
     variant = 'quiz_action',
-    title = 'यहाँ शीर्षक लिखें',
+    title = 'शीर्षक',
     theme = 'red',
     playLabel = 'Start',
     playUrl = '#',
+    playEffectsJson = '{}',
+    effectsJson = '{}',
+    summaryHtml = '',
     row1Json = JSON.stringify(DEFAULT_TPL_ROW1),
     row2Json = JSON.stringify(DEFAULT_TPL_ROW2),
     row3Json = '[]',
   } = node.attrs || {}
   const [editing, setEditing] = useState(false)
+  const [editingTitle, setEditingTitle] = useState(false)
+  const [titleDraft, setTitleDraft] = useState(title)
+  const [expandedBtnFx, setExpandedBtnFx] = useState('')
   const [activeBtnModal, setActiveBtnModal] = useState(null) // { rowKey, idx }
   const isChapter = variant === 'chapter_action'
+  const cardEf = parseEffects({ effectsJson })
+  const cardEfCls = getEffectContainerClasses(cardEf)
+  const playEf = parseEffects({ effectsJson: playEffectsJson })
+  const playEfCls = getEffectContainerClasses(playEf)
   const row1 = parseJsonArr(row1Json, DEFAULT_TPL_ROW1)
   const row2 = parseJsonArr(row2Json, DEFAULT_TPL_ROW2)
   const row3 = parseJsonArr(row3Json, [])
@@ -1239,9 +1250,14 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode }) 
     if (!isChapter) return ''
     const id = String(btn?.id || '')
     const label = String(btn?.label || '').trim().toLowerCase()
-    if (id === 'r1_1' || label.includes('पढ़ें') || label.includes('read')) return 'pdf_read'
-    if (id === 'r1_2' || id === 'r1_3' || label.includes('डाउनलोड') || label.includes('download')) return 'pdf_download'
-    if (id === 'r2_1' || id === 'r2_2' || id === 'r2_3' || label.includes('सारांश') || label.includes('कीवर्ड') || label.includes('शब्दावली') || label.includes('वन लाइनर')) return 'doc_popup'
+    if (id === 'r1_1' || id === 'r1_2' || label.includes('पढ़ें') || label.includes('read')) return 'pdf_read'
+    if (label.includes('डाउनलोड') || label.includes('download')) return 'pdf_download'
+    if (id === 'r1_3' || id === 'r2_1' || id === 'r2_2' || id === 'r2_3' || label.includes('सारांश') || label.includes('कीवर्ड') || label.includes('शब्दावली') || label.includes('वन लाइनर')) {
+      if (label === 'क्विज' || label === 'क्विज़' || label === 'quiz') return 'quiz_play'
+      if (label.includes('बुकमार्क')) return 'quiz_bookmarks'
+      if (label.includes('लीडरबोर्ड') || label.includes('leaderboard')) return 'quiz_leaderboard'
+      return 'doc_popup'
+    }
     if (id === 'r3_1' || label === 'क्विज़' || label === 'क्विज' || label === 'quiz') return 'quiz_play'
     if (id === 'r3_2' || label.includes('बुकमार्क')) return 'quiz_bookmarks'
     if (id === 'r3_3' || label.includes('लीडरबोर्ड') || label.includes('leaderboard')) return 'quiz_leaderboard'
@@ -1265,14 +1281,19 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode }) 
 
   const editableRows = [
     { key: 'row1Json', prefix: 'r1', heading: isChapter ? 'मिड बार के बटन' : 'पहली लाइन के बटन', list: row1 },
-    { key: 'row2Json', prefix: 'r2', heading: isChapter ? 'लोअर बार के बटन' : 'दूसरी लाइन के बटन', list: row2 },
-    ...(isChapter || row3.length > 0
-      ? [{ key: 'row3Json', prefix: 'r3', heading: 'मोस्ट लोअर बार के बटन', list: row3 }]
+    { key: 'row2Json', prefix: 'r2', heading: isChapter ? 'बॉटम बार के बटन' : 'दूसरी लाइन के बटन', list: row2 },
+    ...(row3.length > 0
+      ? [{ key: 'row3Json', prefix: 'r3', heading: 'तीसरी लाइन के बटन', list: row3 }]
       : []),
   ]
 
-  const modalRowList = activeBtnModal ? getRowList(activeBtnModal.rowKey) : []
-  const modalBtn = activeBtnModal ? modalRowList[activeBtnModal.idx] || null : null
+  const isSummaryModal = activeBtnModal?.rowKey === 'summary'
+  const modalRowList = activeBtnModal && !isSummaryModal ? getRowList(activeBtnModal.rowKey) : []
+  const modalBtn = isSummaryModal
+    ? { label: playLabel || 'सारांश', rawHtml: summaryHtml || '', action: 'doc_popup' }
+    : activeBtnModal
+      ? modalRowList[activeBtnModal.idx] || null
+      : null
   const modalAction = modalBtn ? inferChapterBtnAction(modalBtn) : ''
 
   function renderActionIcon(action) {
@@ -1287,21 +1308,111 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode }) 
 
   return (
     <NodeViewWrapper as="div" contentEditable={false} style={{ margin: '10px 0' }}>
-      <section className={`sw-tpl-card sw-tpl-theme-${theme || 'red'}${isChapter ? ' sw-tpl-card-3d' : ''}`}>
+      <section className={`sw-tpl-card sw-tpl-theme-${theme || 'red'}${isChapter ? ' sw-tpl-card-3d' : ''}${cardEfCls ? ` ${cardEfCls}` : ''}`}>
         {/* Top Row: Title on Left + Action/Share Button + Color Dropdown + Edit on Right */}
         <div className="sw-tpl-head">
-          <div className="sw-tpl-title">{title || 'शीर्षक यहाँ लिखें'}</div>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            <span className={`sw-tpl-play-btn${isChapter ? ' sw-tpl-share-btn' : ''}`} style={{ cursor: 'default' }}>
-              {isChapter ? (
-                <>
-                  <Share2 size={13} />
-                  <span>{playLabel || 'शेयर'}</span>
-                </>
-              ) : (
-                `▶ ${playLabel || 'Start'}`
-              )}
-            </span>
+            {editingTitle ? (
+              <input
+                type="text"
+                autoFocus
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onBlur={() => {
+                  updateAttributes({ title: titleDraft.trim() || 'शीर्षक' })
+                  setEditingTitle(false)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    updateAttributes({ title: titleDraft.trim() || 'शीर्षक' })
+                    setEditingTitle(false)
+                  } else if (e.key === 'Escape') {
+                    setEditingTitle(false)
+                  }
+                }}
+                placeholder="शीर्षक लिखें"
+                style={{
+                  padding: '4px 8px',
+                  borderRadius: 6,
+                  border: '1.5px solid var(--tpl-accent, #3b82f6)',
+                  background: 'var(--input-bg, #ffffff)',
+                  color: 'var(--text, #0f172a)',
+                  fontSize: '1rem',
+                  fontWeight: 700,
+                  minWidth: 180,
+                }}
+              />
+            ) : (
+              <>
+                <div className="sw-tpl-title">{title || 'शीर्षक'}</div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setTitleDraft(title || '')
+                    setEditingTitle(true)
+                  }}
+                  title="शीर्षक संपादित करें"
+                  aria-label="शीर्षक संपादित करें"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: 24,
+                    height: 24,
+                    padding: 0,
+                    borderRadius: 6,
+                    border: '1px solid var(--border, #cbd5e1)',
+                    background: 'var(--surface-2, rgba(148, 163, 184, 0.14))',
+                    color: 'var(--text, #0f172a)',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Pencil size={12} />
+                </button>
+              </>
+            )}
+          </div>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {isChapter ? (
+              <span className={`sw-tpl-play-btn sw-tpl-share-btn${playEfCls ? ` ${playEfCls}` : ''}`} style={{ cursor: 'default', gap: 6, padding: '5px 8px 5px 12px' }}>
+                <FileText size={14} />
+                <SwEffectInner
+                  label={`${playLabel || 'सारांश'}${summaryHtml && String(summaryHtml).replace(/<[^>]+>/g, '').trim() ? ' ✓' : ''}`}
+                  effects={playEf}
+                />
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setActiveBtnModal({ rowKey: 'summary', idx: 0 })
+                  }}
+                  title="सारांश लिखें / संपादित करें"
+                  aria-label="सारांश लिखें / संपादित करें"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: 22,
+                    height: 22,
+                    padding: 0,
+                    borderRadius: 5,
+                    border: '1px solid rgba(255,255,255,0.65)',
+                    background: 'rgba(255,255,255,0.16)',
+                    color: '#ffffff',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Pencil size={11} />
+                </button>
+              </span>
+            ) : (
+              <span className={`sw-tpl-play-btn${playEfCls ? ` ${playEfCls}` : ''}`} style={{ cursor: 'default' }}>
+                <SwEffectInner label={`▶ ${playLabel || 'Start'}`} effects={playEf} />
+              </span>
+            )}
             <select
               value={theme || 'red'}
               onChange={(e) => updateAttributes({ theme: e.target.value })}
@@ -1338,10 +1449,12 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode }) 
             <div key={rowObj.key} className="sw-tpl-row">
               {rowObj.list.map((btn, i) => {
                 const configured = isBtnConfigured(btn)
+                const btnEf = parseEffects(btn)
+                const btnEfCls = getEffectContainerClasses(btnEf)
                 return (
                   <span
                     key={btn.id || i}
-                    className="sw-tpl-rect-btn"
+                    className={`sw-tpl-rect-btn${btnEfCls ? ` ${btnEfCls}` : ''}`}
                     title={btn.url || '#'}
                     style={
                       isChapter || btn.action
@@ -1361,10 +1474,15 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode }) 
                         textOverflow: 'ellipsis',
                       }}
                     >
-                      {renderActionIcon(inferChapterBtnAction(btn))}
+                      {(() => {
+                        const btnAction = inferChapterBtnAction(btn)
+                        return isChapter && btnAction === 'pdf_read' ? null : renderActionIcon(btnAction)
+                      })()}
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {btn.label || `बटन ${i + 1}`}
-                        {configured ? ' ✓' : ''}
+                        <SwEffectInner
+                          label={`${btn.label || `बटन ${i + 1}`}${configured ? ' ✓' : ''}`}
+                          effects={btnEf}
+                        />
                       </span>
                     </span>
                     {isChapter || btn.action ? (
@@ -1437,6 +1555,26 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode }) 
               />
             </div>
 
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontSize: '0.73rem', fontWeight: 700, opacity: 0.85 }}>
+                ✨ पूरे कार्ड के एनीमेशन (Card Effects):
+              </span>
+              <SwEffectCheckboxes
+                effects={{ effectsJson }}
+                onChange={(patch) => updateAttributes({ effectsJson: patch.effectsJson || '{}' })}
+              />
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontSize: '0.73rem', fontWeight: 700, opacity: 0.85 }}>
+                ✨ शीर्ष बटन ({playLabel || (isChapter ? 'सारांश' : 'Start')}) के एनीमेशन:
+              </span>
+              <SwEffectCheckboxes
+                effects={{ effectsJson: playEffectsJson }}
+                onChange={(patch) => updateAttributes({ playEffectsJson: patch.effectsJson || '{}' })}
+              />
+            </div>
+
             {editableRows.map((rowCfg) => (
               <div key={rowCfg.key} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
@@ -1464,7 +1602,10 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode }) 
                   </button>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 6 }}>
-                  {rowCfg.list.map((btn, idx) => (
+                  {rowCfg.list.map((btn, idx) => {
+                    const fxKey = `${rowCfg.key}_${idx}`
+                    const isFxOpen = expandedBtnFx === fxKey
+                    return (
                     <div key={btn.id || idx} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                       <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                         <input
@@ -1474,6 +1615,23 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode }) 
                           placeholder={`बटन ${idx + 1} नाम`}
                           style={{ ...inputStyle, flex: 1, minWidth: 0 }}
                         />
+                        <button
+                          type="button"
+                          onClick={() => setExpandedBtnFx(isFxOpen ? '' : fxKey)}
+                          title="बटन एनीमेशन चुनें"
+                          style={{
+                            padding: '4px 6px',
+                            borderRadius: 6,
+                            border: isFxOpen ? '1px solid #3b82f6' : '1px solid var(--border, #cbd5e1)',
+                            background: isFxOpen ? 'rgba(59,130,246,0.16)' : 'transparent',
+                            color: 'inherit',
+                            fontSize: '0.72rem',
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                          }}
+                        >
+                          ✨
+                        </button>
                         <button
                           type="button"
                           onClick={() =>
@@ -1494,8 +1652,14 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode }) 
                         placeholder={`बटन ${idx + 1} लिंक`}
                         style={inputStyle}
                       />
+                      {isFxOpen ? (
+                        <SwEffectCheckboxes
+                          effects={btn}
+                          onChange={(patch) => updateRowBtn(rowCfg.key, rowCfg.list, idx, patch)}
+                        />
+                      ) : null}
                     </div>
-                  ))}
+                  )})}
                 </div>
               </div>
             ))}
@@ -1528,7 +1692,7 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode }) 
                   maxHeight: '100dvh',
                   borderRadius: 0,
                   margin: 0,
-                  overflowY: 'auto',
+                  overflowY: modalAction === 'doc_popup' ? 'hidden' : 'auto',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 12,
@@ -1560,11 +1724,15 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode }) 
                   <input
                     type="text"
                     value={modalBtn.label || ''}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      if (isSummaryModal) {
+                        updateAttributes({ playLabel: e.target.value })
+                        return
+                      }
                       updateRowBtn(activeBtnModal.rowKey, modalRowList, activeBtnModal.idx, {
                         label: e.target.value,
                       })
-                    }
+                    }}
                     placeholder="बटन का नाम..."
                     style={{ ...inputStyle, flex: '1 1 200px', fontWeight: 700 }}
                   />
@@ -1598,51 +1766,70 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode }) 
 
                 {/* 2. Rich Text Document Editor (Summary / Keywords / One-Liner) */}
                 {modalAction === 'doc_popup' ? (
-                  <Suspense fallback={<div style={{ padding: 24, textAlign: 'center' }}>एडिटर लोड हो रहा है...</div>}>
-                    <LazyRichTextEditor
-                      collapsible={false}
-                      value={modalBtn.rawHtml || ''}
-                      onChange={(val) =>
-                        updateRowBtn(activeBtnModal.rowKey, modalRowList, activeBtnModal.idx, {
-                          rawHtml: val,
-                        })
-                      }
-                      placeholder={`${modalBtn.label || 'डॉक्यूमेंट'} की पूरी सामग्री यहाँ लिखें या टेबल/फॉर्मेटिंग करें...`}
-                    />
-                  </Suspense>
+                  <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                    <Suspense fallback={<div style={{ padding: 24, textAlign: 'center' }}>एडिटर लोड हो रहा है...</div>}>
+                      <LazyRichTextEditor
+                        collapsible={false}
+                        fullHeight
+                        hideStatusBar
+                        value={modalBtn.rawHtml || ''}
+                        onChange={(val) => {
+                          if (isSummaryModal) {
+                            updateAttributes({ summaryHtml: val })
+                            return
+                          }
+                          updateRowBtn(activeBtnModal.rowKey, modalRowList, activeBtnModal.idx, {
+                            rawHtml: val,
+                          })
+                        }}
+                        placeholder={`${modalBtn.label || 'डॉक्यूमेंट'} की पूरी सामग्री यहाँ लिखें या टेबल/फॉर्मेटिंग करें...`}
+                      />
+                    </Suspense>
+                  </div>
                 ) : null}
 
                 {/* 3. Quiz Paste Builder */}
-                {modalAction === 'quiz_play' ? (
+                {modalAction === 'quiz_play' ? (() => {
+                  const qDefaults = editor?.storage?.quizDefaults || null
+                  return (
                   <Suspense fallback={<div style={{ padding: 24, textAlign: 'center' }}>क्विज इंटरफ़ेस लोड हो रहा है...</div>}>
                     <LazyQuizManager
-                      mode="quizzes"
+                      mode={qDefaults?.itemType || 'quizzes'}
+                      defaultItemType={qDefaults?.itemType || ''}
+                      defaultCategory={qDefaults?.category || ''}
+                      defaultSubCategory={qDefaults?.subCategory || ''}
                       onQuizSaved={(quizInfo) => {
                         const savedId = String(quizInfo?.id || '').trim()
                         const savedTitle = String(quizInfo?.title || 'Quiz').trim()
                         const savedUrl = String(quizInfo?.url || (savedId ? `/quiz/${savedId}` : '#'))
-                        updateRowBtn(activeBtnModal.rowKey, modalRowList, activeBtnModal.idx, {
-                          quizId: savedId,
-                          quizTitle: savedTitle,
-                          url: savedUrl,
-                        })
-                        if (savedId && activeBtnModal.rowKey === 'row3Json') {
-                          const syncedRow3 = modalRowList.map((b, i) => {
-                            if (i === activeBtnModal.idx) {
-                              return { ...b, quizId: savedId, quizTitle: savedTitle, url: savedUrl }
-                            }
-                            if (b?.action === 'quiz_bookmarks' || b?.action === 'quiz_leaderboard') {
-                              return { ...b, quizId: savedId, quizTitle: savedTitle }
-                            }
-                            return b
+                        if (savedId) {
+                          const syncRow = (list, isTargetRow) =>
+                            list.map((b, i) => {
+                              if (isTargetRow && i === activeBtnModal.idx) {
+                                return { ...b, quizId: savedId, quizTitle: savedTitle, url: savedUrl }
+                              }
+                              const act = inferChapterBtnAction(b)
+                              if (act === 'quiz_bookmarks' || act === 'quiz_leaderboard') {
+                                return { ...b, quizId: savedId, quizTitle: savedTitle }
+                              }
+                              return b
+                            })
+                          updateAttributes({
+                            [activeBtnModal.rowKey]: JSON.stringify(syncRow(modalRowList, true)),
+                            ...(activeBtnModal.rowKey !== 'row2Json'
+                              ? { row2Json: JSON.stringify(syncRow(row2, false)) }
+                              : {}),
+                            ...(activeBtnModal.rowKey !== 'row3Json' && row3.length > 0
+                              ? { row3Json: JSON.stringify(syncRow(row3, false)) }
+                              : {}),
                           })
-                          updateAttributes({ row3Json: JSON.stringify(syncedRow3) })
                         }
                         setActiveBtnModal(null)
                       }}
                     />
                   </Suspense>
-                ) : null}
+                  )
+                })() : null}
 
                 {/* 4. Bookmark / Leaderboard Auto-linked Quiz ID */}
                 {modalAction === 'quiz_bookmarks' || modalAction === 'quiz_leaderboard' ? (

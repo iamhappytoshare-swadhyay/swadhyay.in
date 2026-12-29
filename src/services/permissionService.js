@@ -13,6 +13,7 @@ export const PERMISSION_MODULES = [
   { id: 'media', label: 'Media Library' },
   { id: 'comments', label: 'Comments' },
   { id: 'ncert', label: 'NCERT Content' },
+  { id: 'ncert_books', label: 'NCERT Books' },
   { id: 'pyq', label: 'PYQ' },
   { id: 'notes', label: 'Notes' },
   { id: 'quizzes', label: 'Quizzes' },

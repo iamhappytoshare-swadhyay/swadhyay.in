@@ -289,16 +289,18 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
 
         <div className="admin-topbar-spacer" />
 
-        <label className="admin-search" aria-label="Search admin modules">
-          <Search size={16} aria-hidden="true" />
-          <input
-            type="search"
-            placeholder="Filter menu…"
-            value={navSearch}
-            onChange={(event) => setNavSearch(event.target.value)}
-            autoComplete="off"
-          />
-        </label>
+        {!pageEditorActive ? (
+          <label className="admin-search" aria-label="Search admin modules">
+            <Search size={16} aria-hidden="true" />
+            <input
+              type="search"
+              placeholder="Filter menu…"
+              value={navSearch}
+              onChange={(event) => setNavSearch(event.target.value)}
+              autoComplete="off"
+            />
+          </label>
+        ) : null}
 
         <div className="admin-topbar-actions">
           <button
@@ -432,11 +434,12 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
         aria-hidden="true"
       />
 
-      <aside
-        className={mobileOpen ? 'admin-sidebar is-mobile-open' : 'admin-sidebar'}
-        aria-label="Admin navigation"
-      >
-        {filteredGroups.map((group) => (
+      {(() => {
+        const rightGroupIds = new Set(['growth', 'system'])
+        const leftGroups = filteredGroups.filter((g) => !rightGroupIds.has(g.id))
+        const rightGroups = filteredGroups.filter((g) => rightGroupIds.has(g.id))
+
+        const renderNavGroup = (group) => (
           <div key={group.id}>
             <p className="admin-nav-group-title">{group.label}</p>
             <ul className="admin-nav-list">
@@ -468,8 +471,33 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
               })}
             </ul>
           </div>
-        ))}
-      </aside>
+        )
+
+        return (
+          <>
+            <aside
+              className={mobileOpen ? 'admin-sidebar is-mobile-open' : 'admin-sidebar'}
+              aria-label="Admin navigation"
+            >
+              {leftGroups.map(renderNavGroup)}
+              {rightGroups.length > 0 ? (
+                <div className="admin-mobile-only-groups">
+                  {rightGroups.map(renderNavGroup)}
+                </div>
+              ) : null}
+            </aside>
+
+            {rightGroups.length > 0 ? (
+              <aside
+                className="admin-right-sidebar"
+                aria-label="Admin growth and system navigation"
+              >
+                {rightGroups.map(renderNavGroup)}
+              </aside>
+            ) : null}
+          </>
+        )
+      })()}
 
       <main className="admin-main" id="admin-content" key={sectionRefreshKey}>
         {!hasSectionAccess ? (
@@ -493,6 +521,8 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
           <MediaLibrary />
         ) : currentSection.id === 'ncert' ? (
           <QuizManager key="ncert" mode="ncert" />
+        ) : currentSection.id === 'ncert_books' ? (
+          <QuizManager key="ncert_books" mode="ncert_books" />
         ) : currentSection.id === 'pyq' ? (
           <PyqManager />
         ) : currentSection.id === 'notes' ? (

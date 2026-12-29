@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ExternalLink, X } from 'lucide-react'
+import { ExternalLink, X } from 'lucide-react'
 import { isExternalUrl, normalizeMenuPath } from '../services/menuService.js'
-import { renderMathInHtml } from '../utils/renderMathHtml.js'
+import { adjustNarrowFloatedImages, renderMathInHtml } from '../utils/renderMathHtml.js'
 import { slugify } from '../utils/slugify.js'
 import { hasDevanagari, translatePostToEnglish, translateTextsToEnglish } from '../utils/translateHtml.js'
 import { decodeUtf8B64 } from '../utils/swCodec.js'
@@ -107,7 +107,7 @@ function syncUrlMenuParams(page, menuObj, subObj, { replace = false } = {}) {
   } catch {}
 }
 
-export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCard = true }) {
+export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCard = true, mainPageContentNode = null }) {
   const menus = useMemo(() => sortByOrder(page?.pageMenus), [page?.pageMenus])
   const [activeMenuId, setActiveMenuId] = useState('')
   const [activeSubmenuId, setActiveSubmenuId] = useState('')
@@ -307,8 +307,9 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
 
   return (
     <div className="page-menus-wrapper">
-      {/* Top Bar Menu */}
-      <nav className="page-top-menu-bar" aria-label="Page Menu">
+      <div className="page-menus-strip">
+        {/* Top Bar Menu */}
+        <nav className="page-top-menu-bar" aria-label="Page Menu">
         {menus.map((menu) => {
           const subs = sortByOrder(menu.submenus)
           const isActive = activeMenuId === menu.id
@@ -322,7 +323,6 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
               onClick={() => handleMenuClick(menu)}
             >
               <span>{getLabel(menu)}</span>
-              {subs.length > 0 ? <ChevronDown size={14} className="page-top-menu-chevron" /> : null}
               {isPureExternal ? <ExternalLink size={12} /> : null}
             </button>
           )
@@ -350,11 +350,14 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
           })}
         </nav>
       ) : null}
+      </div>
 
       {/* Page's own Interactive Card (right below Menu/Submenu bar, before selected Menu/Submenu data) */}
       {showPageCard && page?.interactiveCard?.enabled ? (
         <InteractiveInfoCard card={page.interactiveCard} />
       ) : null}
+
+      {mainPageContentNode}
 
       {/* Selected Menu / Submenu Content */}
       {activeContentItem ? (
@@ -364,26 +367,22 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
           ) : null}
           {hasTextContent(activeContentItem.content) ? (
             <section className="panel article-panel page-menu-content-panel">
-              <div className="page-menu-content-head">
-                <h2 className="page-menu-content-title">
-                  {lang === 'en' && translatedMenuItem?.id === activeContentItem.id && translatedMenuItem.title
-                    ? translatedMenuItem.title
-                    : getLabel(activeContentItem)}
-                </h2>
-                <div className="page-menu-content-actions">
-                  {activeContentItem.url ? (
-                    <button
-                      type="button"
-                      className="page-menu-link-btn"
-                      onClick={() => navigateToUrl(activeContentItem.url)}
-                    >
-                      <span>{lang === 'hi' ? 'लिंक खोलें' : 'Open Link'}</span>
-                      <ExternalLink size={13} />
-                    </button>
-                  ) : null}
+              {activeContentItem.url ? (
+                <div className="page-menu-content-actions" style={{ justifyContent: 'flex-end', marginBottom: 6 }}>
+                  <button
+                    type="button"
+                    className="page-menu-link-btn"
+                    onClick={() => navigateToUrl(activeContentItem.url)}
+                  >
+                    <span>{lang === 'hi' ? 'लिंक खोलें' : 'Open Link'}</span>
+                    <ExternalLink size={13} />
+                  </button>
                 </div>
-              </div>
+              ) : null}
               <div
+                ref={(el) => {
+                  if (el) adjustNarrowFloatedImages(el)
+                }}
                 className="article-prose"
                 onClick={(e) => {
                   if (handleTemplateCardClick(e, { onOpenHtmlPopup: setActiveHtmlPopup })) {

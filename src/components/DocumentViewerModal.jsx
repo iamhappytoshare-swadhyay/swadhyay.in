@@ -320,25 +320,14 @@ export default function DocumentViewerModal({
         className={`sw-doc-modal-container ${barsHidden ? 'bars-hidden' : ''}`}
         ref={containerRef}
       >
-        {/* Sticky Header Toolbar */}
-        <header className="sw-doc-modal-header">
+        {/* Sticky Header Toolbar (One-Liner style) */}
+        <header className="sw-doc-modal-header mqp-oneliner-header">
           <div className="sw-doc-header-left">
-            <button
-              type="button"
-              className="sw-doc-btn sw-doc-back-btn"
-              onClick={onClose}
-              title="वापस जाएं (Close)"
-              aria-label="Close viewer"
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="m15 18-6-6 6-6" />
-              </svg>
-            </button>
             <div className="sw-doc-title-box">
               <span className={`sw-doc-type-badge is-${docType}`}>
                 {docType.toUpperCase()}
               </span>
-              <h2 className="sw-doc-title" title={docTitle}>
+              <h2 className="sw-doc-title mqp-oneliner-title" title={docTitle}>
                 {docTitle}
               </h2>
             </div>
@@ -540,35 +529,19 @@ export default function DocumentViewerModal({
             <div className="sw-doc-pdf-wrap">
               <iframe
                 title={docTitle}
-                src={`${docUrl}#toolbar=1&navpanes=0&view=FitH`}
+                src={
+                  typeof window !== 'undefined' &&
+                  (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+                    window.innerWidth <= 768)
+                    ? `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(docUrl)}`
+                    : `${docUrl}#toolbar=1&navpanes=0&view=FitH`
+                }
                 className="sw-doc-full-frame"
               />
             </div>
           )}
         </div>
 
-        {/* Semi-opaque Floating Focus Ball to Hide/Show Top Header Bar & Device Status Bar (Time/Signal/Battery) */}
-        <button
-          type="button"
-          className={`sw-doc-floating-ball ${barsHidden ? 'is-focus-mode' : ''}`}
-          onClick={toggleBarsAndFullscreen}
-          title={barsHidden ? 'टॉप मेन्यू व स्टेटस बार दिखाएं (Show Bars)' : 'फुल स्क्रीन - टॉप मेन्यू व स्टेटस बार छिपाएं (Hide Bars)'}
-          aria-label={barsHidden ? 'Show navigation and status bars' : 'Hide navigation and status bars for focus mode'}
-        >
-          <div className="sw-doc-ball-inner">
-            {barsHidden ? (
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                <circle cx="12" cy="12" r="3" />
-              </svg>
-            ) : (
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
-                <line x1="1" y1="1" x2="23" y2="23" />
-              </svg>
-            )}
-          </div>
-        </button>
       </div>
     </div>
   )

@@ -448,7 +448,8 @@ function matchesQuizItemType(q, itemType) {
   if (!itemType) return true
   if (itemType === 'practice') return q?.itemType === 'practice'
   if (itemType === 'ncert') return q?.itemType === 'ncert'
-  return q?.itemType !== 'practice' && q?.itemType !== 'ncert'
+  if (itemType === 'ncert_books') return q?.itemType === 'ncert_books'
+  return q?.itemType !== 'practice' && q?.itemType !== 'ncert' && q?.itemType !== 'ncert_books'
 }
 
 export async function listQuizzes(collectionName = 'quizzes', itemType = null) {
@@ -707,6 +708,7 @@ export async function saveQuiz({
     description: String(data.description || '').trim(),
     subject: String(data.subject || '').trim(),
     category: String(data.category || '').trim(),
+    subCategory: String(data.subCategory || '').trim(),
     durationMinutes: Math.max(1, Number(data.durationMinutes || 25)),
     marksPerQuestion: Math.max(0.25, Number(data.marksPerQuestion || 1)),
     negativeMarking: Math.max(0, Number(data.negativeMarking || 0)),
@@ -718,7 +720,14 @@ export async function saveQuiz({
     updatedAtMs: Date.now(),
     ...(!id ? { createdAtMs: Date.now() } : {}),
     legacyCollectionName: collectionId,
-    itemType: data.itemType === 'practice' ? 'practice' : data.itemType === 'ncert' ? 'ncert' : 'quiz',
+    itemType:
+      data.itemType === 'practice'
+        ? 'practice'
+        : data.itemType === 'ncert'
+          ? 'ncert'
+          : data.itemType === 'ncert_books'
+            ? 'ncert_books'
+            : 'quiz',
     active,
     showOneLiner: data.showOneLiner !== false,
     status: active ? 'published' : data.status === 'published' ? 'published' : 'draft',
@@ -1235,18 +1244,85 @@ export const DEFAULT_NCERT_SUB_CHIPS = {
   ],
 }
 
+export const DEFAULT_NCERT_BOOKS_FILTER_CHIPS = [
+  { id: 'all', labelHi: 'सभी', labelEn: 'All', tone: 'all', keywords: '' },
+  { id: 'class-6', labelHi: 'कक्षा 6', labelEn: 'Class 6', tone: 'emerald', keywords: 'class-6, class 6, कक्षा 6' },
+  { id: 'class-7', labelHi: 'कक्षा 7', labelEn: 'Class 7', tone: 'teal', keywords: 'class-7, class 7, कक्षा 7' },
+  { id: 'class-8', labelHi: 'कक्षा 8', labelEn: 'Class 8', tone: 'blue', keywords: 'class-8, class 8, कक्षा 8' },
+  { id: 'class-9', labelHi: 'कक्षा 9', labelEn: 'Class 9', tone: 'indigo', keywords: 'class-9, class 9, कक्षा 9' },
+  { id: 'class-10', labelHi: 'कक्षा 10', labelEn: 'Class 10', tone: 'purple', keywords: 'class-10, class 10, कक्षा 10' },
+  { id: 'class-11', labelHi: 'कक्षा 11', labelEn: 'Class 11', tone: 'amber', keywords: 'class-11, class 11, कक्षा 11' },
+  { id: 'class-12', labelHi: 'कक्षा 12', labelEn: 'Class 12', tone: 'rose', keywords: 'class-12, class 12, कक्षा 12' },
+]
+
+export const DEFAULT_NCERT_BOOKS_SUB_CHIPS = {
+  'class-6': [
+    { id: 'class-6-social-science', parentId: 'class-6', labelHi: 'सामाजिक विज्ञान', labelEn: 'Social Science', keywords: 'class-6-social-science, social-science, social science, सामाजिक विज्ञान' },
+    { id: 'class-6-science', parentId: 'class-6', labelHi: 'विज्ञान', labelEn: 'Science', keywords: 'class-6-science, science, विज्ञान' },
+  ],
+  'class-7': [
+    { id: 'class-7-social-science', parentId: 'class-7', labelHi: 'सामाजिक विज्ञान', labelEn: 'Social Science', keywords: 'class-7-social-science, social-science, social science, सामाजिक विज्ञान' },
+    { id: 'class-7-science', parentId: 'class-7', labelHi: 'विज्ञान', labelEn: 'Science', keywords: 'class-7-science, science, विज्ञान' },
+  ],
+  'class-8': [
+    { id: 'class-8-social-science', parentId: 'class-8', labelHi: 'सामाजिक विज्ञान', labelEn: 'Social Science', keywords: 'class-8-social-science, social-science, social science, सामाजिक विज्ञान' },
+    { id: 'class-8-science', parentId: 'class-8', labelHi: 'विज्ञान', labelEn: 'Science', keywords: 'class-8-science, science, विज्ञान' },
+  ],
+  'class-9': [
+    { id: 'class-9-social-science', parentId: 'class-9', labelHi: 'सामाजिक विज्ञान', labelEn: 'Social Science', keywords: 'class-9-social-science, social-science, social science, सामाजिक विज्ञान' },
+    { id: 'class-9-science', parentId: 'class-9', labelHi: 'विज्ञान', labelEn: 'Science', keywords: 'class-9-science, science, विज्ञान' },
+  ],
+  'class-10': [
+    { id: 'class-10-social-science', parentId: 'class-10', labelHi: 'सामाजिक विज्ञान', labelEn: 'Social Science', keywords: 'class-10-social-science, social-science, social science, सामाजिक विज्ञान' },
+    { id: 'class-10-science', parentId: 'class-10', labelHi: 'विज्ञान', labelEn: 'Science', keywords: 'class-10-science, science, विज्ञान' },
+  ],
+  'class-11': [
+    { id: 'class-11-history', parentId: 'class-11', labelHi: 'इतिहास', labelEn: 'History', keywords: 'class-11-history, history, इतिहास' },
+    { id: 'class-11-geography', parentId: 'class-11', labelHi: 'भूगोल', labelEn: 'Geography', keywords: 'class-11-geography, geography, भूगोल' },
+    { id: 'class-11-civics', parentId: 'class-11', labelHi: 'नागरिक शास्त्र', labelEn: 'Civics', keywords: 'class-11-civics, civics, नागरिक शास्त्र, political science' },
+  ],
+  'class-12': [
+    { id: 'class-12-history', parentId: 'class-12', labelHi: 'इतिहास', labelEn: 'History', keywords: 'class-12-history, history, इतिहास' },
+    { id: 'class-12-geography', parentId: 'class-12', labelHi: 'भूगोल', labelEn: 'Geography', keywords: 'class-12-geography, geography, भूगोल' },
+    { id: 'class-12-civics', parentId: 'class-12', labelHi: 'नागरिक शास्त्र', labelEn: 'Civics', keywords: 'class-12-civics, civics, नागरिक शास्त्र, political science' },
+  ],
+}
+
+function mergeSubChips(baseList = [], customList = []) {
+  const seen = new Set()
+  const out = []
+  ;[...baseList, ...customList].forEach((sub) => {
+    if (!sub || !sub.id || seen.has(sub.id)) return
+    seen.add(sub.id)
+    out.push(sub)
+  })
+  return out
+}
+
 export function getQuizSubChips(filterId, chipsList = DEFAULT_QUIZ_FILTER_CHIPS, mode = 'quiz') {
   if (!filterId || filterId === 'all') return []
   const norm = String(filterId).toLowerCase().trim()
-  const subMap = mode === 'ncert' ? DEFAULT_NCERT_SUB_CHIPS : DEFAULT_QUIZ_SUB_CHIPS
-  if (subMap[norm]) return subMap[norm]
+  const subMap =
+    mode === 'ncert_books'
+      ? DEFAULT_NCERT_BOOKS_SUB_CHIPS
+      : mode === 'ncert'
+        ? DEFAULT_NCERT_SUB_CHIPS
+        : DEFAULT_QUIZ_SUB_CHIPS
   const chip = Array.isArray(chipsList) ? chipsList.find((c) => c && c.id === filterId) : null
+  const customSubs = Array.isArray(chip?.subChips) ? chip.subChips : []
+  if (subMap[norm]) return mergeSubChips(subMap[norm], customSubs)
   if (chip) {
     const en = String(chip.labelEn || '').toLowerCase().trim()
     const hi = String(chip.labelHi || '').toLowerCase().trim()
-    if (en === 'history' || hi === 'इतिहास') return subMap.history || []
-    if (en === 'geography' || hi === 'भूगोल') return subMap.geography || []
-    if (mode !== 'ncert' && (en === 'gk' || en === 'gk pyq' || hi === 'सामान्य ज्ञान' || hi === 'gk pyq')) return subMap.gk || []
+    if (mode === 'ncert_books') {
+      return customSubs
+    }
+    if (en === 'history' || hi === 'इतिहास') return mergeSubChips(subMap.history || [], customSubs)
+    if (en === 'geography' || hi === 'भूगोल') return mergeSubChips(subMap.geography || [], customSubs)
+    if (mode !== 'ncert' && (en === 'gk' || en === 'gk pyq' || hi === 'सामान्य ज्ञान' || hi === 'gk pyq')) {
+      return mergeSubChips(subMap.gk || [], customSubs)
+    }
+    return customSubs
   }
   return []
 }
@@ -1254,6 +1330,7 @@ export function getQuizSubChips(filterId, chipsList = DEFAULT_QUIZ_FILTER_CHIPS,
 const ALL_SUB_CHIPS = [
   ...Object.values(DEFAULT_QUIZ_SUB_CHIPS).flat(),
   ...Object.values(DEFAULT_NCERT_SUB_CHIPS).flat(),
+  ...Object.values(DEFAULT_NCERT_BOOKS_SUB_CHIPS).flat(),
 ]
 
 function matchesSingleChipOrSub(combined, chipObj) {
@@ -1278,13 +1355,17 @@ export function matchesQuizCategory(quiz, filterId, chipsList = DEFAULT_QUIZ_FIL
   if (!filterId || filterId === 'all') return true
   const target = String(filterId).toLowerCase().trim()
   const cat = String(quiz.category || '').toLowerCase()
+  const subCat = String(quiz.subCategory || quiz.subcategory || '').toLowerCase()
   const subj = String(quiz.subject || '').toLowerCase()
   const title = String(quiz.title || '').toLowerCase()
   const desc = String(quiz.description || '').toLowerCase()
-  const catSubjCombined = `${cat} ${subj}`.trim()
-  const combined = `${cat} ${subj} ${title} ${desc}`
+  const catSubjCombined = `${cat} ${subCat} ${subj}`.trim()
+  const combined = `${cat} ${subCat} ${subj} ${title} ${desc}`
 
-  const subChip = ALL_SUB_CHIPS.find((s) => s.id === target)
+  const customSubChips = Array.isArray(chipsList)
+    ? chipsList.flatMap((c) => (Array.isArray(c?.subChips) ? c.subChips : []))
+    : []
+  const subChip = [...ALL_SUB_CHIPS, ...customSubChips].find((s) => s.id === target)
   if (subChip) {
     if (subChip.parentId && !matchesQuizCategory(quiz, subChip.parentId, chipsList, mode)) {
       return false
@@ -1337,6 +1418,7 @@ export function matchesQuizCategory(quiz, filterId, chipsList = DEFAULT_QUIZ_FIL
 }
 
 function getDefaultFilterChipsForDoc(docId = 'quiz_filter_chips') {
+  if (docId === 'ncert_books_filter_chips') return DEFAULT_NCERT_BOOKS_FILTER_CHIPS
   if (docId === 'ncert_filter_chips') return DEFAULT_NCERT_FILTER_CHIPS
   if (docId === 'practice_filter_chips') return DEFAULT_PRACTICE_FILTER_CHIPS
   return DEFAULT_QUIZ_FILTER_CHIPS

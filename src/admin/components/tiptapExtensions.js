@@ -281,9 +281,11 @@ export const ActionButton = Node.create({
   addAttributes() {
     return {
       label: { default: 'बटन' },
+      description: { default: '' },
       url: { default: '#' },
       tone: { default: 'primary' },
       size: { default: 'md' },
+      icon: { default: 'none' },
       shimmer: { default: false },
       blinkDot: { default: false },
       liveBadge: { default: false },
@@ -295,11 +297,14 @@ export const ActionButton = Node.create({
     return [
       {
         tag: 'a[data-action-button]',
+        priority: 1000,
         getAttrs: (el) => ({
           label: el.getAttribute('data-label') || el.textContent?.replace(/\bLIVE\b/g, '').trim() || 'बटन',
+          description: el.getAttribute('data-description') || '',
           url: el.getAttribute('href') || '#',
           tone: el.getAttribute('data-tone') || 'primary',
           size: el.getAttribute('data-size') || 'md',
+          icon: el.getAttribute('data-icon') || 'none',
           shimmer: el.getAttribute('data-shimmer') === 'true',
           blinkDot: el.getAttribute('data-blink-dot') === 'true',
           liveBadge: el.getAttribute('data-live-badge') === 'true',
@@ -314,26 +319,103 @@ export const ActionButton = Node.create({
 
   renderHTML({ HTMLAttributes }) {
     const label = HTMLAttributes.label || 'बटन'
+    const description = String(HTMLAttributes.description || '').trim()
     const url = HTMLAttributes.url || '#'
     const tone = HTMLAttributes.tone || 'primary'
     const size = HTMLAttributes.size || 'md'
+    const icon = HTMLAttributes.icon || 'none'
+    const ICON_SVG_NODES = {
+      download: [
+        ['path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' }],
+        ['polyline', { points: '7 10 12 15 17 10' }],
+        ['line', { x1: '12', x2: '12', y1: '15', y2: '3' }],
+      ],
+      external: [
+        ['path', { d: 'M15 3h6v6' }],
+        ['path', { d: 'M10 14 21 3' }],
+        ['path', { d: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6' }],
+      ],
+      file: [
+        ['path', { d: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z' }],
+        ['path', { d: 'M14 2v4a2 2 0 0 0 2 2h4' }],
+        ['path', { d: 'M10 9H8' }],
+        ['path', { d: 'M16 13H8' }],
+        ['path', { d: 'M16 17H8' }],
+      ],
+      check: [['path', { d: 'M20 6 9 17l-5-5' }]],
+      book: [
+        ['path', { d: 'M12 7v14' }],
+        ['path', { d: 'M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z' }],
+      ],
+      calendar: [
+        ['path', { d: 'M8 2v4' }],
+        ['path', { d: 'M16 2v4' }],
+        ['rect', { width: '18', height: '18', x: '3', y: '4', rx: '2' }],
+        ['path', { d: 'M3 10h18' }],
+      ],
+      sparkles: [
+        ['path', { d: 'M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z' }],
+      ],
+      link: [
+        ['path', { d: 'M9 17H7A5 5 0 0 1 7 7h2' }],
+        ['path', { d: 'M15 7h2a5 5 0 1 1 0 10h-2' }],
+        ['line', { x1: '8', x2: '16', y1: '12', y2: '12' }],
+      ],
+    }
     const ef = parseEffects(HTMLAttributes)
     const efCls = getEffectContainerClasses(ef)
-    const children = []
+    const titleChildren = []
     if (ef.blinkDot) {
-      children.push(['span', { class: `interactive-btn-live-dot sw-ef-dot-${ef.blinkDotStyle || 'green'}`, 'aria-hidden': 'true' }])
+      titleChildren.push(['span', { class: `interactive-btn-live-dot sw-ef-dot-${ef.blinkDotStyle || 'green'}`, 'aria-hidden': 'true' }])
     }
-    children.push(label)
+    if (icon && icon !== 'none' && ICON_SVG_NODES[icon]) {
+      titleChildren.push([
+        'span',
+        {
+          class: 'sw-inline-btn-icon',
+          style: 'display:inline-flex;align-items:center;flex-shrink:0;',
+          'aria-hidden': 'true',
+        },
+        [
+          'svg',
+          {
+            xmlns: 'http://www.w3.org/2000/svg',
+            width: '15',
+            height: '15',
+            viewBox: '0 0 24 24',
+            fill: 'none',
+            stroke: 'currentColor',
+            'stroke-width': '2',
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+          },
+          ...ICON_SVG_NODES[icon],
+        ],
+      ])
+    }
+    titleChildren.push(label)
     if (ef.liveBadge) {
-      children.push(['span', { class: `interactive-btn-live-pill sw-ef-live-${ef.liveBadgeStyle || 'glass'}` }, 'LIVE'])
+      titleChildren.push(['span', { class: `interactive-btn-live-pill sw-ef-live-${ef.liveBadgeStyle || 'glass'}` }, 'LIVE'])
     }
+    const children = description
+      ? [
+          [
+            'span',
+            { class: 'sw-inline-btn-inner' },
+            ['span', { class: 'sw-inline-btn-title' }, ...titleChildren],
+            ['span', { class: 'sw-inline-btn-desc' }, description],
+          ],
+        ]
+      : titleChildren
     return [
       'a',
       {
         'data-action-button': 'true',
         'data-label': label,
+        ...(description ? { 'data-description': description } : {}),
         'data-tone': tone,
         'data-size': size,
+        ...(icon && icon !== 'none' ? { 'data-icon': icon } : {}),
         'data-effects-b64': encodeUtf8B64(HTMLAttributes.effectsJson || '{}'),
         ...(ef.shimmer ? { 'data-shimmer': 'true' } : {}),
         ...(ef.blinkDot ? { 'data-blink-dot': 'true' } : {}),
@@ -341,7 +423,7 @@ export const ActionButton = Node.create({
         href: url,
         target: '_blank',
         rel: 'noopener noreferrer',
-        class: `sw-inline-btn sw-inline-btn--${tone} sw-chip-size-${size}${efCls ? ` ${efCls}` : ''}`,
+        class: `sw-inline-btn sw-inline-btn--${tone} sw-chip-size-${size}${description ? ' sw-inline-btn--has-desc' : ''}${efCls ? ` ${efCls}` : ''}`,
       },
       ...children,
     ]
@@ -431,6 +513,7 @@ export const SwContainerCard = Node.create({
   addAttributes() {
     return {
       title: { default: '' },
+      subtitle: { default: '' },
       theme: { default: 'royal' },
       cols: { default: '1' },
     }
@@ -450,6 +533,7 @@ export const SwContainerCard = Node.create({
           if (!raw || raw === '[]') return false
           return {
             title: el.getAttribute('data-title') || '',
+            subtitle: el.getAttribute('data-subtitle') || '',
             theme: el.getAttribute('data-theme') || 'royal',
             cols: el.getAttribute('data-cols') || '1',
           }
@@ -521,6 +605,7 @@ export const SwContainerCard = Node.create({
         tag: 'div[data-sw-container-card]',
         getAttrs: (el) => ({
           title: el.getAttribute('data-title') || '',
+          subtitle: el.getAttribute('data-subtitle') || '',
           theme: el.getAttribute('data-theme') || 'royal',
           cols: el.getAttribute('data-cols') || '1',
         }),
@@ -534,6 +619,7 @@ export const SwContainerCard = Node.create({
       {
         'data-sw-container-card': 'true',
         'data-title': HTMLAttributes.title || '',
+        'data-subtitle': HTMLAttributes.subtitle || '',
         'data-theme': HTMLAttributes.theme || 'royal',
         'data-cols': HTMLAttributes.cols || '1',
         class: `sw-container-card-placeholder sw-card-theme-${HTMLAttributes.theme || 'royal'} sw-container-cols-${HTMLAttributes.cols || '1'}`,
@@ -789,6 +875,9 @@ export const SwTemplateContainer = Node.create({
       theme: { default: 'red' },
       playLabel: { default: 'Start' },
       playUrl: { default: '#' },
+      playEffectsJson: { default: '{}' },
+      effectsJson: { default: '{}' },
+      summaryHtml: { default: '' },
       row1Json: { default: '[]' },
       row2Json: { default: '[]' },
       row3Json: { default: '[]' },
@@ -805,6 +894,9 @@ export const SwTemplateContainer = Node.create({
           theme: el.getAttribute('data-theme') || 'red',
           playLabel: el.getAttribute('data-play-label') || 'Start',
           playUrl: el.getAttribute('data-play-url') || '#',
+          playEffectsJson: decodeUtf8B64(el.getAttribute('data-play-effects-b64')) || '{}',
+          effectsJson: decodeUtf8B64(el.getAttribute('data-effects-b64')) || '{}',
+          summaryHtml: decodeUtf8B64(el.getAttribute('data-summary-b64')) || '',
           row1Json: decodeUtf8B64(el.getAttribute('data-row1-b64')) || '[]',
           row2Json: decodeUtf8B64(el.getAttribute('data-row2-b64')) || '[]',
           row3Json: decodeUtf8B64(el.getAttribute('data-row3-b64')) || '[]',
@@ -823,6 +915,9 @@ export const SwTemplateContainer = Node.create({
         'data-theme': HTMLAttributes.theme || 'red',
         'data-play-label': HTMLAttributes.playLabel || 'Start',
         'data-play-url': HTMLAttributes.playUrl || '#',
+        'data-play-effects-b64': encodeUtf8B64(HTMLAttributes.playEffectsJson || '{}'),
+        'data-effects-b64': encodeUtf8B64(HTMLAttributes.effectsJson || '{}'),
+        'data-summary-b64': encodeUtf8B64(HTMLAttributes.summaryHtml || ''),
         'data-row1-b64': encodeUtf8B64(HTMLAttributes.row1Json || '[]'),
         'data-row2-b64': encodeUtf8B64(HTMLAttributes.row2Json || '[]'),
         'data-row3-b64': encodeUtf8B64(HTMLAttributes.row3Json || '[]'),

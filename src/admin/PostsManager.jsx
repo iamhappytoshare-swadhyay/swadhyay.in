@@ -5,7 +5,6 @@ import {
   ArrowLeft,
   CalendarClock,
   CheckCircle2,
-  ClipboardPaste,
   Code2,
   Copy,
   Edit3,
@@ -1204,6 +1203,13 @@ export default function PostsManager({ onEditorOpenChange }) {
                   {focusMode ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
                 </button>
               </div>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                  gap: 5,
+                }}
+              >
               {[
                 { label: 'टाइटल', icon: Heading1, onClick: () => getTargetEditor()?.insertTitle() },
                 { label: 'सबटाइटिल', icon: Heading2, onClick: () => getTargetEditor()?.insertSubtitle() },
@@ -1218,7 +1224,6 @@ export default function PostsManager({ onEditorOpenChange }) {
                 },
                 { label: 'पेज ब्रेक', icon: Minus, onClick: () => getTargetEditor()?.insertPageBreak() },
                 { label: 'टेबल जोड़ें', icon: Table2, onClick: () => getTargetEditor()?.insertTable() },
-                { label: 'टेबल जोड़ें (पेस्ट)', icon: ClipboardPaste, onClick: () => getTargetEditor()?.openPasteTableModal() },
                 { label: 'HTML', icon: Code2, onClick: () => getTargetEditor()?.insertHtmlBlock() },
                 { label: 'कंटेनर', icon: Layers, onClick: () => getTargetEditor()?.insertContainerCard() },
                 {
@@ -1247,13 +1252,14 @@ export default function PostsManager({ onEditorOpenChange }) {
                       }}
                       aria-label={item.label}
                       style={{
+                        gridColumn: '1 / -1',
                         width: '100%',
-                        padding: '8px 8px',
+                        padding: '6px 8px',
                         borderRadius: 8,
                         border: '1px solid var(--border, #cbd5e1)',
                         background: 'var(--input-bg, #ffffff)',
                         color: 'var(--text, #0f172a)',
-                        fontSize: '0.8rem',
+                        fontSize: '0.75rem',
                         fontWeight: 700,
                         cursor: 'pointer',
                       }}
@@ -1275,18 +1281,25 @@ export default function PostsManager({ onEditorOpenChange }) {
                     onClick={item.onClick}
                     style={{
                       width: '100%',
+                      display: 'inline-flex',
+                      alignItems: 'center',
                       justifyContent: 'flex-start',
-                      padding: '8px 10px',
-                      fontSize: '0.82rem',
+                      textAlign: 'left',
+                      padding: '6px 6px',
+                      fontSize: '0.71rem',
                       fontWeight: 600,
-                      gap: 8,
+                      lineHeight: 1.2,
+                      gap: 5,
+                      whiteSpace: 'normal',
+                      wordBreak: 'break-word',
                     }}
                   >
-                    <IconComp size={15} />
+                    <IconComp size={13} style={{ flexShrink: 0 }} />
                     <span>{item.label}</span>
                   </button>
                 )
               })}
+              </div>
               <div
                 style={{
                   fontSize: '0.7rem',

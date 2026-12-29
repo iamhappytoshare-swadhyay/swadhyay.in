@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { adminConfirm } from './adminDialog.jsx'
 import {
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
   Check,
+  Clock,
   Copy,
   Edit3,
   ExternalLink,
@@ -10,12 +13,14 @@ import {
   FileText,
   Folder,
   Grid,
+  HardDrive,
   Image as ImageIcon,
   List,
   RefreshCw,
   Replace,
   Search,
   Trash2,
+  Type,
   UploadCloud,
   X,
 } from 'lucide-react'
@@ -32,6 +37,22 @@ import {
   uploadMediaFile,
 } from '../services/mediaService.js'
 import { formatDateTime } from '../utils/slugify.js'
+
+const naturalCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
+function getFileDisplayName(item) {
+  const rawName = String(item?.name || '')
+  return rawName.includes('/') ? rawName.split('/').pop() || rawName : rawName
+}
+
+function getTimestampMs(val) {
+  if (!val) return 0
+  if (typeof val.toMillis === 'function') return val.toMillis()
+  if (typeof val.seconds === 'number') return val.seconds * 1000
+  if (val instanceof Date) return val.getTime()
+  const parsed = Date.parse(val)
+  return Number.isNaN(parsed) ? 0 : parsed
+}
 
 function FileTypeIcon({ kind }) {
   if (kind === 'image') return <ImageIcon size={22} />
@@ -113,6 +134,7 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
   const [folderFilter, setFolderFilter] = useState('all')
   const [uploadFolder, setUploadFolder] = useState('general')
   const [viewMode, setViewMode] = useState('folders')
+  const [sortBy, setSortBy] = useState('name-asc')
   const [openFolders, setOpenFolders] = useState({})
   const [dragActive, setDragActive] = useState(false)
   const [uploads, setUploads] = useState([])
@@ -200,6 +222,7 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
           const uploadedMeta = await uploadMediaFile({
             file,
             folder: qItem.targetFolder,
+            folderLabel: qItem.targetFolder,
             idToken,
             user,
             onProgress: (percent) => {
@@ -287,6 +310,43 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
     }
   }
 
+  async function handleCopyName(item) {
+    const rawDisplay = getFileDisplayName(item)
+    const fileName = rawDisplay
+      .replace(/\.[^.]+$/, '')
+      .replace(/^[^\p{L}\p{N}]+/u, '')
+      .trim() || rawDisplay
+    try {
+      await navigator.clipboard.writeText(fileName)
+      setCopiedId(`name:${item.id}`)
+      window.setTimeout(() => setCopiedId(''), 1800)
+    } catch {
+      setStatusMessage(fileName)
+    }
+  }
+
+  const folderLabels = useMemo(() => {
+    const map = {}
+    for (const f of files) {
+      const key = f.folder || 'general'
+      if (map[key]) continue
+      if (f.folderLabel) {
+        map[key] = f.folderLabel
+        continue
+      }
+      const rawName = String(f.name || '')
+      if (rawName.includes('/')) {
+        const parts = rawName.split('/').filter(Boolean)
+        if (parts.length > 1) {
+          map[key] = parts.slice(0, -1).join('/')
+        }
+      }
+    }
+    return map
+  }, [files])
+
+  const getFolderDisplayName = (folderKey) => folderLabels[folderKey] || folderKey
+
   const folders = useMemo(() => {
     const set = new Set(MEDIA_FOLDERS)
     for (const f of files) {
@@ -297,17 +357,30 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
 
   const filteredFiles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    return files.filter((item) => {
+    const list = files.filter((item) => {
       const kind = item.kind || getMediaKind(item.mimeType, item.name)
       if (typeFilter !== 'all' && kind !== typeFilter) return false
       if (folderFilter !== 'all' && (item.folder || 'general') !== folderFilter) return false
       if (q) {
-        const hay = `${item.name || ''} ${item.objectKey || ''} ${item.folder || ''}`.toLowerCase()
+        const folderKey = item.folder || 'general'
+        const hay = `${item.name || ''} ${item.objectKey || ''} ${folderKey} ${folderLabels[folderKey] || ''}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
     })
-  }, [files, typeFilter, folderFilter, searchQuery])
+    return [...list].sort((a, b) => {
+      if (sortBy === 'name-desc') {
+        return naturalCollator.compare(getFileDisplayName(b), getFileDisplayName(a))
+      }
+      if (sortBy === 'date-desc') {
+        return getTimestampMs(b.createdAt) - getTimestampMs(a.createdAt)
+      }
+      if (sortBy === 'size-desc') {
+        return (b.size || 0) - (a.size || 0)
+      }
+      return naturalCollator.compare(getFileDisplayName(a), getFileDisplayName(b))
+    })
+  }, [files, typeFilter, folderFilter, searchQuery, sortBy, folderLabels])
 
   return (
     <>
@@ -510,7 +583,7 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
               <option value="all">All Folders</option>
               {folders.map((folder) => (
                 <option key={folder} value={folder}>
-                  Folder: {folder}
+                  Folder: {getFolderDisplayName(folder)}
                 </option>
               ))}
             </select>
@@ -524,6 +597,41 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
                 onChange={(event) => setSearchQuery(event.target.value)}
               />
             </label>
+
+            <div className="rte-mode-tabs" role="group" aria-label="Sort files">
+              <button
+                type="button"
+                className={sortBy === 'name-asc' ? 'rte-mode-btn is-active' : 'rte-mode-btn'}
+                onClick={() => setSortBy('name-asc')}
+                title="नंबर/नाम के बढ़ते क्रम में (1→9, A→Z)"
+              >
+                <ArrowUpNarrowWide size={14} />
+              </button>
+              <button
+                type="button"
+                className={sortBy === 'name-desc' ? 'rte-mode-btn is-active' : 'rte-mode-btn'}
+                onClick={() => setSortBy('name-desc')}
+                title="नंबर/नाम के घटते क्रम में (9→1, Z→A)"
+              >
+                <ArrowDownWideNarrow size={14} />
+              </button>
+              <button
+                type="button"
+                className={sortBy === 'date-desc' ? 'rte-mode-btn is-active' : 'rte-mode-btn'}
+                onClick={() => setSortBy('date-desc')}
+                title="नवीनतम पहले (Newest first)"
+              >
+                <Clock size={14} />
+              </button>
+              <button
+                type="button"
+                className={sortBy === 'size-desc' ? 'rte-mode-btn is-active' : 'rte-mode-btn'}
+                onClick={() => setSortBy('size-desc')}
+                title="बड़ी फ़ाइल पहले (Largest first)"
+              >
+                <HardDrive size={14} />
+              </button>
+            </div>
 
             <div className="rte-mode-tabs">
               <button
@@ -570,13 +678,14 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
             })
             const folderEntries = Array.from(grouped.entries()).sort((a, b) => a[0].localeCompare(b[0]))
             return (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="media-folders-grid">
                 {folderEntries.map(([fName, itemsInFolder]) => {
                   const isOpen = openFolders[fName] !== undefined ? openFolders[fName] : folderEntries.length === 1
                   return (
                     <div
                       key={fName}
                       style={{
+                        gridColumn: isOpen ? '1 / -1' : undefined,
                         border: '1px solid var(--border, #cbd5e1)',
                         borderRadius: 10,
                         overflow: 'hidden',
@@ -592,21 +701,38 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
                           alignItems: 'center',
                           justifyContent: 'space-between',
                           gap: 8,
-                          padding: '10px 14px',
+                          padding: '10px 12px',
                           background: 'transparent',
                           border: 'none',
                           color: 'inherit',
                           cursor: 'pointer',
                           textAlign: 'left',
                           fontWeight: 700,
-                          fontSize: '0.88rem',
+                          fontSize: '0.86rem',
                         }}
                       >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                          <Folder size={16} />
-                          <span>{fName}</span>
+                        <span
+                          title={getFolderDisplayName(fName)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 7,
+                            minWidth: 0,
+                            flex: 1,
+                          }}
+                        >
+                          <Folder size={16} style={{ flexShrink: 0 }} />
+                          <span
+                            style={{
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {getFolderDisplayName(fName)}
+                          </span>
                         </span>
-                        <span style={{ fontSize: '0.78rem', opacity: 0.75 }}>
+                        <span style={{ fontSize: '0.76rem', opacity: 0.75, flexShrink: 0, whiteSpace: 'nowrap' }}>
                           {itemsInFolder.length} फ़ाइलें {isOpen ? '▾' : '▸'}
                         </span>
                       </button>
@@ -614,24 +740,21 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
                         <div className="media-grid" style={{ padding: '0 12px 12px' }}>
                           {itemsInFolder.map((item) => {
                             const kind = item.kind || getMediaKind(item.mimeType, item.name)
+                            const rawName = String(item.name || '')
+                            const displayName = rawName.includes('/') ? rawName.split('/').pop() || rawName : rawName
                             return (
                               <article key={item.id} className="media-card">
-                                <div className="media-thumb-box">
-                                  {kind === 'image' ? (
-                                    <img src={item.url} alt={item.name} loading="lazy" />
-                                  ) : (
-                                    <div className="media-file-placeholder">
-                                      <FileTypeIcon kind={kind} />
-                                      <span>{kind.toUpperCase()}</span>
-                                    </div>
-                                  )}
-                                </div>
+                                {kind === 'image' ? (
+                                  <div className="media-thumb-box">
+                                    <img src={item.url} alt={displayName} loading="lazy" />
+                                  </div>
+                                ) : null}
                                 <div className="media-card-body">
-                                  <strong className="media-card-title" title={item.name}>
-                                    {item.name}
+                                  <strong className="media-card-title" title={rawName}>
+                                    {displayName}
                                   </strong>
                                   <div className="cms-subtext">
-                                    {formatBytes(item.size)} · {formatDateTime(item.createdAt)}
+                                    {formatBytes(item.size)}
                                   </div>
                                 </div>
                                 <div className="media-card-actions">
@@ -659,6 +782,14 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
                                     title="Copy URL"
                                   >
                                     {copiedId === item.id ? <Check size={14} /> : <Copy size={14} />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="admin-icon-btn"
+                                    onClick={() => handleCopyName(item)}
+                                    title="Copy File Name (फ़ाइल नाम कॉपी करें)"
+                                  >
+                                    {copiedId === `name:${item.id}` ? <Check size={14} /> : <Type size={14} />}
                                   </button>
                                   <button
                                     type="button"
@@ -707,27 +838,22 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
           <div className="media-grid">
             {filteredFiles.map((item) => {
               const kind = item.kind || getMediaKind(item.mimeType, item.name)
+              const displayName = getFileDisplayName(item)
               return (
                 <article key={item.id} className="media-card">
-                  <div className="media-thumb-box">
-                    {kind === 'image' ? (
-                      <img src={item.url} alt={item.name} loading="lazy" />
-                    ) : (
-                      <div className="media-file-placeholder">
-                        <FileTypeIcon kind={kind} />
-                        <span>{kind.toUpperCase()}</span>
-                      </div>
-                    )}
-                  </div>
+                  {kind === 'image' ? (
+                    <div className="media-thumb-box">
+                      <img src={item.url} alt={displayName} loading="lazy" />
+                    </div>
+                  ) : null}
                   <div className="media-card-body">
                     <strong className="media-card-title" title={item.name}>
-                      {item.name}
+                      {displayName}
                     </strong>
                     <div className="cms-subtext">
-                      <Folder size={12} style={{ verticalAlign: 'middle' }} /> {item.folder || 'general'} ·{' '}
-                      {formatBytes(item.size)}
+                      <Folder size={12} style={{ verticalAlign: 'middle' }} />{' '}
+                      {getFolderDisplayName(item.folder || 'general')} · {formatBytes(item.size)}
                     </div>
-                    <div className="cms-subtext">{formatDateTime(item.createdAt)}</div>
                   </div>
                   <div className="media-card-actions">
                     {onSelectMedia ? (
@@ -754,6 +880,14 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
                       title="Copy URL"
                     >
                       {copiedId === item.id ? <Check size={14} /> : <Copy size={14} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="admin-icon-btn"
+                      onClick={() => handleCopyName(item)}
+                      title="Copy File Name (फ़ाइल नाम कॉपी करें)"
+                    >
+                      {copiedId === `name:${item.id}` ? <Check size={14} /> : <Type size={14} />}
                     </button>
                     <button
                       type="button"
@@ -839,6 +973,14 @@ export default function MediaLibrary({ onSelectMedia, compact = false }) {
                           title="Copy URL"
                         >
                           {copiedId === item.id ? <Check size={14} /> : <Copy size={14} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="admin-icon-btn"
+                          onClick={() => handleCopyName(item)}
+                          title="Copy File Name (फ़ाइल नाम कॉपी करें)"
+                        >
+                          {copiedId === `name:${item.id}` ? <Check size={14} /> : <Type size={14} />}
                         </button>
                         <button
                           type="button"

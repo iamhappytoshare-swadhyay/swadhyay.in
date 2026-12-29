@@ -46,12 +46,32 @@ import { getGlobalSeoSettings } from './services/seoService.js'
 import { getWebsiteSettings } from './services/settingsService.js'
 import { navigateToPath, normalizeRoutePath, pathForCategory, readAdminSection, readDynamicSlug, readHash } from './routes.js'
 import Icon from './components/Icon.jsx'
+import { idbGet, idbSet } from './utils/idbCache.js'
 
-const AdminApp = lazy(() => import('./admin/AdminApp.jsx'))
+function lazyWithRetry(importer, retries = 2, delayMs = 600) {
+  return lazy(async () => {
+    let lastError
+    for (let attempt = 0; attempt <= retries; attempt += 1) {
+      try {
+        return await importer()
+      } catch (err) {
+        lastError = err
+        if (attempt < retries) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs * (attempt + 1)))
+        }
+      }
+    }
+    throw lastError
+  })
+}
+
+const AdminApp = lazyWithRetry(() => import('./admin/AdminApp.jsx'))
 
 function safeSetCachedList(key, list = []) {
+  const safeList = Array.isArray(list) ? list : []
+  void idbSet(key, safeList)
   try {
-    const slim = (Array.isArray(list) ? list : []).map((item) => {
+    const slim = safeList.map((item) => {
       if (!item || typeof item !== 'object') return item
       const { questions: _q, content: _c, ...rest } = item
       return rest
@@ -213,6 +233,7 @@ export default function App() {
   // Live Firestore public hydration state
   const [publishedPosts, setPublishedPosts] = useState(() => readCachedList('swadhyay_cached_posts'))
   const [publishedPages, setPublishedPages] = useState(() => readCachedList('swadhyay_cached_pages'))
+  const [pagesLoaded, setPagesLoaded] = useState(() => readCachedList('swadhyay_cached_pages').length > 0)
   const [dynamicCategories, setDynamicCategories] = useState(() => readCachedList('swadhyay_cached_cats'))
   const [publishedNcert, setPublishedNcert] = useState([])
   const [publishedPyq, setPublishedPyq] = useState(() => readCachedList('swadhyay_cached_pyq'))
@@ -238,9 +259,9 @@ export default function App() {
     try {
       const cached = localStorage.getItem('swadhyay_cached_menus')
       const parsed = cached ? JSON.parse(cached) : []
-      return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_MENU_ITEMS
+      return Array.isArray(parsed) && parsed.length > 0 ? parsed : []
     } catch {
-      return DEFAULT_MENU_ITEMS
+      return []
     }
   })
   const [siteSettings, setSiteSettings] = useState(() => {
@@ -311,6 +332,7 @@ export default function App() {
   const updateCachedPages = useCallback((list) => {
     if (Array.isArray(list)) {
       setPublishedPages(list)
+      setPagesLoaded(true)
       safeSetCachedList('swadhyay_cached_pages', list)
     }
   }, [])
@@ -388,52 +410,119 @@ export default function App() {
       } catch {}
     } finally {
       setContentLoading(false)
+      setPagesLoaded(true)
     }
   }, [updateCachedPosts, updateCachedPages, updateCachedMenus, updateCachedQuizzes])
 
   useEffect(() => {
     let active = true
-    const safetyTimer = setTimeout(() => {
-      if (active) setContentLoading(false)
-    }, 4500)
-    Promise.allSettled([
-      listPublishedPosts(),
-      listPublishedPages(),
-      listCategories(),
-      listPublishedNcertItems(),
-      listPublishedPyqItems(),
-      listPublishedNotes(),
-      listPublishedQuizzes('quizzes', 'quiz'),
-      listPublishedQuizzes('quizzes', 'practice'),
-      listPublishedQuizzes('quizzes', 'ncert'),
-      listMenuItems(),
-    ]).then(([postsRes, pagesRes, catsRes, ncertRes, pyqRes, notesRes, quizRes, practiceRes, ncertQuizRes, menuRes]) => {
+    Promise.all([
+      idbGet('swadhyay_cached_pages'),
+      idbGet('swadhyay_cached_posts'),
+      idbGet('swadhyay_cached_quizzes'),
+      idbGet('swadhyay_cached_menus'),
+    ]).then(([idbPages, idbPosts, idbQuizzes, idbMenus]) => {
       if (!active) return
-      if (postsRes.status === 'fulfilled') updateCachedPosts(postsRes.value)
-      if (pagesRes.status === 'fulfilled') updateCachedPages(pagesRes.value)
-      if (catsRes.status === 'fulfilled') {
-        setDynamicCategories(catsRes.value)
-        try { localStorage.setItem('swadhyay_cached_cats', JSON.stringify(catsRes.value || [])) } catch {}
+      if (Array.isArray(idbPages) && idbPages.length > 0) {
+        setPublishedPages((prev) => (prev && prev.length > 0 ? prev : idbPages))
+        setPagesLoaded(true)
+        setContentLoading(false)
       }
-      if (ncertRes.status === 'fulfilled') setPublishedNcert(ncertRes.value)
-      if (pyqRes.status === 'fulfilled') {
-        setPublishedPyq(pyqRes.value)
-        try { localStorage.setItem('swadhyay_cached_pyq', JSON.stringify(pyqRes.value || [])) } catch {}
+      if (Array.isArray(idbPosts) && idbPosts.length > 0) {
+        setPublishedPosts((prev) => (prev && prev.length > 0 ? prev : idbPosts))
+        setContentLoading(false)
       }
-      if (notesRes.status === 'fulfilled') {
-        setPublishedNotes(notesRes.value)
-        try { localStorage.setItem('swadhyay_cached_notes', JSON.stringify(notesRes.value || [])) } catch {}
+      if (Array.isArray(idbQuizzes) && idbQuizzes.length > 0) {
+        setPublishedQuizzes((prev) => (prev && prev.length > 0 ? prev : idbQuizzes))
       }
-      if (quizRes.status === 'fulfilled') updateCachedQuizzes(quizRes.value)
-      if (practiceRes.status === 'fulfilled') {
-        setPublishedPracticeSets(practiceRes.value)
-        safeSetCachedList('swadhyay_cached_practice_sets', practiceRes.value || [])
+      if (Array.isArray(idbMenus) && idbMenus.length > 0) {
+        setMenuItems((prev) => (prev && prev.length > 0 ? prev : idbMenus))
       }
-      if (ncertQuizRes.status === 'fulfilled') {
-        setPublishedNcertQuizzes(ncertQuizRes.value)
-        safeSetCachedList('swadhyay_cached_ncert_quizzes', ncertQuizRes.value || [])
+    })
+    const safetyTimer = setTimeout(() => {
+      if (active) {
+        setContentLoading(false)
+        setPagesLoaded(true)
       }
-      if (menuRes.status === 'fulfilled') updateCachedMenus(menuRes.value)
+    }, 12000)
+
+    const pMenus = listMenuItems()
+      .then((list) => {
+        if (active) updateCachedMenus(list)
+      })
+      .catch(() => {})
+
+    const pPosts = listPublishedPosts()
+      .then((list) => {
+        if (!active) return
+        updateCachedPosts(list)
+        if (Array.isArray(list) && list.length > 0) setContentLoading(false)
+      })
+      .catch(() => {})
+
+    const pPages = listPublishedPages()
+      .then((list) => {
+        if (active) updateCachedPages(list)
+      })
+      .catch(() => {})
+
+    const pCats = listCategories()
+      .then((list) => {
+        if (!active) return
+        setDynamicCategories(list)
+        try { localStorage.setItem('swadhyay_cached_cats', JSON.stringify(list || [])) } catch {}
+      })
+      .catch(() => {})
+
+    const pNcert = listPublishedNcertItems()
+      .then((list) => {
+        if (active) setPublishedNcert(list)
+      })
+      .catch(() => {})
+
+    const pPyq = listPublishedPyqItems()
+      .then((list) => {
+        if (!active) return
+        setPublishedPyq(list)
+        try { localStorage.setItem('swadhyay_cached_pyq', JSON.stringify(list || [])) } catch {}
+      })
+      .catch(() => {})
+
+    const pNotes = listPublishedNotes()
+      .then((list) => {
+        if (!active) return
+        setPublishedNotes(list)
+        try { localStorage.setItem('swadhyay_cached_notes', JSON.stringify(list || [])) } catch {}
+        if (Array.isArray(list) && list.length > 0) setContentLoading(false)
+      })
+      .catch(() => {})
+
+    const pQuiz = listPublishedQuizzes('quizzes', 'quiz')
+      .then((list) => {
+        if (!active) return
+        updateCachedQuizzes(list)
+        if (Array.isArray(list) && list.length > 0) setContentLoading(false)
+      })
+      .catch(() => {})
+
+    const pPractice = listPublishedQuizzes('quizzes', 'practice')
+      .then((list) => {
+        if (!active) return
+        setPublishedPracticeSets(list)
+        safeSetCachedList('swadhyay_cached_practice_sets', list || [])
+      })
+      .catch(() => {})
+
+    const pNcertQuiz = listPublishedQuizzes('quizzes', 'ncert')
+      .then((list) => {
+        if (!active) return
+        setPublishedNcertQuizzes(list)
+        safeSetCachedList('swadhyay_cached_ncert_quizzes', list || [])
+      })
+      .catch(() => {})
+
+    Promise.allSettled([pPosts, pPages, pCats, pNcert, pPyq, pNotes, pQuiz, pPractice, pNcertQuiz, pMenus]).then(() => {
+      if (!active) return
       try {
         localStorage.setItem('swadhyay_public_sync_ts', String(Date.now()))
       } catch {}
@@ -1317,6 +1406,7 @@ export default function App() {
           publishedNcertQuizzes={publishedNcertQuizzes}
           siteSettings={siteSettings}
           contentLoading={contentLoading}
+          pagesLoaded={pagesLoaded}
           query={query}
           onOpen={openItem}
           onOpenPath={navigate}

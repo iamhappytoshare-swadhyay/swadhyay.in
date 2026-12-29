@@ -504,5 +504,8 @@ export function useArticleReader({ title = '', html = '', contentKey = '', ttsEn
     handleDoubleClick,
     headerActions,
     floatingBar: ttsEnabled ? floatingBar : null,
+    isSpeaking,
+    handleToggleSpeech,
+    stopSpeech,
   }
 }

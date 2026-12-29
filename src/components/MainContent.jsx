@@ -1410,13 +1410,20 @@ function Home({
       ) : null}
 
       {!hasAnyLiveContent ? (
-        <section className="panel">
-          <p className="empty">
-            {contentLoading
-              ? 'सामग्री लोड हो रही है…'
-              : 'अभी कोई पोस्ट, क्विज़ या नोट्स प्रकाशित नहीं हैं। एडमिन पैनल से नई सामग्री जोड़ें।'}
-          </p>
-        </section>
+        contentLoading ? (
+          <section className="panel" style={{ padding: '20px' }}>
+            <div className="skeleton-line" style={{ width: '42%', height: 20, marginBottom: 14, borderRadius: 6 }} />
+            <div className="skeleton-line" style={{ width: '92%', height: 14, marginBottom: 10, borderRadius: 6 }} />
+            <div className="skeleton-line" style={{ width: '78%', height: 14, marginBottom: 10, borderRadius: 6 }} />
+            <div className="skeleton-line" style={{ width: '64%', height: 14, borderRadius: 6 }} />
+          </section>
+        ) : (
+          <section className="panel">
+            <p className="empty">
+              अभी कोई पोस्ट, क्विज़ या नोट्स प्रकाशित नहीं हैं। एडमिन पैनल से नई सामग्री जोड़ें।
+            </p>
+          </section>
+        )
       ) : null}
     </>
   )
@@ -2481,6 +2488,7 @@ function PageDetailView({
   slug,
   publishedPages = [],
   contentLoading = false,
+  pagesLoaded = true,
   onHome,
   onOpenPath,
   showQuizOneLiner = true,
@@ -2586,7 +2594,7 @@ function PageDetailView({
 
 
   if (!page) {
-    if (contentLoading) {
+    if (contentLoading || !pagesLoaded) {
       return (
         <article className="panel article-panel" style={{ padding: '48px 24px', textAlign: 'center' }}>
           <div className="skeleton-line" style={{ width: '40%', height: 26, margin: '0 auto 16px', borderRadius: 4 }} />
@@ -2611,42 +2619,35 @@ function PageDetailView({
 
   const hasPageHtml = Boolean(page.content && page.content.replace(/<[^>]+>/g, '').trim())
   const hasPageMenus = Array.isArray(page.pageMenus) && page.pageMenus.length > 0
+  const isMainContentEnabled = page.showMainContent !== false
 
-  return (
-    <>
-      <PageMenuBar
-        page={page}
-        lang={t?.locale === 'hi' || t?.lang === 'hi' || t?.nav?.home === 'होम' ? 'hi' : 'en'}
-        onOpenPath={onOpenPath}
-      />
-      {page.interactiveCard?.enabled && !hasPageMenus ? (
-        <InteractiveInfoCard card={page.interactiveCard} />
-      ) : null}
-      {!hasPageMenus && (hasPageHtml || !page.interactiveCard?.enabled) ? (
-        <article
-          className={`panel article-panel article-${pageReader.viewMode}-view`}
-          ref={pageReader.articleRef}
-          onDoubleClick={pageReader.handleDoubleClick}
-          style={{
-            paddingTop: 10,
-            position: 'relative',
-            overflow: 'hidden',
-            ...(pageReader.viewMode === 'mobile'
-              ? { '--post-mobile-zoom': pageReader.mobileZoomScale }
-              : {}),
-          }}
-        >
-          {translatingEn ? <div className="sw-tr-progress-line" aria-hidden="true" /> : null}
-          {!page.interactiveCard?.enabled ? (
-            <header className="article-head" style={{ marginTop: 0 }}>
-              <div className="article-head-top-row">
-                <h1 style={{ margin: '0 0 8px', fontSize: 'clamp(1.3rem, 2.3vw, 1.85rem)', flex: 1, minWidth: 0 }}>
-                  {displayPageTitle}
-                </h1>
-                {pageReader.headerActions}
-              </div>
-            </header>
-          ) : null}
+  const mainPageArticleNode =
+    isMainContentEnabled && (hasPageHtml || (!hasPageMenus && !page.interactiveCard?.enabled)) ? (
+      <article
+        className={`panel article-panel article-${pageReader.viewMode}-view`}
+        ref={pageReader.articleRef}
+        onDoubleClick={pageReader.handleDoubleClick}
+        style={{
+          paddingTop: 10,
+          position: 'relative',
+          overflow: 'hidden',
+          marginBottom: hasPageMenus ? 6 : undefined,
+          ...(pageReader.viewMode === 'mobile'
+            ? { '--post-mobile-zoom': pageReader.mobileZoomScale }
+            : {}),
+        }}
+      >
+        {translatingEn ? <div className="sw-tr-progress-line" aria-hidden="true" /> : null}
+        {!page.interactiveCard?.enabled && !hasPageMenus ? (
+          <header className="article-head" style={{ marginTop: 0 }}>
+            <div className="article-head-top-row">
+              <h1 style={{ margin: '0 0 8px', fontSize: 'clamp(1.3rem, 2.3vw, 1.85rem)', flex: 1, minWidth: 0 }}>
+                {displayPageTitle}
+              </h1>
+              {pageReader.headerActions}
+            </div>
+          </header>
+        ) : null}
           {hasPageHtml ? (
             <>
               <TocJumpPills headings={renderedParsed.headings} />
@@ -2724,7 +2725,20 @@ function PageDetailView({
           ) : null}
           {pageReader.floatingBar}
         </article>
+      ) : null
+
+  return (
+    <>
+      <PageMenuBar
+        page={page}
+        lang={t?.locale === 'hi' || t?.lang === 'hi' || t?.nav?.home === 'होम' ? 'hi' : 'en'}
+        onOpenPath={onOpenPath}
+        mainPageContentNode={hasPageMenus ? mainPageArticleNode : null}
+      />
+      {page.interactiveCard?.enabled && !hasPageMenus ? (
+        <InteractiveInfoCard card={page.interactiveCard} />
       ) : null}
+      {!hasPageMenus ? mainPageArticleNode : null}
       {page.allowComments === 'allow' ? (
         <PostCommentsSection
           post={{ id: `page_${page.id}`, title: page.title, slug: page.slug }}
@@ -4314,6 +4328,7 @@ function renderBody({
   publishedNcertQuizzes = [],
   siteSettings = null,
   contentLoading = false,
+  pagesLoaded = true,
   query,
   user,
   profile,
@@ -4380,6 +4395,7 @@ function renderBody({
         slug={routeSlug}
         publishedPages={publishedPages}
         contentLoading={contentLoading}
+        pagesLoaded={pagesLoaded}
         onHome={onHome}
         onOpenPath={onOpenPath}
         user={user}
@@ -4402,7 +4418,7 @@ function renderBody({
     )
   }
   if (view === 'notfound') {
-    if (contentLoading) {
+    if (contentLoading || !pagesLoaded) {
       return (
         <article className="panel article-panel" style={{ padding: '48px 24px', textAlign: 'center' }}>
           <div className="skeleton-line" style={{ width: '50%', height: 26, margin: '0 auto 16px', borderRadius: 4 }} />
@@ -4434,6 +4450,7 @@ function renderBody({
           slug={fallbackPage.slug}
           publishedPages={publishedPages}
           contentLoading={contentLoading}
+          pagesLoaded={pagesLoaded}
           onHome={onHome}
           onOpenPath={onOpenPath}
           user={user}

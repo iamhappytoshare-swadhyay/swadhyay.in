@@ -87,7 +87,7 @@ function sendFormDataWithProgress({ method, url, formData, idToken, onProgress }
   })
 }
 
-export async function uploadMediaFile({ file, folder = 'general', idToken, user, onProgress }) {
+export async function uploadMediaFile({ file, folder = 'general', folderLabel = '', idToken, user, onProgress }) {
   const firestore = ensureDb()
   if (!idToken) throw new Error('Missing Firebase auth token. Please sign in again.')
 
@@ -108,6 +108,7 @@ export async function uploadMediaFile({ file, folder = 'general', idToken, user,
     objectKey: uploaded.key,
     url: uploaded.url,
     folder: uploaded.folder || folder,
+    ...(folderLabel && folderLabel !== (uploaded.folder || folder) ? { folderLabel } : {}),
     size: uploaded.size ?? file.size,
     mimeType: uploaded.mimeType || file.type || 'application/octet-stream',
     kind: getMediaKind(uploaded.mimeType || file.type, uploaded.name || file.name),

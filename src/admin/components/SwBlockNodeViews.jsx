@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NodeViewContent, NodeViewWrapper } from '@tiptap/react'
-import { Check, Code2, GripVertical, Pencil, Trash2, X } from 'lucide-react'
+import { BookOpen, Calendar, Check, Code2, Download, ExternalLink, FileText, GripVertical, Link2, Pencil, Sparkles, Trash2, X } from 'lucide-react'
 import {
   SW_EFFECT_DEFS,
   ensureCountdownTicker,
@@ -48,9 +48,11 @@ function getThemeMeta(val) {
 export function SwActionButtonView({ node, updateAttributes, deleteNode }) {
   const {
     label = 'बटन',
+    description = '',
     url = '#',
     tone = 'primary',
     size = 'md',
+    icon = 'none',
     shimmer = false,
     blinkDot = false,
     liveBadge = false,
@@ -66,6 +68,19 @@ export function SwActionButtonView({ node, updateAttributes, deleteNode }) {
     return () => window.removeEventListener('sw-editor-flush-blocks', onFlush)
   }, [])
 
+  const renderBtnIcon = (iconKey) => {
+    if (iconKey === 'download') return <Download size={14} style={{ flexShrink: 0 }} />
+    if (iconKey === 'external') return <ExternalLink size={14} style={{ flexShrink: 0 }} />
+    if (iconKey === 'file') return <FileText size={14} style={{ flexShrink: 0 }} />
+    if (iconKey === 'check') return <Check size={14} style={{ flexShrink: 0 }} />
+    if (iconKey === 'book') return <BookOpen size={14} style={{ flexShrink: 0 }} />
+    if (iconKey === 'calendar') return <Calendar size={14} style={{ flexShrink: 0 }} />
+    if (iconKey === 'sparkles') return <Sparkles size={14} style={{ flexShrink: 0 }} />
+    if (iconKey === 'link') return <Link2 size={14} style={{ flexShrink: 0 }} />
+    return null
+  }
+  const iconEl = renderBtnIcon(icon)
+
   if (!editing) {
     return (
       <NodeViewWrapper
@@ -80,11 +95,24 @@ export function SwActionButtonView({ node, updateAttributes, deleteNode }) {
         }}
       >
         <span
-          className={`sw-inline-btn sw-inline-btn--${tone || 'primary'} sw-chip-size-${size || 'md'}${efCls ? ` ${efCls}` : ''}`}
+          className={`sw-inline-btn sw-inline-btn--${tone || 'primary'} sw-chip-size-${size || 'md'}${description ? ' sw-inline-btn--has-desc' : ''}${efCls ? ` ${efCls}` : ''}`}
           style={{ margin: 0, cursor: 'default' }}
           title={url || '#'}
         >
-          <SwEffectInner label={label || 'बटन'} effects={ef} />
+          {description ? (
+            <span className="sw-inline-btn-inner">
+              <span className="sw-inline-btn-title">
+                {iconEl}
+                <SwEffectInner label={label || 'बटन'} effects={ef} />
+              </span>
+              <span className="sw-inline-btn-desc">{description}</span>
+            </span>
+          ) : (
+            <>
+              {iconEl}
+              <SwEffectInner label={label || 'बटन'} effects={ef} />
+            </>
+          )}
         </span>
         <button
           type="button"
@@ -156,6 +184,21 @@ export function SwActionButtonView({ node, updateAttributes, deleteNode }) {
       />
       <input
         type="text"
+        value={description}
+        onChange={(e) => updateAttributes({ description: e.target.value })}
+        placeholder="डिस्क्रिप्शन (वैकल्पिक)"
+        style={{
+          flex: '1 1 150px',
+          padding: '4px 8px',
+          borderRadius: 6,
+          border: '1px solid var(--border, #cbd5e1)',
+          background: 'var(--input-bg, #ffffff)',
+          color: 'var(--text, #0f172a)',
+          fontSize: '0.8rem',
+        }}
+      />
+      <input
+        type="text"
         value={url}
         onChange={(e) => updateAttributes({ url: e.target.value })}
         placeholder="https://..."
@@ -207,6 +250,30 @@ export function SwActionButtonView({ node, updateAttributes, deleteNode }) {
             {s.label}
           </option>
         ))}
+      </select>
+      <select
+        value={icon || 'none'}
+        onChange={(e) => updateAttributes({ icon: e.target.value })}
+        aria-label="बटन आइकन"
+        title="बटन का आइकन"
+        style={{
+          padding: '4px 6px',
+          borderRadius: 6,
+          border: '1px solid var(--border, #cbd5e1)',
+          background: 'var(--input-bg, #ffffff)',
+          color: 'var(--text, #0f172a)',
+          fontSize: '0.76rem',
+        }}
+      >
+        <option value="download">⬇ डाउनलोड</option>
+        <option value="external">↗ लिंक</option>
+        <option value="file">📄 PDF / फाइल</option>
+        <option value="check">✓ आवेदन / OTR</option>
+        <option value="book">📖 सिलेबस</option>
+        <option value="calendar">📅 तिथि</option>
+        <option value="sparkles">✨ नया / स्टार</option>
+        <option value="link">🔗 URL</option>
+        <option value="none">कोई आइकन नहीं</option>
       </select>
       <button
         type="button"
@@ -434,7 +501,11 @@ export function SwEffectInner({ label, effects }) {
 export function SwEffectCheckboxes({ effects, shimmer = false, blinkDot = false, liveBadge = false, onChange }) {
   const ef = parseEffects(effects || { shimmer, blinkDot, liveBadge })
   return (
-    <div className="sw-ef-bar">
+    <div
+      className="sw-ef-bar"
+      onMouseDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
       {SW_EFFECT_DEFS.map((def) => {
         const active = Boolean(ef[def.key])
         const styleVal = ef[def.styleKey] || def.defaultStyle
@@ -749,8 +820,20 @@ export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
 }
 
 export function SwContainerCardView({ node, updateAttributes, deleteNode }) {
-  const { title = '', theme = 'royal', cols = '1' } = node.attrs || {}
+  const { title = '', subtitle = '', theme = 'royal', cols = '1' } = node.attrs || {}
   const meta = getThemeMeta(theme)
+  const [localTitle, setLocalTitle] = useState(title)
+  const [localSubtitle, setLocalSubtitle] = useState(subtitle)
+  const titleFocusedRef = useRef(false)
+  const subtitleFocusedRef = useRef(false)
+
+  useEffect(() => {
+    if (!titleFocusedRef.current) setLocalTitle(title)
+  }, [title])
+
+  useEffect(() => {
+    if (!subtitleFocusedRef.current) setLocalSubtitle(subtitle)
+  }, [subtitle])
 
   return (
     <NodeViewWrapper
@@ -796,8 +879,19 @@ export function SwContainerCardView({ node, updateAttributes, deleteNode }) {
         {/* Top-Left Title Box */}
         <input
           type="text"
-          value={title}
-          onChange={(e) => updateAttributes({ title: e.target.value })}
+          value={localTitle}
+          onFocus={() => {
+            titleFocusedRef.current = true
+          }}
+          onBlur={() => {
+            titleFocusedRef.current = false
+            if (localTitle !== title) updateAttributes({ title: localTitle })
+          }}
+          onChange={(e) => {
+            const val = e.target.value
+            setLocalTitle(val)
+            updateAttributes({ title: val })
+          }}
           placeholder="कंटेनर टाइटल..."
           style={{
             flex: '1 1 200px',
@@ -810,6 +904,35 @@ export function SwContainerCardView({ node, updateAttributes, deleteNode }) {
             color: 'var(--text, #0f172a)',
             fontSize: '0.84rem',
             fontWeight: 700,
+          }}
+        />
+        <input
+          type="text"
+          value={localSubtitle}
+          onFocus={() => {
+            subtitleFocusedRef.current = true
+          }}
+          onBlur={() => {
+            subtitleFocusedRef.current = false
+            if (localSubtitle !== subtitle) updateAttributes({ subtitle: localSubtitle })
+          }}
+          onChange={(e) => {
+            const val = e.target.value
+            setLocalSubtitle(val)
+            updateAttributes({ subtitle: val })
+          }}
+          placeholder="सब-टाइटल (वैकल्पिक)..."
+          style={{
+            flex: '1 1 180px',
+            maxWidth: 280,
+            textAlign: 'left',
+            padding: '5px 9px',
+            borderRadius: 7,
+            border: `1px solid ${meta.border}`,
+            background: 'var(--input-bg, #ffffff)',
+            color: 'var(--text, #0f172a)',
+            fontSize: '0.78rem',
+            fontWeight: 500,
           }}
         />
 

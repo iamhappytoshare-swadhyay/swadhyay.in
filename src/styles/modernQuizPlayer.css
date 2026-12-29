@@ -1632,7 +1632,7 @@
     display: none !important;
   }
 
-  .modern-quiz-player {
+  .modern-quiz-player:not(.sw-html-viewer-modal) {
     position: relative !important;
     top: auto !important;
     left: auto !important;
@@ -1648,6 +1648,37 @@
     flex-direction: column !important;
     overflow: visible !important;
     z-index: 999999 !important;
+  }
+
+  body.sw-html-viewer-open > #root {
+    display: none !important;
+  }
+
+  .sw-html-viewer-modal {
+    position: relative !important;
+    inset: auto !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 100vh !important;
+    min-height: 100dvh !important;
+    overflow: visible !important;
+  }
+
+  .sw-html-viewer-modal .sw-html-viewer-body {
+    flex: 1 0 auto !important;
+    overflow: visible !important;
+    padding: 8px 4px 24px 3px !important;
+  }
+
+  .sw-html-viewer-modal .mqp-oneliner-header {
+    position: sticky;
+    top: 0;
+    z-index: 25;
+    transition: transform 0.24s ease;
+  }
+
+  .sw-html-viewer-modal .mqp-oneliner-header.is-scroll-hidden {
+    transform: translateY(-105%);
   }
 
   .modern-quiz-player .mqp-body {

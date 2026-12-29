@@ -13,7 +13,8 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore'
-import { db } from '../firebase.js'
+import { get, ref, set } from 'firebase/database'
+import { db, rtdb } from '../firebase.js'
 import { slugify, toMillis, toShortAsciiSlug } from '../utils/slugify.js'
 import {
   normalizeRtdbList,
@@ -312,9 +313,10 @@ export function normalizeInteractiveCard(raw) {
           const colCount = Math.max(1, headers.length)
           const rows = Array.isArray(t.rows)
             ? t.rows.map((r) => {
-                const arr = Array.isArray(r) ? r.map((c) => String(c ?? '')) : []
+                const rawCells = Array.isArray(r) ? r : Array.isArray(r?.cells) ? r.cells : []
+                const arr = rawCells.map((c) => String(c ?? ''))
                 while (arr.length < colCount) arr.push('')
-                return arr.slice(0, colCount)
+                return { cells: arr.slice(0, colCount) }
               })
             : []
           const colWidths = Array.isArray(t.colWidths)
@@ -573,12 +575,48 @@ export async function bulkDeletePosts(postIds) {
 
 /* ========================= PAGES CRUD ========================= */
 
+function hydratePageDoc(raw) {
+  if (!raw || typeof raw !== 'object') return raw
+  let pageMenus = raw.pageMenus
+  if (typeof raw.pageMenusJson === 'string' && raw.pageMenusJson.trim()) {
+    try {
+      const parsed = JSON.parse(raw.pageMenusJson)
+      if (Array.isArray(parsed)) pageMenus = parsed
+    } catch {}
+  }
+  return {
+    ...raw,
+    pageMenus: Array.isArray(pageMenus) ? pageMenus : [],
+  }
+}
+
+async function hydrateExternalPageMenus(docsList) {
+  if (!rtdb || !Array.isArray(docsList) || docsList.length === 0) return docsList
+  return Promise.all(
+    docsList.map(async (item) => {
+      if (!item || item.pageMenusExternal !== 'rtdb' || (Array.isArray(item.pageMenus) && item.pageMenus.length > 0)) {
+        return item
+      }
+      try {
+        const snap = await get(ref(rtdb, `public_cache/page_menus_${item.id}`))
+        const val = snap.exists() ? snap.val() : null
+        if (val && typeof val.json === 'string' && val.json.trim()) {
+          const parsed = JSON.parse(val.json)
+          if (Array.isArray(parsed)) return { ...item, pageMenus: parsed }
+        }
+      } catch {}
+      return item
+    }),
+  )
+}
+
 export async function listPages() {
   const firestore = ensureDb()
   const snap = await getDocs(collection(firestore, 'pages'))
-  return snap.docs
-    .map((d) => ({ id: d.id, ...d.data() }))
+  const docsList = snap.docs
+    .map((d) => hydratePageDoc({ id: d.id, ...d.data() }))
     .sort((a, b) => toMillis(b.updatedAt || b.createdAt) - toMillis(a.updatedAt || a.createdAt))
+  return hydrateExternalPageMenus(docsList)
 }
 
 function sortPublishedPagesList(list) {
@@ -594,7 +632,10 @@ async function fetchPublishedPagesFromFirestore() {
   try {
     const q = query(collection(db, 'pages'), where('status', '==', 'published'))
     const snap = await getDocs(q)
-    return sortPublishedPagesList(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
+    const docsList = await hydrateExternalPageMenus(
+      snap.docs.map((d) => hydratePageDoc({ id: d.id, ...d.data() })),
+    )
+    return sortPublishedPagesList(docsList)
   } catch {
     return []
   }
@@ -614,7 +655,7 @@ function normalizePagesRtdbPayload(raw) {
       : Array.isArray(raw)
         ? raw
         : []
-  return sortPublishedPagesList(items)
+  return sortPublishedPagesList(items.map((item) => hydratePageDoc(item)))
 }
 
 export async function listPublishedPages() {
@@ -679,17 +720,44 @@ export function normalizePageMenus(raw) {
     .filter(Boolean)
 }
 
+function sanitizeForFirestore(val) {
+  if (val === undefined) return null
+  if (val === null || typeof val !== 'object') return val
+  if (val instanceof Date) return val
+  // Preserve Firestore FieldValue / Timestamp / non-plain objects
+  const proto = Object.getPrototypeOf(val)
+  if (Array.isArray(val)) {
+    return val.map((item) =>
+      Array.isArray(item)
+        ? { cells: sanitizeForFirestore(item) }
+        : sanitizeForFirestore(item),
+    )
+  }
+  if (proto !== Object.prototype && proto !== null) return val
+  const out = {}
+  for (const [k, v] of Object.entries(val)) {
+    if (v !== undefined) out[k] = sanitizeForFirestore(v)
+  }
+  return out
+}
+
 export async function savePage({ id, existingPage, data, user, status = 'draft' }) {
   const firestore = ensureDb()
   const normalizedSlug = slugify(data.slug || data.title, 'page')
-  const payload = {
+  const normalizedMenus = normalizePageMenus(data.pageMenus)
+  const menusJson = JSON.stringify(normalizedMenus)
+  const useExternalRtdb = menusJson.length > 700000 && Boolean(rtdb)
+  const payload = sanitizeForFirestore({
     title: (data.title || '').trim() || 'Untitled Page',
     slug: normalizedSlug,
     content: data.content || '',
     interactiveCard: normalizeInteractiveCard(data.interactiveCard),
-    pageMenus: normalizePageMenus(data.pageMenus),
+    pageMenus: [],
+    pageMenusJson: useExternalRtdb ? '' : menusJson,
+    pageMenusExternal: useExternalRtdb ? 'rtdb' : '',
     defaultPageMenuId: String(data.defaultPageMenuId || '').trim(),
     defaultPageSubmenuId: String(data.defaultPageSubmenuId || '').trim(),
+    showMainContent: data.showMainContent !== false,
     seoTitle: (data.seoTitle || '').trim(),
     metaDescription: (data.metaDescription || '').trim(),
     ogImage: (data.ogImage || '').trim(),
@@ -701,22 +769,35 @@ export async function savePage({ id, existingPage, data, user, status = 'draft' 
     author: user?.displayName || user?.email || existingPage?.author || 'Admin',
     authorUid: existingPage?.authorUid || user?.uid || '',
     updatedAt: serverTimestamp(),
-  }
+  })
   if (status === 'published') {
     payload.publishedAt = existingPage?.publishedAt || serverTimestamp()
   }
 
-  if (id) {
-    await updateDoc(doc(firestore, 'pages', id), payload)
-    void syncPublishedPagesToRtdb()
-    return { id, slug: normalizedSlug }
+  let targetId = id
+  if (targetId) {
+    if (useExternalRtdb) {
+      await set(ref(rtdb, `public_cache/page_menus_${targetId}`), {
+        json: menusJson,
+        updatedAtMs: Date.now(),
+      })
+    }
+    await updateDoc(doc(firestore, 'pages', targetId), payload)
+  } else {
+    const created = await addDoc(collection(firestore, 'pages'), {
+      ...payload,
+      createdAt: serverTimestamp(),
+    })
+    targetId = created.id
+    if (useExternalRtdb) {
+      await set(ref(rtdb, `public_cache/page_menus_${targetId}`), {
+        json: menusJson,
+        updatedAtMs: Date.now(),
+      })
+    }
   }
-  const created = await addDoc(collection(firestore, 'pages'), {
-    ...payload,
-    createdAt: serverTimestamp(),
-  })
   void syncPublishedPagesToRtdb()
-  return { id: created.id, slug: normalizedSlug }
+  return { id: targetId, slug: normalizedSlug }
 }
 
 export async function togglePagePublish(page) {

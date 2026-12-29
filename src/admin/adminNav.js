@@ -23,6 +23,7 @@ export const ADMIN_NAV_GROUPS = [
     label: 'Education',
     items: [
       { id: 'ncert', label: 'NCERT', icon: 'BookOpen', description: 'Manage NCERT quizzes for Geography (11/12) and History (12.1, 12.2, 12.3).' },
+      { id: 'ncert_books', label: 'NCERT Books', icon: 'BookOpen', description: 'Manage NCERT Books quizzes by Class (6–12) and subject.' },
       { id: 'pyq', label: 'PYQ / Previous Year Questions', icon: 'ClipboardList', description: 'Manage previous year papers, answer keys, and solutions.' },
       { id: 'notes', label: 'Notes & Study Materials', icon: 'NotebookPen', description: 'Publish subject notes, thumbnails, and downloadable study packs.' },
       { id: 'quizzes', label: 'Quizzes', icon: 'HelpCircle', description: 'Manage quizzes, question banks, negative marking, and results.' },
