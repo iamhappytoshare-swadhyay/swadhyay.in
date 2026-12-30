@@ -169,8 +169,28 @@ export default function PcBackgroundAnimation({ theme }) {
 
     let moonAngle = 0
     let rafId = 0
+    let lastDrawTs = 0
+    let isScrolling = false
+    let scrollPauseTimer = 0
+    const FRAME_INTERVAL_MS = 33
 
-    const draw = () => {
+    const handleScrollPause = () => {
+      isScrolling = true
+      if (scrollPauseTimer) window.clearTimeout(scrollPauseTimer)
+      scrollPauseTimer = window.setTimeout(() => {
+        isScrolling = false
+      }, 160)
+    }
+    window.addEventListener('scroll', handleScrollPause, { passive: true })
+
+    const draw = (nowTs = 0) => {
+      if (isScrolling || (nowTs && lastDrawTs && nowTs - lastDrawTs < FRAME_INTERVAL_MS)) {
+        if (document.visibilityState === 'visible') {
+          rafId = window.requestAnimationFrame(draw)
+        }
+        return
+      }
+      lastDrawTs = nowTs || performance.now()
       const isDark =
         theme === 'dark' || document.documentElement.getAttribute('data-theme') === 'dark'
       const { scale, cx, cy } = getSolarGeometry(width, height)
@@ -362,6 +382,8 @@ export default function PcBackgroundAnimation({ theme }) {
 
     return () => {
       window.cancelAnimationFrame(rafId)
+      if (scrollPauseTimer) window.clearTimeout(scrollPauseTimer)
+      window.removeEventListener('scroll', handleScrollPause)
       window.removeEventListener('resize', resize)
       document.removeEventListener('visibilitychange', handleVisibility)
     }

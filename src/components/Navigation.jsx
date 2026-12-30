@@ -63,6 +63,7 @@ export default function Navigation({
   view,
   routeSlug = '',
   menuItems = [],
+  menusLoaded = true,
   publishedPages = [],
   publishedPosts = [],
   user = null,
@@ -70,8 +71,10 @@ export default function Navigation({
 }) {
   const [openDropdownId, setOpenDropdownId] = useState('')
   const navRef = useRef(null)
+  const isWaitingForMenus = !menusLoaded && menuItems.length === 0
 
   const headerTree = useMemo(() => {
+    if (isWaitingForMenus) return []
     const sourceItems = menuItems.length > 0 ? menuItems : DEFAULT_MENU_ITEMS
     const enabledHeaderItems = sourceItems.filter((item) => {
       // 1. Explicitly disabled or not in header
@@ -120,7 +123,7 @@ export default function Navigation({
     })
 
     return buildMenuTree(enabledHeaderItems, 'header')
-  }, [menuItems, publishedPages, publishedPosts])
+  }, [isWaitingForMenus, menuItems, publishedPages, publishedPosts])
 
   useEffect(() => {
     function onDocClick(event) {
@@ -205,7 +208,16 @@ export default function Navigation({
       ref={navRef}
       aria-label={t.mainMenu}
     >
-      <ul className="nav-list">
+      {isWaitingForMenus ? (
+        <ul className="nav-list nav-skeleton-list" aria-busy="true" aria-label="मेन्यू लोड हो रहे हैं">
+          {[68, 76, 94, 72, 82, 64, 86, 74].map((width, idx) => (
+            <li key={idx} aria-hidden="true">
+              <span className="nav-skeleton-pill" style={{ width }} />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <ul className="nav-list">
         {headerTree.map((item) => {
           const hasChildren = Array.isArray(item.children) && item.children.length > 0
           const isOpen = openDropdownId === item.id
@@ -242,7 +254,8 @@ export default function Navigation({
             </li>
           )
         })}
-      </ul>
+        </ul>
+      )}
     </nav>
   )
 }

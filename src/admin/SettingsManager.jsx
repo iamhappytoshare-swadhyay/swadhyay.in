@@ -15,9 +15,11 @@ import { useAuth } from '../context/AuthContext.jsx'
 import { R2_MEDIA_URL, ROLE_LABELS, WORKER_API_URL } from '../config/constants.js'
 import {
   DEFAULT_WEBSITE_SETTINGS,
+  forceClearAllUsersCache,
   getWebsiteSettings,
   saveWebsiteSettings,
 } from '../services/settingsService.js'
+import { adminConfirm } from './adminDialog.jsx'
 import IconUploadField from './components/IconUploadField.jsx'
 
 export default function SettingsManager() {
@@ -26,6 +28,7 @@ export default function SettingsManager() {
   const [form, setForm] = useState(DEFAULT_WEBSITE_SETTINGS)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [clearingCache, setClearingCache] = useState(false)
   const [banner, setBanner] = useState(null)
 
   const loadSettings = useCallback(async () => {
@@ -59,6 +62,43 @@ export default function SettingsManager() {
       setBanner({ type: 'error', text: error?.message || 'Failed to save settings.' })
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function handleClearAllUsersCache() {
+    const confirmed = await adminConfirm(
+      'क्या आप सभी यूजर्स का वेबसाइट कैश साफ करना चाहते हैं?\n\n' +
+        '• पब्लिक कैश (Posts, Pages, Quizzes, Menus, Settings, PWA Cache) रिफ्रेश हो जाएगा।\n' +
+        '• जब यूजर वेबसाइट विजिट करेगा, तो उसे एकदम फ्रेश वेबसाइट लोड होकर मिलेगी।\n' +
+        '• यूजर्स का लॉगिन सेशन, स्टूडेंट कोड, बुकमार्क और थीम/भाषा सेटिंग्स बिल्कुल सुरक्षित रहेंगी।',
+      {
+        title: 'Clear Users Cache & Force Fresh Load',
+        confirmLabel: 'Clear Cache & Refresh',
+        cancelLabel: 'Cancel',
+        danger: false,
+      },
+    )
+    if (!confirmed) return
+    setClearingCache(true)
+    setBanner(null)
+    try {
+      const result = await forceClearAllUsersCache({ ...user, role })
+      setForm((p) => ({
+        ...p,
+        forceCacheClearAt: result.clearedAt,
+        forceCacheClearBy: result.clearedBy,
+      }))
+      setBanner({
+        type: 'success',
+        text: 'सभी यूजर्स के लिए वेबसाइट कैश सफलतापूर्वक क्लियर कर दिया गया है। अब अगली विजिट पर लॉगिन सेशन बिना टूटे सभी यूजर्स को फ्रेश वेबसाइट लोड होगी।',
+      })
+    } catch (error) {
+      setBanner({
+        type: 'error',
+        text: error?.message || 'Unable to clear users cache.',
+      })
+    } finally {
+      setClearingCache(false)
     }
   }
 
@@ -539,25 +579,44 @@ export default function SettingsManager() {
         </section>
 
         <section className="admin-card">
-          <h2>Phase 1 Foundation Active</h2>
-          <ul className="admin-info-list">
+          <h2>Global Cache &amp; Fresh Load</h2>
+          <p className="cms-subtext" style={{ marginBottom: 12 }}>
+            बड़े अपडेट या बदलाव के बाद सभी यूजर्स के ब्राउज़र से पुराना वेबसाइट कैश हटाकर फ्रेश वेबसाइट लोड कराएं (लॉगिन सेशन, बुकमार्क और पसंद सुरक्षित रहेंगे)।
+          </p>
+          <ul className="admin-info-list" style={{ marginBottom: 14 }}>
             <li className="admin-info-row">
-              <span>Auth &amp; RBAC Context</span>
-              <strong>Active</strong>
+              <span>Last Cache Clear</span>
+              <strong>
+                {form.forceCacheClearAt
+                  ? new Date(Number(form.forceCacheClearAt)).toLocaleString('en-IN', {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                    })
+                  : 'Never triggered'}
+              </strong>
             </li>
             <li className="admin-info-row">
-              <span>Protected Route (#/admin)</span>
-              <strong>Active</strong>
+              <span>Triggered By</span>
+              <code>{form.forceCacheClearBy || '—'}</code>
             </li>
             <li className="admin-info-row">
-              <span>19-Module Blogger Shell</span>
-              <strong>Active</strong>
-            </li>
-            <li className="admin-info-row">
-              <span>Next: Phase 2 (Post &amp; Page Editor)</span>
-              <strong>Ready</strong>
+              <span>Login &amp; User Data</span>
+              <strong>Preserved (Auth, Bookmarks, Theme)</strong>
             </li>
           </ul>
+          <button
+            type="button"
+            className="admin-btn-primary"
+            onClick={handleClearAllUsersCache}
+            disabled={clearingCache || loading}
+          >
+            <RefreshCw size={15} className={clearingCache ? 'spin-icon' : ''} style={{ marginRight: 6, verticalAlign: '-2px' }} />
+            <span>
+              {clearingCache
+                ? 'Clearing Cache & Syncing…'
+                : 'Clear Users Cache & Force Fresh Load'}
+            </span>
+          </button>
         </section>
       </div>
     </div>

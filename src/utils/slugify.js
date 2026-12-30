@@ -25,8 +25,40 @@ const DEV_DIGITS = {
   '५': '5', '६': '6', '७': '7', '८': '8', '९': '9',
 }
 
+const DEV_LOANWORD_PATTERNS = [
+  [/वन\s*[-]?\s*लाइनर|वनलाइनर|[1१]\s*[-]?\s*लाइनर/g, ' one liner '],
+  [/करंट\s+अफेयर्स/g, ' current affairs '],
+  [/एनसीईआरटी/g, ' ncert '],
+  [/कीवर्ड्स/g, ' keywords '],
+  [/कीवर्ड/g, ' keyword '],
+  [/प्रैक्टिस/g, ' practice '],
+  [/क्वि[ज़ज]/g, ' quiz '],
+  [/लाइनर/g, ' liner '],
+  [/नोट्स/g, ' notes '],
+  [/पीडीएफ/g, ' pdf '],
+  [/टेस्ट/g, ' test '],
+  [/मॉक/g, ' mock '],
+  [/चैप्टर/g, ' chapter '],
+  [/क्लास/g, ' class '],
+  [/सब्जेक्ट/g, ' subject '],
+  [/टॉपिक/g, ' topic '],
+  [/सिलेबस/g, ' syllabus '],
+  [/मॉडल/g, ' model '],
+  [/पेपर/g, ' paper '],
+  [/समरी/g, ' summary '],
+  [/गाइड/g, ' guide '],
+  [/री?विजन/g, ' revision '],
+  [/ऑनलाइन/g, ' online '],
+  [/सीरी[जज़]/g, ' series '],
+  [/सेट/g, ' set '],
+  [/जीके/g, ' gk '],
+]
+
 export function transliterateDevanagari(input) {
-  const str = String(input || '')
+  let str = String(input || '')
+  for (const [pattern, replacement] of DEV_LOANWORD_PATTERNS) {
+    str = str.replace(pattern, replacement)
+  }
   let out = ''
   for (let i = 0; i < str.length; i++) {
     const ch = str[i]

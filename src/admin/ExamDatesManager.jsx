@@ -293,9 +293,15 @@ export default function ExamDatesManager() {
                     </td>
                     <td>{formatDdMmYyyyStr(row.examDate)}</td>
                     <td>
-                      <span className="cms-badge is-published">
-                        {daysRemainingLabel(row.examDate)}
-                      </span>
+                      {(() => {
+                        const label = daysRemainingLabel(row.examDate)
+                        const isPast = label === 'समाप्त'
+                        return (
+                          <span className={`cms-badge ${isPast ? 'is-draft' : 'is-published'}`}>
+                            {isPast ? 'समाप्त (स्वतः छिपा हुआ)' : label}
+                          </span>
+                        )
+                      })()}
                     </td>
                     <td>
                       <div className="cms-row-actions">

@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 import { NodeViewWrapper } from '@tiptap/react'
 import { BookOpen, Bookmark, Check, Download, FileText, HelpCircle, Move, Pencil, Plus, Settings, Share2, Trash2, Trophy, X } from 'lucide-react'
 import MediaLibrary from '../MediaLibrary.jsx'
+import { listPosts } from '../../services/cmsService.js'
+import { listQuizzes } from '../../services/eduService.js'
 import { SW_BLOCK_THEMES, SwEffectCheckboxes, SwEffectInner } from './SwBlockNodeViews.jsx'
 import { getEffectContainerClasses, parseEffects } from '../../utils/swEffects.js'
 
@@ -788,7 +790,8 @@ export function SwImageNodeView({ node, updateAttributes, deleteNode }) {
   const {
     src = '',
     alt = '',
-    width = '320px',
+    width = '480px',
+    autoCap = false,
     align = 'right',
     wrap = 'right',
     border = false,
@@ -805,7 +808,7 @@ export function SwImageNodeView({ node, updateAttributes, deleteNode }) {
     e.preventDefault()
     e.stopPropagation()
     const startX = e.clientX
-    const rectW = imgRef.current?.getBoundingClientRect().width || parseInt(width, 10) || 320
+    const rectW = imgRef.current?.getBoundingClientRect().width || parseInt(width, 10) || 480
     let latestW = Math.round(rectW)
     setLiveWidth(latestW)
 
@@ -824,9 +827,19 @@ export function SwImageNodeView({ node, updateAttributes, deleteNode }) {
     window.addEventListener('mouseup', onUp)
   }
 
-  const displayWidth = liveWidth !== null ? `${liveWidth}px` : width || '320px'
+  const displayWidth = liveWidth !== null ? `${liveWidth}px` : width || 'auto'
   const PRESET_WIDTHS = ['180px', '260px', '320px', '480px', '640px', '100%']
   const isCustomWidth = Boolean(width && !PRESET_WIDTHS.includes(width))
+
+  function handleImageLoad(e) {
+    if (!autoCap) return
+    const natW = Number(e?.currentTarget?.naturalWidth) || 0
+    if (natW > 0 && natW < 480) {
+      updateAttributes({ width: `${natW}px`, autoCap: false })
+    } else {
+      updateAttributes({ autoCap: false })
+    }
+  }
 
   const wrapperFloatStyle =
     wrap === 'left'
@@ -861,6 +874,7 @@ export function SwImageNodeView({ node, updateAttributes, deleteNode }) {
           src={src}
           alt={alt || 'Image'}
           draggable={false}
+          onLoad={handleImageLoad}
           className={`sw-rich-img${border ? ' is-bordered' : ''}${rounded ? ' is-rounded' : ''}`}
           style={{
             width: displayWidth,
@@ -1075,10 +1089,11 @@ export function SwImageNodeView({ node, updateAttributes, deleteNode }) {
             <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
               <span style={{ fontWeight: 700, fontSize: '0.71rem' }}>पीसी पर आकार (Width)</span>
               <select
-                value={width || '320px'}
-                onChange={(e) => updateAttributes({ width: e.target.value })}
+                value={width || ''}
+                onChange={(e) => updateAttributes({ width: e.target.value, autoCap: false })}
                 style={inputStyle}
               >
+                {!width ? <option value="">मूल आकार (Auto)</option> : null}
                 <option value="180px">बहुत छोटा (180px)</option>
                 <option value="260px">छोटा (260px)</option>
                 <option value="320px">मध्यम (320px)</option>
@@ -1223,6 +1238,12 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
   const [titleDraft, setTitleDraft] = useState(title)
   const [expandedBtnFx, setExpandedBtnFx] = useState('')
   const [activeBtnModal, setActiveBtnModal] = useState(null) // { rowKey, idx }
+  const [postOptions, setPostOptions] = useState([])
+  const [loadingPosts, setLoadingPosts] = useState(false)
+  const [postSearch, setPostSearch] = useState('')
+  const [quizOptions, setQuizOptions] = useState([])
+  const [loadingQuizzes, setLoadingQuizzes] = useState(false)
+  const [quizSearch, setQuizSearch] = useState('')
   const isChapter = variant === 'chapter_action'
   const cardEf = parseEffects({ effectsJson })
   const cardEfCls = getEffectContainerClasses(cardEf)
@@ -1271,7 +1292,10 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
       return Boolean(btn.url && btn.url !== '#')
     }
     if (act === 'doc_popup') {
-      return Boolean(btn.rawHtml && String(btn.rawHtml).replace(/<[^>]+>/g, '').trim())
+      return Boolean(
+        (btn.url && btn.url !== '#') ||
+          (btn.rawHtml && String(btn.rawHtml).replace(/<[^>]+>/g, '').trim()),
+      )
     }
     if (act === 'quiz_play' || act === 'quiz_bookmarks' || act === 'quiz_leaderboard') {
       return Boolean(btn.quizId)
@@ -1290,11 +1314,103 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
   const isSummaryModal = activeBtnModal?.rowKey === 'summary'
   const modalRowList = activeBtnModal && !isSummaryModal ? getRowList(activeBtnModal.rowKey) : []
   const modalBtn = isSummaryModal
-    ? { label: playLabel || 'सारांश', rawHtml: summaryHtml || '', action: 'doc_popup' }
+    ? { label: playLabel || 'सारांश', url: playUrl || '#', rawHtml: summaryHtml || '', action: 'doc_popup' }
     : activeBtnModal
       ? modalRowList[activeBtnModal.idx] || null
       : null
   const modalAction = modalBtn ? inferChapterBtnAction(modalBtn) : ''
+
+  useEffect(() => {
+    if (!activeBtnModal || modalAction !== 'doc_popup') return undefined
+    if (postOptions.length > 0) return undefined
+    let cancelled = false
+    setLoadingPosts(true)
+    listPosts()
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) {
+          setPostOptions(list.filter((p) => p && p.slug))
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingPosts(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeBtnModal, modalAction, postOptions.length])
+
+  function handleRefreshPosts() {
+    setLoadingPosts(true)
+    listPosts()
+      .then((list) => {
+        if (Array.isArray(list)) {
+          setPostOptions(list.filter((p) => p && p.slug))
+        }
+      })
+      .catch(() => {})
+      .finally(() => setLoadingPosts(false))
+  }
+
+  useEffect(() => {
+    if (!activeBtnModal || modalAction !== 'quiz_play') return undefined
+    if (quizOptions.length > 0) return undefined
+    let cancelled = false
+    setLoadingQuizzes(true)
+    listQuizzes('quizzes')
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) {
+          setQuizOptions(list.filter((q) => q && q.id))
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingQuizzes(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeBtnModal, modalAction, quizOptions.length])
+
+  function handleRefreshQuizzes() {
+    setLoadingQuizzes(true)
+    listQuizzes('quizzes')
+      .then((list) => {
+        if (Array.isArray(list)) {
+          setQuizOptions(list.filter((q) => q && q.id))
+        }
+      })
+      .catch(() => {})
+      .finally(() => setLoadingQuizzes(false))
+  }
+
+  function applyQuizLinkToContainer(quizInfo, shouldClose = false) {
+    if (!activeBtnModal) return
+    const savedId = String(quizInfo?.id || '').trim()
+    const savedTitle = String(quizInfo?.title || (savedId ? 'Quiz' : '')).trim()
+    const savedUrl = savedId
+      ? String(quizInfo?.url || `/quiz/${savedId}`).trim()
+      : '#'
+    const syncRow = (list, isTargetRow) =>
+      list.map((b, i) => {
+        if (isTargetRow && i === activeBtnModal.idx) {
+          return { ...b, quizId: savedId, quizTitle: savedTitle, url: savedUrl }
+        }
+        const act = inferChapterBtnAction(b)
+        if (act === 'quiz_bookmarks' || act === 'quiz_leaderboard') {
+          return { ...b, quizId: savedId, quizTitle: savedTitle }
+        }
+        return b
+      })
+    updateAttributes({
+      row1Json: JSON.stringify(syncRow(row1, activeBtnModal.rowKey === 'row1Json')),
+      row2Json: JSON.stringify(syncRow(row2, activeBtnModal.rowKey === 'row2Json')),
+      ...(row3.length > 0
+        ? { row3Json: JSON.stringify(syncRow(row3, activeBtnModal.rowKey === 'row3Json')) }
+        : {}),
+    })
+    if (shouldClose) setActiveBtnModal(null)
+  }
 
   function renderActionIcon(action) {
     if (action === 'pdf_read') return <BookOpen size={15} style={{ flexShrink: 0 }} />
@@ -1344,17 +1460,37 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
                 }}
               />
             ) : (
-              <>
-                <div className="sw-tpl-title">{title || 'शीर्षक'}</div>
-                <button
-                  type="button"
-                  onClick={(e) => {
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setTitleDraft(title || '')
+                  setEditingTitle(true)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
                     e.stopPropagation()
                     setTitleDraft(title || '')
                     setEditingTitle(true)
-                  }}
-                  title="शीर्षक संपादित करें"
-                  aria-label="शीर्षक संपादित करें"
+                  }
+                }}
+                title="शीर्षक संपादित करें"
+                aria-label="शीर्षक संपादित करें"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  cursor: 'pointer',
+                  minWidth: 0,
+                }}
+              >
+                <div className="sw-tpl-title">
+                  <SwEffectInner label={title || 'शीर्षक'} effects={cardEf} />
+                </div>
+                <span
+                  aria-hidden="true"
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -1366,31 +1502,34 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
                     border: '1px solid var(--border, #cbd5e1)',
                     background: 'var(--surface-2, rgba(148, 163, 184, 0.14))',
                     color: 'var(--text, #0f172a)',
-                    cursor: 'pointer',
                     flexShrink: 0,
                   }}
                 >
                   <Pencil size={12} />
-                </button>
-              </>
+                </span>
+              </div>
             )}
           </div>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             {isChapter ? (
-              <span className={`sw-tpl-play-btn sw-tpl-share-btn${playEfCls ? ` ${playEfCls}` : ''}`} style={{ cursor: 'default', gap: 6, padding: '5px 8px 5px 12px' }}>
+              <button
+                type="button"
+                className={`sw-tpl-play-btn sw-tpl-share-btn${playEfCls ? ` ${playEfCls}` : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setActiveBtnModal({ rowKey: 'summary', idx: 0 })
+                }}
+                title="सारांश लिखें / संपादित करें"
+                aria-label="सारांश लिखें / संपादित करें"
+                style={{ cursor: 'pointer', gap: 6, padding: '5px 8px 5px 12px' }}
+              >
                 <FileText size={14} />
                 <SwEffectInner
-                  label={`${playLabel || 'सारांश'}${summaryHtml && String(summaryHtml).replace(/<[^>]+>/g, '').trim() ? ' ✓' : ''}`}
+                  label={`${playLabel || 'सारांश'}${(playUrl && playUrl !== '#') || (summaryHtml && String(summaryHtml).replace(/<[^>]+>/g, '').trim()) ? ' ✓' : ''}`}
                   effects={playEf}
                 />
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setActiveBtnModal({ rowKey: 'summary', idx: 0 })
-                  }}
-                  title="सारांश लिखें / संपादित करें"
-                  aria-label="सारांश लिखें / संपादित करें"
+                <span
+                  aria-hidden="true"
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -1402,16 +1541,24 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
                     border: '1px solid rgba(255,255,255,0.65)',
                     background: 'rgba(255,255,255,0.16)',
                     color: '#ffffff',
-                    cursor: 'pointer',
                   }}
                 >
                   <Pencil size={11} />
-                </button>
-              </span>
+                </span>
+              </button>
             ) : (
-              <span className={`sw-tpl-play-btn${playEfCls ? ` ${playEfCls}` : ''}`} style={{ cursor: 'default' }}>
+              <button
+                type="button"
+                className={`sw-tpl-play-btn${playEfCls ? ` ${playEfCls}` : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setEditing((p) => !p)
+                }}
+                title="कंटेनर टेम्पलेट संपादित करें"
+                style={{ cursor: 'pointer' }}
+              >
                 <SwEffectInner label={`▶ ${playLabel || 'Start'}`} effects={playEf} />
-              </span>
+              </button>
             )}
             <select
               value={theme || 'red'}
@@ -1451,15 +1598,34 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
                 const configured = isBtnConfigured(btn)
                 const btnEf = parseEffects(btn)
                 const btnEfCls = getEffectContainerClasses(btnEf)
+                const canEditBtn = Boolean(isChapter || btn.action)
                 return (
-                  <span
+                  <button
                     key={btn.id || i}
+                    type="button"
                     className={`sw-tpl-rect-btn${btnEfCls ? ` ${btnEfCls}` : ''}`}
-                    title={btn.url || '#'}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      if (canEditBtn) {
+                        setActiveBtnModal({ rowKey: rowObj.key, idx: i })
+                      } else {
+                        setEditing((p) => !p)
+                      }
+                    }}
+                    title={
+                      canEditBtn
+                        ? `"${btn.label || `बटन ${i + 1}`}" को सेट/एडिट करें`
+                        : btn.url || '#'
+                    }
+                    aria-label={
+                      canEditBtn
+                        ? `"${btn.label || `बटन ${i + 1}`}" को सेट/एडिट करें`
+                        : btn.label || `बटन ${i + 1}`
+                    }
                     style={
-                      isChapter || btn.action
-                        ? { justifyContent: 'space-between', gap: 6, padding: '7px 8px 7px 12px' }
-                        : undefined
+                      canEditBtn
+                        ? { justifyContent: 'space-between', gap: 6, padding: '7px 8px 7px 12px', cursor: 'pointer' }
+                        : { cursor: 'pointer' }
                     }
                   >
                     <span
@@ -1485,15 +1651,9 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
                         />
                       </span>
                     </span>
-                    {isChapter || btn.action ? (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setActiveBtnModal({ rowKey: rowObj.key, idx: i })
-                        }}
-                        title={`"${btn.label || `बटन ${i + 1}`}" को सेट/एडिट करें`}
-                        aria-label={`"${btn.label || `बटन ${i + 1}`}" को सेट/एडिट करें`}
+                    {canEditBtn ? (
+                      <span
+                        aria-hidden="true"
                         style={{
                           display: 'inline-flex',
                           alignItems: 'center',
@@ -1505,14 +1665,13 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
                           border: '1px solid currentColor',
                           background: 'rgba(255, 255, 255, 0.08)',
                           color: 'inherit',
-                          cursor: 'pointer',
                           flexShrink: 0,
                         }}
                       >
                         <Pencil size={12} />
-                      </button>
+                      </span>
                     ) : null}
-                  </span>
+                  </button>
                 )
               })}
             </div>
@@ -1764,70 +1923,298 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
                   />
                 ) : null}
 
-                {/* 2. Rich Text Document Editor (Summary / Keywords / One-Liner) */}
-                {modalAction === 'doc_popup' ? (
-                  <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-                    <Suspense fallback={<div style={{ padding: 24, textAlign: 'center' }}>एडिटर लोड हो रहा है...</div>}>
-                      <LazyRichTextEditor
-                        collapsible={false}
-                        fullHeight
-                        hideStatusBar
-                        value={modalBtn.rawHtml || ''}
-                        onChange={(val) => {
-                          if (isSummaryModal) {
-                            updateAttributes({ summaryHtml: val })
-                            return
-                          }
-                          updateRowBtn(activeBtnModal.rowKey, modalRowList, activeBtnModal.idx, {
-                            rawHtml: val,
-                          })
+                {/* 2. Post Linker (Best for SEO) + Rich Text Document Editor (Summary / Keywords / One-Liner) */}
+                {modalAction === 'doc_popup' ? (() => {
+                  const currentLinkUrl = modalBtn.url && modalBtn.url !== '#' ? modalBtn.url : ''
+                  const q = postSearch.trim().toLowerCase()
+                  const filteredPosts = q
+                    ? postOptions.filter(
+                        (p) =>
+                          String(p.title || '').toLowerCase().includes(q) ||
+                          String(p.slug || '').toLowerCase().includes(q),
+                      )
+                    : postOptions
+                  const setDocLinkUrl = (nextUrl) => {
+                    const normalized = String(nextUrl || '').trim() || '#'
+                    if (isSummaryModal) {
+                      updateAttributes({ playUrl: normalized })
+                      return
+                    }
+                    updateRowBtn(activeBtnModal.rowKey, modalRowList, activeBtnModal.idx, {
+                      url: normalized,
+                    })
+                  }
+                  return (
+                    <>
+                      <div
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          border: '1px solid rgba(37, 99, 235, 0.28)',
+                          background: 'rgba(37, 99, 235, 0.06)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
                         }}
-                        placeholder={`${modalBtn.label || 'डॉक्यूमेंट'} की पूरी सामग्री यहाँ लिखें या टेबल/फॉर्मेटिंग करें...`}
-                      />
-                    </Suspense>
-                  </div>
-                ) : null}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                          <strong style={{ fontSize: '0.84rem' }}>
+                            🔗 पोस्ट से लिंक करें (Google SEO व फास्ट लोडिंग के लिए सर्वश्रेष्ठ)
+                          </strong>
+                          <div style={{ display: 'inline-flex', gap: 6 }}>
+                            <button
+                              type="button"
+                              onClick={handleRefreshPosts}
+                              disabled={loadingPosts}
+                              style={{
+                                ...inputStyle,
+                                cursor: 'pointer',
+                                fontWeight: 700,
+                                fontSize: '0.74rem',
+                              }}
+                            >
+                              {loadingPosts ? 'लोड हो रहा...' : '🔄 पोस्ट रिफ्रेश करें'}
+                            </button>
+                            {currentLinkUrl ? (
+                              <button
+                                type="button"
+                                onClick={() => setDocLinkUrl('#')}
+                                style={{
+                                  ...inputStyle,
+                                  cursor: 'pointer',
+                                  color: '#dc2626',
+                                  borderColor: 'rgba(220, 38, 38, 0.35)',
+                                  fontWeight: 700,
+                                  fontSize: '0.74rem',
+                                }}
+                              >
+                                लिंक हटाएं
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          <input
+                            type="text"
+                            value={postSearch}
+                            onChange={(e) => setPostSearch(e.target.value)}
+                            placeholder="पोस्ट खोजें (टाइटल या slug)..."
+                            style={{ ...inputStyle, flex: '1 1 180px' }}
+                          />
+                          <select
+                            value={currentLinkUrl}
+                            onChange={(e) => {
+                              if (e.target.value) setDocLinkUrl(e.target.value)
+                            }}
+                            style={{ ...inputStyle, flex: '2 1 260px', cursor: 'pointer' }}
+                            aria-label="लिंक करने के लिए पोस्ट चुनें"
+                          >
+                            <option value="">
+                              {loadingPosts
+                                ? 'पोस्ट सूची लोड हो रही है...'
+                                : `-- पोस्ट चुनें (${filteredPosts.length}) --`}
+                            </option>
+                            {filteredPosts.map((p) => {
+                              const pUrl = `/post/${p.slug}`
+                              return (
+                                <option key={p.id} value={pUrl}>
+                                  {p.title || p.slug} {p.status === 'draft' ? '(Draft)' : ''} — {pUrl}
+                                </option>
+                              )
+                            })}
+                          </select>
+                        </div>
+                        <input
+                          type="text"
+                          value={currentLinkUrl}
+                          onChange={(e) => setDocLinkUrl(e.target.value)}
+                          placeholder="या सीधे पोस्ट URL लिखें (जैसे /post/chapter-1-summary)"
+                          style={inputStyle}
+                        />
+                        {currentLinkUrl ? (
+                          <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#059669' }}>
+                            ✓ लिंक्ड: <code>{currentLinkUrl}</code> — क्लिक करने पर बिना पेज रीलोड हुए तुरंत खुलेगा (नीचे का पॉपअप एडिटर वैकल्पिक है)।
+                          </div>
+                        ) : (
+                          <div style={{ fontSize: '0.75rem', opacity: 0.78 }}>
+                            यदि आप पोस्ट लिंक चुनते हैं, तो क्लिक पर वही पोस्ट खुलेगी। यदि लिंक खाली रखते हैं, तो नीचे लिखा पॉपअप टेक्स्ट दिखेगा।
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                        <Suspense fallback={<div style={{ padding: 24, textAlign: 'center' }}>एडिटर लोड हो रहा है...</div>}>
+                          <LazyRichTextEditor
+                            collapsible={false}
+                            fullHeight
+                            hideStatusBar
+                            value={modalBtn.rawHtml || ''}
+                            onChange={(val) => {
+                              if (isSummaryModal) {
+                                updateAttributes({ summaryHtml: val })
+                                return
+                              }
+                              updateRowBtn(activeBtnModal.rowKey, modalRowList, activeBtnModal.idx, {
+                                rawHtml: val,
+                              })
+                            }}
+                            placeholder={`${modalBtn.label || 'डॉक्यूमेंट'} की वैकल्पिक पॉपअप सामग्री यहाँ लिखें...`}
+                          />
+                        </Suspense>
+                      </div>
+                    </>
+                  )
+                })() : null}
 
-                {/* 3. Quiz Paste Builder */}
+                {/* 3. Existing Quiz Linker + New Quiz Builder */}
                 {modalAction === 'quiz_play' ? (() => {
                   const qDefaults = editor?.storage?.quizDefaults || null
+                  const qNeedle = quizSearch.trim().toLowerCase()
+                  const filteredQuizzes = qNeedle
+                    ? quizOptions.filter(
+                        (q) =>
+                          String(q.title || '').toLowerCase().includes(qNeedle) ||
+                          String(q.id || '').toLowerCase().includes(qNeedle) ||
+                          String(q.collectionId || '').toLowerCase().includes(qNeedle) ||
+                          String(q.category || '').toLowerCase().includes(qNeedle),
+                      )
+                    : quizOptions
+                  const currentQuizId = String(modalBtn.quizId || '').trim()
                   return (
-                  <Suspense fallback={<div style={{ padding: 24, textAlign: 'center' }}>क्विज इंटरफ़ेस लोड हो रहा है...</div>}>
-                    <LazyQuizManager
-                      mode={qDefaults?.itemType || 'quizzes'}
-                      defaultItemType={qDefaults?.itemType || ''}
-                      defaultCategory={qDefaults?.category || ''}
-                      defaultSubCategory={qDefaults?.subCategory || ''}
-                      onQuizSaved={(quizInfo) => {
-                        const savedId = String(quizInfo?.id || '').trim()
-                        const savedTitle = String(quizInfo?.title || 'Quiz').trim()
-                        const savedUrl = String(quizInfo?.url || (savedId ? `/quiz/${savedId}` : '#'))
-                        if (savedId) {
-                          const syncRow = (list, isTargetRow) =>
-                            list.map((b, i) => {
-                              if (isTargetRow && i === activeBtnModal.idx) {
-                                return { ...b, quizId: savedId, quizTitle: savedTitle, url: savedUrl }
-                              }
-                              const act = inferChapterBtnAction(b)
-                              if (act === 'quiz_bookmarks' || act === 'quiz_leaderboard') {
-                                return { ...b, quizId: savedId, quizTitle: savedTitle }
-                              }
-                              return b
-                            })
-                          updateAttributes({
-                            [activeBtnModal.rowKey]: JSON.stringify(syncRow(modalRowList, true)),
-                            ...(activeBtnModal.rowKey !== 'row2Json'
-                              ? { row2Json: JSON.stringify(syncRow(row2, false)) }
-                              : {}),
-                            ...(activeBtnModal.rowKey !== 'row3Json' && row3.length > 0
-                              ? { row3Json: JSON.stringify(syncRow(row3, false)) }
-                              : {}),
-                          })
-                        }
-                        setActiveBtnModal(null)
-                      }}
-                    />
-                  </Suspense>
+                    <>
+                      <div
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          border: '1px solid rgba(37, 99, 235, 0.28)',
+                          background: 'rgba(37, 99, 235, 0.06)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                          <strong style={{ fontSize: '0.84rem' }}>
+                            🔗 पहले से बने क्विज़ से लिंक करें (Select Saved Quiz)
+                          </strong>
+                          <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              onClick={handleRefreshQuizzes}
+                              disabled={loadingQuizzes}
+                              style={{
+                                ...inputStyle,
+                                cursor: 'pointer',
+                                fontWeight: 700,
+                                fontSize: '0.74rem',
+                              }}
+                            >
+                              {loadingQuizzes ? 'लोड हो रहा...' : '🔄 क्विज़ रिफ्रेश करें'}
+                            </button>
+                            {currentQuizId ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => applyQuizLinkToContainer(null, false)}
+                                  style={{
+                                    ...inputStyle,
+                                    cursor: 'pointer',
+                                    color: '#dc2626',
+                                    borderColor: 'rgba(220, 38, 38, 0.35)',
+                                    fontWeight: 700,
+                                    fontSize: '0.74rem',
+                                  }}
+                                >
+                                  लिंक हटाएं
+                                </button>
+                                <button
+                                  type="button"
+                                  className="adm-btn-primary"
+                                  onClick={() => setActiveBtnModal(null)}
+                                  style={{ padding: '5px 12px', fontSize: '0.74rem' }}
+                                >
+                                  <Check size={13} /> सहेजें व बंद करें
+                                </button>
+                              </>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                          <input
+                            type="text"
+                            value={quizSearch}
+                            onChange={(e) => setQuizSearch(e.target.value)}
+                            placeholder="क्विज़ खोजें (टाइटल, ID या कलेक्शन)..."
+                            style={{ ...inputStyle, flex: '1 1 180px' }}
+                          />
+                          <select
+                            value={currentQuizId}
+                            onChange={(e) => {
+                              const pickedId = e.target.value
+                              if (!pickedId) return
+                              const chosen = quizOptions.find((q) => q.id === pickedId)
+                              if (!chosen) return
+                              const itemType = String(chosen.itemType || '').toLowerCase()
+                              const routePrefix =
+                                itemType === 'practice'
+                                  ? 'practice'
+                                  : itemType === 'ncert' || itemType === 'ncert_books'
+                                    ? 'ncert'
+                                    : 'quiz'
+                              applyQuizLinkToContainer(
+                                {
+                                  id: chosen.id,
+                                  title: chosen.title || 'Quiz',
+                                  url: `/${routePrefix}/${chosen.id}`,
+                                },
+                                false,
+                              )
+                            }}
+                            style={{ ...inputStyle, flex: '2 1 280px', cursor: 'pointer' }}
+                            aria-label="लिंक करने के लिए क्विज़ चुनें"
+                          >
+                            <option value="">
+                              {loadingQuizzes
+                                ? 'क्विज़ सूची लोड हो रही है...'
+                                : `-- पहले से बना क्विज़ चुनें (${filteredQuizzes.length}) --`}
+                            </option>
+                            {filteredQuizzes.map((q) => {
+                              const qCount = Array.isArray(q.questions)
+                                ? q.questions.length
+                                : q.questionCount ?? 0
+                              const tag =
+                                q.status === 'draft' || q.active === false
+                                  ? ' (Hidden/Draft)'
+                                  : ''
+                              return (
+                                <option key={q.id} value={q.id}>
+                                  {q.title || q.id} ({qCount} प्रश्न)
+                                  {q.collectionId ? ` — ${q.collectionId}` : ''}
+                                  {tag}
+                                </option>
+                              )
+                            })}
+                          </select>
+                        </div>
+                        {currentQuizId ? (
+                          <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#059669' }}>
+                            ✓ लिंक्ड क्विज़: {modalBtn.quizTitle || currentQuizId} (<code>{currentQuizId}</code>) — बुकमार्क व लीडरबोर्ड भी अपने-आप लिंक हो गए हैं।
+                          </div>
+                        ) : (
+                          <div style={{ fontSize: '0.75rem', opacity: 0.78 }}>
+                            यदि आप ऊपर से पहले से बना क्विज़ चुनते हैं, तो क्लिक पर वही क्विज़ खुलेगी। नया क्विज़ बनाने के लिए नीचे का एडिटर इस्तेमाल करें।
+                          </div>
+                        )}
+                      </div>
+                      <Suspense fallback={<div style={{ padding: 24, textAlign: 'center' }}>क्विज इंटरफ़ेस लोड हो रहा है...</div>}>
+                        <LazyQuizManager
+                          mode={qDefaults?.itemType || 'quizzes'}
+                          defaultItemType={qDefaults?.itemType || ''}
+                          defaultCategory={qDefaults?.category || ''}
+                          defaultSubCategory={qDefaults?.subCategory || ''}
+                          onQuizSaved={(quizInfo) => applyQuizLinkToContainer(quizInfo, true)}
+                        />
+                      </Suspense>
+                    </>
                   )
                 })() : null}
 

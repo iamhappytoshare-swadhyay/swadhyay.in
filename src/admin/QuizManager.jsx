@@ -16,7 +16,6 @@ import {
   HelpCircle,
   ListChecks,
   MessageCircle,
-  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -24,13 +23,11 @@ import {
   Search,
   Send,
   Settings2,
-  Share2,
   SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
-import QuizRunnerModal from '../components/QuizRunnerModal.jsx'
 import { callWorkerApi } from '../services/adminApi.js'
 import { listCategories } from '../services/cmsService.js'
 import {
@@ -300,7 +297,6 @@ export default function QuizManager({
   // Quiz List / Preview / Analytics
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('all')
   const [selectedSubCategoryFilter, setSelectedSubCategoryFilter] = useState('all')
-  const [runnerQuiz, setRunnerQuiz] = useState(null)
   const [analyticsQuiz, setAnalyticsQuiz] = useState(null)
   const [attempts, setAttempts] = useState([])
   const [analyticsQuestions, setAnalyticsQuestions] = useState([])
@@ -1306,34 +1302,6 @@ export default function QuizManager({
         type: 'error',
         text: err?.message || '1 लाइनर सेटिंग अपडेट करने में त्रुटि हुई।',
       })
-    }
-  }
-
-  async function handleCopyShareLink(quiz) {
-    if (!quiz) return
-    const identifier = quiz.id || encodeURIComponent(quiz.slug || '')
-    const itemType = String(quiz.itemType || '').toLowerCase()
-    const isPractice = isPracticeMode || itemType === 'practice'
-    const isNcert = isNcertMode || itemType === 'ncert'
-    const routePrefix = isPractice ? 'practice' : isNcert ? 'ncert' : 'quiz'
-    const url = `${window.location.origin}/${routePrefix}/${identifier}`
-    const topicTitle = String(quiz.title || '').trim()
-    const textToCopy = topicTitle ? `${topicTitle}\n${url}` : url
-    try {
-      await navigator.clipboard.writeText(textToCopy)
-      setSaveFeedback({
-        type: 'success',
-        text: `${isPractice ? 'डायरेक्ट प्रैक्टिस लिंक' : isNcert ? 'डायरेक्ट NCERT लिंक' : 'डायरेक्ट क्विज़ लिंक'} व संदेश कॉपी हो गया:\n${textToCopy}`,
-      })
-    } catch {
-      prompt(
-        isPractice
-          ? 'प्रैक्टिस सेट का डायरेक्ट लिंक व संदेश कॉपी करें:'
-          : isNcert
-            ? 'NCERT क्विज़ का डायरेक्ट लिंक व संदेश कॉपी करें:'
-            : 'क्विज़ का डायरेक्ट लिंक व संदेश कॉपी करें:',
-        textToCopy,
-      )
     }
   }
 
@@ -2435,20 +2403,19 @@ export default function QuizManager({
           </p>
         ) : (
           <div className="cms-table-wrap">
-            <table className="cms-table">
+            <table className="cms-table qz-collection-table">
               <thead>
                 <tr>
-                  <th style={{ width: 110 }}>Order / Drag</th>
-                  <th>Quiz Title</th>
-                  <th>Collection ID</th>
-                  <th>Category</th>
-                  <th>Questions</th>
-                  <th>Duration</th>
-                  <th>Web Status</th>
-                  <th>Submitted Users</th>
-                  <th>1-Liner Reads</th>
-                  <th>Updated</th>
-                  <th>Actions</th>
+                  <th style={{ width: 82 }}>Order</th>
+                  <th>Title</th>
+                  <th>Col. ID</th>
+                  <th>Cat.</th>
+                  <th>Ques</th>
+                  <th>Time</th>
+                  <th>Status</th>
+                  <th>Users</th>
+                  <th>1-Liner</th>
+                  <th>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -2468,7 +2435,7 @@ export default function QuizManager({
                           className="qz-drag-handle"
                           title="क्विज़ को ऊपर-नीचे खींचें (Drag to reorder)"
                         >
-                          <GripVertical size={16} />
+                          <GripVertical size={13} />
                         </span>
                         <button
                           type="button"
@@ -2477,7 +2444,7 @@ export default function QuizManager({
                           onClick={() => moveQuiz(idx, idx - 1)}
                           title="Move Up"
                         >
-                          <ChevronUp size={15} />
+                          <ChevronUp size={13} />
                         </button>
                         <button
                           type="button"
@@ -2486,13 +2453,13 @@ export default function QuizManager({
                           onClick={() => moveQuiz(idx, idx + 1)}
                           title="Move Down"
                         >
-                          <ChevronDown size={15} />
+                          <ChevronDown size={13} />
                         </button>
                         <span
                           style={{
-                            fontSize: '0.78rem',
+                            fontSize: '0.7rem',
                             color: 'var(--text-muted)',
-                            minWidth: 20,
+                            minWidth: 16,
                             textAlign: 'center',
                           }}
                         >
@@ -2532,7 +2499,7 @@ export default function QuizManager({
                         ? quiz.questions.length
                         : quiz.questionCount ?? '—'}
                     </td>
-                    <td>{quiz.durationMinutes || 25} min</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{quiz.durationMinutes || 25}m</td>
                     <td>
                       {(() => {
                         const isVisible = quiz.active !== false && quiz.status !== 'draft'
@@ -2546,9 +2513,9 @@ export default function QuizManager({
                                 : 'वेबसाइट से छिपी हुई है — दिखाने (Unhide) के लिए क्लिक करें'
                             }
                             style={{
-                              padding: '3px 10px',
+                              padding: '2px 7px',
                               borderRadius: 999,
-                              fontSize: '0.76rem',
+                              fontSize: '0.68rem',
                               fontWeight: 700,
                               cursor: 'pointer',
                               whiteSpace: 'nowrap',
@@ -2571,7 +2538,7 @@ export default function QuizManager({
                             className="admin-pill-link"
                             onClick={() => handleOpenAnalytics(quiz)}
                             title={`यूनिक यूज़र्स: ${st.uniqueUsers} | कुल सबमिशन: ${st.totalAttempts}`}
-                            style={{ padding: '3px 10px', fontSize: '0.8rem', fontWeight: 700 }}
+                            style={{ padding: '2px 7px', fontSize: '0.72rem', fontWeight: 700, whiteSpace: 'nowrap' }}
                           >
                             👥 {st.uniqueUsers}
                           </button>
@@ -2586,9 +2553,10 @@ export default function QuizManager({
                             className="cms-badge"
                             title={`वन लाइनर पढ़ने वाले यूनिक यूज़र्स: ${ol.uniqueReaders} | कुल रीड्स: ${ol.totalReads}`}
                             style={{
-                              padding: '3px 10px',
-                              fontSize: '0.8rem',
+                              padding: '2px 7px',
+                              fontSize: '0.72rem',
                               fontWeight: 700,
+                              whiteSpace: 'nowrap',
                               background: ol.uniqueReaders > 0 ? 'rgba(124, 58, 237, 0.14)' : undefined,
                               color: ol.uniqueReaders > 0 ? '#7c3aed' : undefined,
                             }}
@@ -2598,32 +2566,15 @@ export default function QuizManager({
                         )
                       })()}
                     </td>
-                    <td>{formatDateTime(quiz.updatedAt || quiz.createdAt)}</td>
                     <td>
                       <div className="cms-row-actions">
-                        <button
-                          type="button"
-                          className="admin-icon-btn"
-                          onClick={() => handleCopyShareLink(quiz)}
-                          title="डायरेक्ट लिंक कॉपी करें (Share Link)"
-                        >
-                          <Share2 size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className="admin-icon-btn"
-                          onClick={() => setRunnerQuiz(quiz)}
-                          title="Play / Test quiz"
-                        >
-                          <Play size={14} />
-                        </button>
                         <button
                           type="button"
                           className="admin-icon-btn"
                           onClick={() => handleOpenAnalytics(quiz)}
                           title="View analytics"
                         >
-                          <BarChart3 size={14} />
+                          <BarChart3 size={13} />
                         </button>
                         <button
                           type="button"
@@ -2631,7 +2582,7 @@ export default function QuizManager({
                           onClick={() => handleEditExistingQuiz(quiz)}
                           title="Edit quiz"
                         >
-                          <Edit3 size={14} />
+                          <Edit3 size={13} />
                         </button>
                         <button
                           type="button"
@@ -2639,7 +2590,7 @@ export default function QuizManager({
                           onClick={() => handleDeleteQuiz(quiz)}
                           title="Delete quiz"
                         >
-                          <Trash2 size={14} />
+                          <Trash2 size={13} />
                         </button>
                       </div>
                     </td>
@@ -3545,10 +3496,6 @@ export default function QuizManager({
             </div>
           </div>
         </div>
-      ) : null}
-
-      {runnerQuiz ? (
-        <QuizRunnerModal quiz={runnerQuiz} onClose={() => setRunnerQuiz(null)} />
       ) : null}
     </div>
   )

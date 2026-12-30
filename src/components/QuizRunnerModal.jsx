@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from 'react-dom'
 import QuizSpeakerIcon from './QuizSpeakerIcon.jsx'
 import { trackAnalyticsEvent } from '../services/analyticsService.js'
+import { lockBodyScroll, unlockBodyScroll } from '../utils/scrollLock.js'
 import {
   AlertCircle,
   AlertTriangle,
@@ -813,6 +814,7 @@ export default function QuizRunnerModal({
     resetKey: `${quiz?.id || ''}-${showOneLiner ? '1' : '0'}`,
   })
   const [showOneLinerExp, setShowOneLinerExp] = useState(false)
+  const [oneLinerHeaderHidden, setOneLinerHeaderHidden] = useState(false)
   const [isOneLinerSpeaking, setIsOneLinerSpeaking] = useState(false)
   const [isOneLinerPaused, setIsOneLinerPaused] = useState(false)
   const [speakingOneLinerIdx, setSpeakingOneLinerIdx] = useState(-1)
@@ -1282,12 +1284,7 @@ export default function QuizRunnerModal({
     if (themeColorMeta) {
       themeColorMeta.setAttribute('content', '#6d28d9')
     }
-    const originalBodyOverflow = document.body.style.overflow
-    const originalHtmlOverflow = document.documentElement.style.overflow
-    if (window.innerWidth > 768) {
-      document.body.style.overflow = 'hidden'
-      document.documentElement.style.overflow = 'hidden'
-    } else {
+    if (window.innerWidth <= 768) {
       try {
         window.scrollTo(0, 0)
       } catch {}
@@ -1298,8 +1295,6 @@ export default function QuizRunnerModal({
       if (themeColorMeta && previousThemeColor !== null) {
         themeColorMeta.setAttribute('content', previousThemeColor)
       }
-      document.body.style.overflow = originalBodyOverflow
-      document.documentElement.style.overflow = originalHtmlOverflow
       if (window.innerWidth <= 768) {
         try {
           window.scrollTo(0, savedScrollY)
@@ -1309,26 +1304,55 @@ export default function QuizRunnerModal({
   }, [])
 
   useEffect(() => {
+    if (window.innerWidth > 768 && !showOneLiner) {
+      lockBodyScroll()
+      return () => unlockBodyScroll()
+    }
+    return undefined
+  }, [showOneLiner])
+
+  useEffect(() => {
     if (!showOneLiner) return undefined
     const prevScrollY = window.scrollY || 0
-    const prevBodyOverflow = document.body.style.overflow
-    const prevHtmlOverflow = document.documentElement.style.overflow
     document.documentElement.classList.add('oneliner-scroll-active')
     document.body.classList.add('oneliner-scroll-active')
-    document.body.style.overflow = ''
     document.documentElement.style.overflow = ''
+    document.body.style.overflow = ''
     try {
       window.scrollTo(0, 0)
-    } catch {}
+    } catch {
+      // ignore scroll reset errors
+    }
+
+    let lastY = 0
+    let ticking = false
+    const onOneLinerScroll = () => {
+      if (ticking) return
+      ticking = true
+      window.requestAnimationFrame(() => {
+        ticking = false
+        const y = window.scrollY || 0
+        if (y > lastY + 4 && y > 48) {
+          setOneLinerHeaderHidden(true)
+        } else if (y < lastY - 6 || y <= 20) {
+          setOneLinerHeaderHidden(false)
+        }
+        lastY = y
+      })
+    }
+    window.addEventListener('scroll', onOneLinerScroll, { passive: true })
+
     return () => {
+      window.removeEventListener('scroll', onOneLinerScroll)
+      setOneLinerHeaderHidden(false)
       exitFullscreenIfActive()
       document.documentElement.classList.remove('oneliner-scroll-active')
       document.body.classList.remove('oneliner-scroll-active')
-      document.body.style.overflow = prevBodyOverflow
-      document.documentElement.style.overflow = prevHtmlOverflow
       try {
         window.scrollTo(0, prevScrollY)
-      } catch {}
+      } catch {
+        // ignore scroll restore errors
+      }
     }
   }, [showOneLiner])
 
@@ -2937,10 +2961,9 @@ export default function QuizRunnerModal({
       onClick={handleCloseOneLiner}
     >
       <div className="mqp-oneliner-modal" onClick={(e) => e.stopPropagation()}>
-        <header className="mqp-oneliner-header">
+        <header className={`mqp-oneliner-header${oneLinerHeaderHidden ? ' is-scroll-hidden' : ''}`}>
           <div className="mqp-oneliner-header-left">
             <div className="mqp-oneliner-title-row">
-              <BookOpen size={18} className="mqp-oneliner-icon" />
               <h2 className="mqp-oneliner-title">{st.oneLinerTitle}</h2>
               <span className="mqp-oneliner-count">
                 {st.oneLinerQuestionsCount(oneLinerQuestions.length)}

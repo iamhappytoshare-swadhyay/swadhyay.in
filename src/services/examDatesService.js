@@ -6,7 +6,7 @@ import {
 } from 'firebase/firestore'
 import { db } from '../firebase.js'
 import { logActivity } from './auditService.js'
-import { normalizeRtdbList, readWithRtdbFallback, subscribeRtdbNode, writeRtdbNode } from './rtdbHelper.js'
+import { normalizeRtdbList, readCachedRtdbValue, readWithRtdbFallback, subscribeRtdbNode, writeRtdbNode } from './rtdbHelper.js'
 
 const SETTINGS_COLLECTION = 'website_settings'
 const EXAM_DATES_DOC_ID = 'exam_dates'
@@ -76,6 +76,17 @@ function toExamDatesRtdbPayload(items, updatedBy = '') {
     updatedAtMs: Date.now(),
     ...(updatedBy ? { updatedBy } : {}),
   }
+}
+
+export function getCachedPublishedExamDates() {
+  const raw = readCachedRtdbValue(EXAM_DATES_RTDB_PATH)
+  if (!raw) return []
+  return normalizeExamDatesPayload(raw).filter((item) => item.published !== false && item.examName)
+}
+
+export async function listPublishedExamDates() {
+  const items = await listExamDates()
+  return (Array.isArray(items) ? items : []).filter((item) => item.published !== false && item.examName)
 }
 
 export async function listExamDates() {
@@ -208,6 +219,11 @@ async function fetchCountdownRowsFromFirestore() {
   const snap = await getDoc(doc(db, SETTINGS_COLLECTION, COUNTDOWN_TABLE_DOC_ID))
   if (!snap || !snap.exists()) return []
   return normalizeCountdownRows(snap.data() || {})
+}
+
+export function getCachedExamCountdownRows() {
+  const raw = readCachedRtdbValue(COUNTDOWN_TABLE_RTDB_PATH)
+  return raw ? normalizeCountdownRows(raw) : []
 }
 
 export async function listExamCountdownRows() {

@@ -48,3 +48,18 @@ export async function idbSet(key, value) {
     // Ignore storage quota or private browsing errors
   }
 }
+
+export async function idbClear() {
+  try {
+    const db = await openDb()
+    await new Promise((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite')
+      const store = tx.objectStore(STORE_NAME)
+      const req = store.clear()
+      req.onsuccess = () => resolve()
+      req.onerror = () => resolve()
+    })
+  } catch {
+    // Ignore storage errors
+  }
+}

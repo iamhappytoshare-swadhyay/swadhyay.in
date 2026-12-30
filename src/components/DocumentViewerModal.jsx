@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { lockBodyScroll, unlockBodyScroll } from '../utils/scrollLock.js'
 
 function loadScript(src) {
   return new Promise((resolve, reject) => {
@@ -82,10 +83,9 @@ export default function DocumentViewerModal({
 
   // Prevent background body scrolling while modal is open
   useEffect(() => {
-    const origOverflow = window.document.body.style.overflow
-    window.document.body.style.overflow = 'hidden'
+    lockBodyScroll()
     return () => {
-      window.document.body.style.overflow = origOverflow
+      unlockBodyScroll()
     }
   }, [])
 

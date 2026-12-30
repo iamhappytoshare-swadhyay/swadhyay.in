@@ -44,6 +44,12 @@ function readCachedRtdbRecord(rtdbPath, ttlMs) {
   return null
 }
 
+export function readCachedRtdbValue(rtdbPath, ttlMs) {
+  const effectiveTtl = resolveRtdbCacheTtl(rtdbPath, ttlMs)
+  const rec = readCachedRtdbRecord(rtdbPath, effectiveTtl)
+  return rec ? rec.value : null
+}
+
 function writeCachedRtdbEntry(rtdbPath, value, ttlMs) {
   if (!ttlMs || ttlMs <= 0 || !rtdbPath || value === undefined || value === null) return
   const ts = Date.now()
@@ -53,6 +59,10 @@ function writeCachedRtdbEntry(rtdbPath, value, ttlMs) {
   } catch {
     // Ignore storage quota errors (in-memory cache still holds it for this session)
   }
+}
+
+export function clearAllRtdbMemoryCache() {
+  rtdbMemoryCache.clear()
 }
 
 export function invalidateRtdbCache(rtdbPath) {
@@ -121,7 +131,7 @@ function isR2CachePath(path) {
   return p.startsWith('public_cache/') || p.startsWith('settings/')
 }
 
-async function readR2CacheMeta(path) {
+export async function readR2CacheMeta(path) {
   if (!WORKER_API_URL || !isR2CachePath(path)) return null
   try {
     const res = await fetch(
@@ -243,7 +253,12 @@ async function resolveRawWithRtdbFallback({
     const ageMs = Date.now() - cachedRecord.ts
     const cachedVal = cachedRecord.value
     // Within short debounce window, return cached value immediately
-    if (ageMs < RTDB_RECHECK_MIN_AGE_MS) {
+    // For settings/general, only skip recheck if already validated in this page session
+    const shouldDebounce =
+      rtdbPath === 'settings/general'
+        ? rtdbMemoryCache.has(rtdbPath) && ageMs < RTDB_RECHECK_MIN_AGE_MS
+        : ageMs < RTDB_RECHECK_MIN_AGE_MS
+    if (shouldDebounce) {
       return { raw: cachedVal, fromFallback: false }
     }
     // Lightweight version check: R2 HEAD metadata (~40 bytes) or RTDB updatedAtMs (~13 bytes)
@@ -267,7 +282,7 @@ async function resolveRawWithRtdbFallback({
           return { raw: cachedVal, fromFallback: false }
         }
       }
-    } else {
+    } else if (rtdbPath !== 'settings/general') {
       return { raw: cachedVal, fromFallback: false }
     }
   }
@@ -367,22 +382,20 @@ export function subscribeRtdbNode({
     }
     r2Subscribers.get(rtdbPath).add(listener)
 
-    readR2CacheNode(rtdbPath)
-      .then((r2Val) => {
-        if (unsubscribed) return
-        if (r2Val !== null) {
-          dataHandler(normalizeRtdb ? normalizeRtdb(r2Val) : r2Val)
-          return
-        }
-        if (firestoreFetcher) {
-          return Promise.resolve(firestoreFetcher()).then((fallback) => {
-            if (unsubscribed) return
-            dataHandler(fallback)
-            if (fallback !== null && fallback !== undefined) {
-              const payload = toRtdbPayload ? toRtdbPayload(fallback) : fallback
-              void writeRtdbNode(rtdbPath, payload)
-            }
-          })
+    const cachedRaw = readCachedRtdbValue(rtdbPath)
+    if (cachedRaw !== null && cachedRaw !== undefined) {
+      dataHandler(normalizeRtdb ? normalizeRtdb(cachedRaw) : cachedRaw)
+    }
+
+    readWithRtdbFallback({
+      rtdbPath,
+      normalizeRtdb,
+      firestoreFetcher,
+      toRtdbPayload,
+    })
+      .then((resolved) => {
+        if (!unsubscribed && resolved !== null && resolved !== undefined) {
+          dataHandler(resolved)
         }
       })
       .catch((err) => {

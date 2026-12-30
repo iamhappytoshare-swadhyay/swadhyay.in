@@ -820,12 +820,16 @@ export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
 }
 
 export function SwContainerCardView({ node, updateAttributes, deleteNode }) {
-  const { title = '', subtitle = '', theme = 'royal', cols = '1' } = node.attrs || {}
+  const { title = '', subtitle = '', theme = 'royal', cols = '1', effectsJson = '{}' } = node.attrs || {}
   const meta = getThemeMeta(theme)
   const [localTitle, setLocalTitle] = useState(title)
   const [localSubtitle, setLocalSubtitle] = useState(subtitle)
+  const [showEffects, setShowEffects] = useState(false)
   const titleFocusedRef = useRef(false)
   const subtitleFocusedRef = useRef(false)
+  const ef = parseEffects({ effectsJson })
+  const efCls = getEffectContainerClasses(ef)
+  const activeEffectCount = SW_EFFECT_DEFS.filter((def) => Boolean(ef[def.key])).length
 
   useEffect(() => {
     if (!titleFocusedRef.current) setLocalTitle(title)
@@ -838,7 +842,7 @@ export function SwContainerCardView({ node, updateAttributes, deleteNode }) {
   return (
     <NodeViewWrapper
       as="div"
-      className="sw-container-card-editor"
+      className={`sw-container-card-editor${efCls ? ` ${efCls}` : ''}`}
       style={{
         margin: '10px 0',
         padding: 12,
@@ -988,6 +992,27 @@ export function SwContainerCardView({ node, updateAttributes, deleteNode }) {
           </select>
           <button
             type="button"
+            onClick={() => setShowEffects((p) => !p)}
+            title="कंटेनर कार्ड एनीमेशन (Effects)"
+            style={{
+              padding: '4px 8px',
+              borderRadius: 6,
+              border: `1px solid ${showEffects || activeEffectCount > 0 ? '#2563eb' : 'var(--border, #cbd5e1)'}`,
+              background: showEffects || activeEffectCount > 0 ? 'rgba(37, 99, 235, 0.14)' : 'var(--input-bg, #ffffff)',
+              color: showEffects || activeEffectCount > 0 ? '#2563eb' : 'var(--text, #0f172a)',
+              fontSize: '0.75rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+            }}
+          >
+            <Sparkles size={13} />
+            <span>{activeEffectCount > 0 ? `एनीमेशन (${activeEffectCount})` : 'एनीमेशन'}</span>
+          </button>
+          <button
+            type="button"
             onClick={deleteNode}
             title="कंटेनर हटाएं"
             style={{
@@ -1005,6 +1030,35 @@ export function SwContainerCardView({ node, updateAttributes, deleteNode }) {
           </button>
         </div>
       </div>
+
+      {showEffects ? (
+        <div contentEditable={false}>
+          <SwEffectCheckboxes
+            effects={{ effectsJson }}
+            onChange={(patch) => updateAttributes({ effectsJson: patch.effectsJson || '{}' })}
+          />
+        </div>
+      ) : null}
+
+      {activeEffectCount > 0 && localTitle ? (
+        <div
+          contentEditable={false}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '4px 8px',
+            borderRadius: 7,
+            background: meta.header,
+            color: '#ffffff',
+            fontSize: '0.84rem',
+            fontWeight: 700,
+          }}
+        >
+          <span style={{ fontSize: '0.7rem', opacity: 0.85 }}>प्रिव्यू:</span>
+          <SwEffectInner label={localTitle} effects={ef} />
+        </div>
+      ) : null}
 
       {/* Blank-document-like editable space inside the container */}
       <NodeViewContent

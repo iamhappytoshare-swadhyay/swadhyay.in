@@ -13,15 +13,16 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore'
-import { get, ref, set } from 'firebase/database'
-import { db, rtdb } from '../firebase.js'
+import { db } from '../firebase.js'
 import { slugify, toMillis, toShortAsciiSlug } from '../utils/slugify.js'
 import {
   normalizeRtdbList,
+  readR2CacheMeta,
   readWithRtdbFallback,
   subscribeRtdbNode,
   writeRtdbNode,
 } from './rtdbHelper.js'
+import { idbGet, idbSet } from '../utils/idbCache.js'
 
 function ensureDb() {
   if (!db) {
@@ -411,15 +412,21 @@ export async function savePost({ id, existingPost, data, user, mode = 'draft' })
     })
 
     if (mode === 'draft') {
-      await recordPostRevision(
+      void recordPostRevision(
         firestore,
         id,
         { ...contentPayload, status: 'published-draft' },
         user,
         'Saved unpublished draft edits',
-      )
+      ).catch((err) => console.warn('[cmsService] Background revision save warning:', err))
     }
-    return { id, slug: normalizedSlug, savedToDraftBuffer: true }
+    return {
+      id,
+      slug: normalizedSlug,
+      savedToDraftBuffer: true,
+      status: existingPost?.status || 'published',
+      contentPayload,
+    }
   }
 
   const nextStatus =
@@ -457,8 +464,10 @@ export async function savePost({ id, existingPost, data, user, mode = 'draft' })
   }
 
   if (mode !== 'autosave') {
-    void syncPublishedPostsToRtdb()
-    await Promise.all([
+    void syncPublishedPostsToRtdb().catch((err) =>
+      console.warn('[cmsService] Background R2 posts sync warning:', err),
+    )
+    void Promise.all([
       syncTagsToCollection(firestore, tags),
       recordPostRevision(
         firestore,
@@ -471,10 +480,16 @@ export async function savePost({ id, existingPost, data, user, mode = 'draft' })
             ? 'Scheduled post'
             : 'Saved draft',
       ),
-    ])
+    ]).catch((err) => console.warn('[cmsService] Background tag/revision sync warning:', err))
   }
 
-  return { id: savedId, slug: normalizedSlug, savedToDraftBuffer: false }
+  return {
+    id: savedId,
+    slug: normalizedSlug,
+    savedToDraftBuffer: false,
+    status: nextStatus,
+    contentPayload,
+  }
 }
 
 export async function discardPostDraftBuffer(postId) {
@@ -590,33 +605,90 @@ function hydratePageDoc(raw) {
   }
 }
 
+const EXTERNAL_PAGE_MENUS_CHAR_THRESHOLD = 24000
+const EXTERNAL_PAGE_MENUS_CHUNK_CHARS = 2000000
+
+function buildExternalPageMenusPayload(menusJson) {
+  if (menusJson.length <= EXTERNAL_PAGE_MENUS_CHUNK_CHARS) {
+    return { json: menusJson, updatedAtMs: Date.now() }
+  }
+  const chunks = []
+  for (let i = 0; i < menusJson.length; i += EXTERNAL_PAGE_MENUS_CHUNK_CHARS) {
+    chunks.push(menusJson.slice(i, i + EXTERNAL_PAGE_MENUS_CHUNK_CHARS))
+  }
+  return { chunks, updatedAtMs: Date.now() }
+}
+
+function parseExternalPageMenusPayload(val) {
+  if (!val || typeof val !== 'object') return null
+  if (Array.isArray(val.menus)) return val.menus
+  let rawJson = ''
+  if (Array.isArray(val.chunks) && val.chunks.length > 0) {
+    rawJson = val.chunks.map((c) => (typeof c === 'string' ? c : '')).join('')
+  } else if (typeof val.json === 'string' && val.json.trim()) {
+    rawJson = val.json
+  }
+  if (!rawJson.trim()) return null
+  const parsed = JSON.parse(rawJson)
+  return Array.isArray(parsed) ? parsed : null
+}
+
+export async function loadExternalPageMenus(pageId) {
+  if (!pageId) return []
+  const rtdbPath = `public_cache/page_menus_${pageId}`
+  const idbKey = `swadhyay_page_menus_${pageId}`
+  try {
+    const idbRecord = await idbGet(idbKey)
+    if (idbRecord && Array.isArray(idbRecord.menus) && idbRecord.menus.length > 0) {
+      const meta = await readR2CacheMeta(rtdbPath)
+      if (
+        (meta === null && typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        (meta?.exists && Number(meta.updatedAtMs || 0) === Number(idbRecord.updatedAtMs || 0))
+      ) {
+        return idbRecord.menus
+      }
+    }
+    const val = await readWithRtdbFallback({
+      rtdbPath,
+      firestoreFetcher: async () => null,
+      normalizeRtdb: (raw) => raw,
+      seedOnMiss: false,
+    })
+    const parsed = parseExternalPageMenusPayload(val)
+    const menus = Array.isArray(parsed) ? parsed : []
+    if (menus.length > 0) {
+      void idbSet(idbKey, {
+        updatedAtMs: Number(val?.updatedAtMs || Date.now()),
+        menus,
+      })
+    }
+    return menus
+  } catch {
+    return []
+  }
+}
+
 async function hydrateExternalPageMenus(docsList) {
-  if (!rtdb || !Array.isArray(docsList) || docsList.length === 0) return docsList
+  if (!Array.isArray(docsList) || docsList.length === 0) return docsList
   return Promise.all(
     docsList.map(async (item) => {
       if (!item || item.pageMenusExternal !== 'rtdb' || (Array.isArray(item.pageMenus) && item.pageMenus.length > 0)) {
         return item
       }
-      try {
-        const snap = await get(ref(rtdb, `public_cache/page_menus_${item.id}`))
-        const val = snap.exists() ? snap.val() : null
-        if (val && typeof val.json === 'string' && val.json.trim()) {
-          const parsed = JSON.parse(val.json)
-          if (Array.isArray(parsed)) return { ...item, pageMenus: parsed }
-        }
-      } catch {}
+      const parsed = await loadExternalPageMenus(item.id)
+      if (parsed.length > 0) return { ...item, pageMenus: parsed }
       return item
     }),
   )
 }
 
-export async function listPages() {
+export async function listPages({ hydrateMenus = true } = {}) {
   const firestore = ensureDb()
   const snap = await getDocs(collection(firestore, 'pages'))
   const docsList = snap.docs
     .map((d) => hydratePageDoc({ id: d.id, ...d.data() }))
     .sort((a, b) => toMillis(b.updatedAt || b.createdAt) - toMillis(a.updatedAt || a.createdAt))
-  return hydrateExternalPageMenus(docsList)
+  return hydrateMenus ? hydrateExternalPageMenus(docsList) : docsList
 }
 
 function sortPublishedPagesList(list) {
@@ -627,23 +699,45 @@ function sortPublishedPagesList(list) {
   })
 }
 
+function stripExternalMenusForIndex(items) {
+  if (!Array.isArray(items)) return []
+  return items.map((item) =>
+    item && item.pageMenusExternal === 'rtdb' ? { ...item, pageMenus: [] } : item,
+  )
+}
+
 async function fetchPublishedPagesFromFirestore() {
   if (!db) return []
   try {
     const q = query(collection(db, 'pages'), where('status', '==', 'published'))
     const snap = await getDocs(q)
-    const docsList = await hydrateExternalPageMenus(
-      snap.docs.map((d) => hydratePageDoc({ id: d.id, ...d.data() })),
-    )
-    return sortPublishedPagesList(docsList)
+    const docsList = snap.docs.map((d) => hydratePageDoc({ id: d.id, ...d.data() }))
+    return sortPublishedPagesList(stripExternalMenusForIndex(docsList))
   } catch {
     return []
   }
 }
 
 async function syncPublishedPagesToRtdb() {
-  const items = await fetchPublishedPagesFromFirestore()
-  await writeRtdbNode(PAGES_RTDB_PATH, { items, updatedAtMs: Date.now() })
+  const rawItems = await fetchPublishedPagesFromFirestore()
+  const items = await Promise.all(
+    rawItems.map(async (item) => {
+      if (!item || item.pageMenusExternal === 'rtdb') return item
+      const menus = Array.isArray(item.pageMenus) ? item.pageMenus : []
+      if (menus.length === 0) return item
+      const menusJson = JSON.stringify(menus)
+      if (menusJson.length <= EXTERNAL_PAGE_MENUS_CHAR_THRESHOLD) return item
+      const ok = await writeRtdbNode(
+        `public_cache/page_menus_${item.id}`,
+        buildExternalPageMenusPayload(menusJson),
+      ).catch(() => false)
+      if (ok) {
+        return { ...item, pageMenus: [], pageMenusJson: '', pageMenusExternal: 'rtdb' }
+      }
+      return item
+    }),
+  )
+  await writeRtdbNode(PAGES_RTDB_PATH, { items: stripExternalMenusForIndex(items), updatedAtMs: Date.now() })
 }
 
 function normalizePagesRtdbPayload(raw) {
@@ -663,7 +757,7 @@ export async function listPublishedPages() {
     rtdbPath: PAGES_RTDB_PATH,
     firestoreFetcher: fetchPublishedPagesFromFirestore,
     normalizeRtdb: normalizePagesRtdbPayload,
-    toRtdbPayload: (items) => ({ items, updatedAtMs: Date.now() }),
+    toRtdbPayload: (items) => ({ items: stripExternalMenusForIndex(items), updatedAtMs: Date.now() }),
   })
 }
 
@@ -672,7 +766,7 @@ export function subscribePublishedPages(onChange) {
     rtdbPath: PAGES_RTDB_PATH,
     firestoreFetcher: fetchPublishedPagesFromFirestore,
     normalizeRtdb: normalizePagesRtdbPayload,
-    toRtdbPayload: (items) => ({ items, updatedAtMs: Date.now() }),
+    toRtdbPayload: (items) => ({ items: stripExternalMenusForIndex(items), updatedAtMs: Date.now() }),
     onData: onChange,
   })
 }
@@ -746,15 +840,15 @@ export async function savePage({ id, existingPage, data, user, status = 'draft' 
   const normalizedSlug = slugify(data.slug || data.title, 'page')
   const normalizedMenus = normalizePageMenus(data.pageMenus)
   const menusJson = JSON.stringify(normalizedMenus)
-  const useExternalRtdb = menusJson.length > 700000 && Boolean(rtdb)
+  const useExternalCache = menusJson.length > EXTERNAL_PAGE_MENUS_CHAR_THRESHOLD
   const payload = sanitizeForFirestore({
     title: (data.title || '').trim() || 'Untitled Page',
     slug: normalizedSlug,
     content: data.content || '',
     interactiveCard: normalizeInteractiveCard(data.interactiveCard),
     pageMenus: [],
-    pageMenusJson: useExternalRtdb ? '' : menusJson,
-    pageMenusExternal: useExternalRtdb ? 'rtdb' : '',
+    pageMenusJson: useExternalCache ? '' : menusJson,
+    pageMenusExternal: useExternalCache ? 'rtdb' : '',
     defaultPageMenuId: String(data.defaultPageMenuId || '').trim(),
     defaultPageSubmenuId: String(data.defaultPageSubmenuId || '').trim(),
     showMainContent: data.showMainContent !== false,
@@ -776,24 +870,34 @@ export async function savePage({ id, existingPage, data, user, status = 'draft' 
 
   let targetId = id
   if (targetId) {
-    if (useExternalRtdb) {
-      await set(ref(rtdb, `public_cache/page_menus_${targetId}`), {
-        json: menusJson,
-        updatedAtMs: Date.now(),
-      })
+    if (useExternalCache) {
+      const [savedExternal] = await Promise.all([
+        writeRtdbNode(
+          `public_cache/page_menus_${targetId}`,
+          buildExternalPageMenusPayload(menusJson),
+        ),
+        updateDoc(doc(firestore, 'pages', targetId), payload),
+      ])
+      if (!savedExternal) {
+        throw new Error('पेज मेन्यू डेटा सेव करने में त्रुटि हुई। कृपया पुनः प्रयास करें।')
+      }
+    } else {
+      await updateDoc(doc(firestore, 'pages', targetId), payload)
     }
-    await updateDoc(doc(firestore, 'pages', targetId), payload)
   } else {
     const created = await addDoc(collection(firestore, 'pages'), {
       ...payload,
       createdAt: serverTimestamp(),
     })
     targetId = created.id
-    if (useExternalRtdb) {
-      await set(ref(rtdb, `public_cache/page_menus_${targetId}`), {
-        json: menusJson,
-        updatedAtMs: Date.now(),
-      })
+    if (useExternalCache) {
+      const savedExternal = await writeRtdbNode(
+        `public_cache/page_menus_${targetId}`,
+        buildExternalPageMenusPayload(menusJson),
+      )
+      if (!savedExternal) {
+        throw new Error('पेज मेन्यू डेटा सेव करने में त्रुटि हुई। कृपया पुनः प्रयास करें।')
+      }
     }
   }
   void syncPublishedPagesToRtdb()

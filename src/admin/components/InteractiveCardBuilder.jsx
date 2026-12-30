@@ -350,6 +350,7 @@ const InteractiveCardBuilder = forwardRef(function InteractiveCardBuilder(
     canvasMode = false,
     onQuizSavedOverride = null,
     quizDefaults = null,
+    hideUi = false,
   },
   ref,
 ) {
@@ -503,7 +504,7 @@ const InteractiveCardBuilder = forwardRef(function InteractiveCardBuilder(
   const hasAnyCanvasItems =
     dates.length > 0 || buttons.length > 0 || tables.length > 0 || pasteTableOpen
 
-  if (canvasMode && !hasAnyCanvasItems && !quizModalOpen) {
+  if ((hideUi || (canvasMode && !hasAnyCanvasItems)) && !quizModalOpen) {
     return null
   }
 

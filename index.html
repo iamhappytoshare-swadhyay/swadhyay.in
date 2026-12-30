@@ -14,6 +14,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Swadhyay</title>
     <link id="canonical-link" rel="canonical" href="https://swadhyay.in/" />
+    <link rel="dns-prefetch" href="https://swadhyay-api.iamhappytoshare.workers.dev" />
+    <link rel="preconnect" href="https://swadhyay-api.iamhappytoshare.workers.dev" crossorigin />
+    <link rel="preconnect" href="https://notes.swadhyay.in" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <script>
@@ -34,7 +37,15 @@
     <link
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@600;700&family=Noto+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@600;700&family=Noto+Sans:wght@400;500;600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
     <script>
       try {
         var theme = localStorage.getItem('swadhyay-theme')

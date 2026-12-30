@@ -7,6 +7,7 @@ export default function LeftSidebar({
   t,
   category,
   dynamicCategories = [],
+  catsLoaded = true,
   open,
   user = null,
   onSelect,
@@ -20,6 +21,8 @@ export default function LeftSidebar({
       return true
     })
     .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
+
+  const isWaitingForCats = !catsLoaded && publicCategories.length === 0
 
   const itemsToRender =
     publicCategories.length > 0
@@ -40,6 +43,18 @@ export default function LeftSidebar({
     >
       <div className="sidebar-card">
         <p className="sidebar-title">{t?.categoriesTitle || 'Study Categories'}</p>
+        {isWaitingForCats ? (
+          <ul className="side-list" aria-busy="true" aria-label="श्रेणियाँ लोड हो रही हैं">
+            {[78, 86, 68, 74].map((width, idx) => (
+              <li key={idx} aria-hidden="true">
+                <div className="side-skeleton-row">
+                  <span className="side-skeleton-icon" />
+                  <span className="skeleton-line" style={{ width: `${width}%`, height: 14, borderRadius: 6 }} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
         <ul className="side-list">
           {itemsToRender.map((item) => {
             const slug = item.slug || item.id
@@ -105,6 +120,7 @@ export default function LeftSidebar({
             )
           })}
         </ul>
+        )}
       </div>
     </aside>
   )

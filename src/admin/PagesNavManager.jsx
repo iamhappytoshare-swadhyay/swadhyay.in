@@ -43,6 +43,7 @@ import { uploadInlineDataImagesInHtml } from '../services/mediaService.js'
 import {
   deletePage,
   listPages,
+  loadExternalPageMenus,
   savePage,
 } from '../services/cmsService.js'
 import {
@@ -191,6 +192,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
   const [pages, setPages] = useState([])
   const [menuItems, setMenuItems] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loadingPageMenus, setLoadingPageMenus] = useState(false)
   const [saving, setSaving] = useState(false)
   const [statusMessage, setStatusMessage] = useState('')
   const [statusError, setStatusError] = useState(false)
@@ -230,6 +232,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
   const [copiedLink, setCopiedLink] = useState(false)
   const [ogMediaOpen, setOgMediaOpen] = useState(false)
   const skipDirtyRef = useRef(true)
+  const editHydrationRef = useRef('')
 
   const currentEditKey = editingRow?.page?.id || editingRow?.menuItem?.id || 'new'
   const pageMenusList = Array.isArray(form.pageMenus) ? form.pageMenus : []
@@ -323,7 +326,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
     try {
       const [pagesList, menuList] = await Promise.race([
         Promise.all([
-          listPages(),
+          listPages({ hydrateMenus: false }),
           listMenuItems().catch(() => []),
         ]),
         timeoutPromise,
@@ -333,7 +336,9 @@ export default function PagesNavManager({ onEditorOpenChange }) {
       setMenuItems(resolvedMenus)
       try {
         localStorage.setItem('swadhyay_cached_menus', JSON.stringify(resolvedMenus))
-        const pub = (pagesList || []).filter((p) => p.status === 'published')
+        const pub = (pagesList || [])
+          .filter((p) => p.status === 'published')
+          .map((p) => (p.pageMenusExternal === 'rtdb' ? { ...p, pageMenus: [] } : p))
         localStorage.setItem('swadhyay_cached_pages', JSON.stringify(pub))
       } catch {}
     } catch (err) {
@@ -472,10 +477,12 @@ export default function PagesNavManager({ onEditorOpenChange }) {
     setAutosaveNote('')
     setEditingRow(row)
     setUrlTouched(true)
+    editHydrationRef.current = row.key
     const m = row.menuItem
     const p = row.page
     const url = m?.url || (p?.slug ? `/page/${p.slug}` : '')
     const slug = p?.slug || extractSlugFromMenuItem(m) || slugify(row.titleEn, 'page')
+    const initialMenus = Array.isArray(p?.pageMenus) ? p.pageMenus : []
     setForm({
       labelEn: m?.labelEn || p?.title || '',
       labelHi: m?.labelHi || m?.labelEn || p?.title || '',
@@ -490,7 +497,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
       order: m?.order ?? p?.order ?? 10,
       content: p?.content || '',
       interactiveCard: p?.interactiveCard || null,
-      pageMenus: Array.isArray(p?.pageMenus) ? p.pageMenus : [],
+      pageMenus: initialMenus,
       defaultPageMenuId: p?.defaultPageMenuId || '',
       defaultPageSubmenuId: p?.defaultPageSubmenuId || '',
       showMainContent: p?.showMainContent !== false,
@@ -500,6 +507,30 @@ export default function PagesNavManager({ onEditorOpenChange }) {
       ogImage: p?.ogImage || '',
     })
     checkRestorableDraft(row.key)
+
+    if (p?.id && p?.pageMenusExternal === 'rtdb' && initialMenus.length === 0) {
+      setLoadingPageMenus(true)
+      loadExternalPageMenus(p.id)
+        .then((menus) => {
+          const safeMenus = Array.isArray(menus) ? menus : []
+          setPages((prev) =>
+            prev.map((item) => (item.id === p.id ? { ...item, pageMenus: safeMenus } : item)),
+          )
+          if (editHydrationRef.current !== row.key) return
+          skipDirtyRef.current = true
+          setForm((prev) => ({ ...prev, pageMenus: safeMenus }))
+          setEditingRow((prev) =>
+            prev?.page?.id === p.id
+              ? { ...prev, page: { ...prev.page, pageMenus: safeMenus } }
+              : prev,
+          )
+        })
+        .finally(() => {
+          if (editHydrationRef.current === row.key) setLoadingPageMenus(false)
+        })
+    } else {
+      setLoadingPageMenus(false)
+    }
   }
 
   useEffect(() => {
@@ -585,12 +616,14 @@ export default function PagesNavManager({ onEditorOpenChange }) {
     setRestorableDraft(null)
     setEditingRow(null)
     setUrlTouched(false)
+    editHydrationRef.current = '__create__'
     const m = row.menuItem
     const p = row.page
     const maxOrder = menuItems.reduce((max, item) => Math.max(max, item.order || 0), 0)
     const baseEn = `${m?.labelEn || p?.title || 'Page'} Copy`
     const baseHi = `${m?.labelHi || m?.labelEn || p?.title || 'पेज'} (कॉपी)`
     const nextSlug = toShortAsciiSlug(baseEn, 'page')
+    const initialMenus = Array.isArray(p?.pageMenus) ? JSON.parse(JSON.stringify(p.pageMenus)) : []
     setForm({
       ...EMPTY_UNIFIED_FORM,
       labelEn: baseEn,
@@ -604,7 +637,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
       order: maxOrder + 10,
       content: p?.content || '',
       interactiveCard: p?.interactiveCard || null,
-      pageMenus: Array.isArray(p?.pageMenus) ? JSON.parse(JSON.stringify(p.pageMenus)) : [],
+      pageMenus: initialMenus,
       defaultPageMenuId: p?.defaultPageMenuId || '',
       defaultPageSubmenuId: p?.defaultPageSubmenuId || '',
       showMainContent: p?.showMainContent !== false,
@@ -616,6 +649,22 @@ export default function PagesNavManager({ onEditorOpenChange }) {
     setInitializedKey('__create__')
     setUrlEditor({ mode: 'create', key: null })
     setModalOpen(true)
+
+    if (p?.id && p?.pageMenusExternal === 'rtdb' && initialMenus.length === 0) {
+      setLoadingPageMenus(true)
+      loadExternalPageMenus(p.id)
+        .then((menus) => {
+          const clonedMenus = Array.isArray(menus) ? JSON.parse(JSON.stringify(menus)) : []
+          if (editHydrationRef.current !== '__create__') return
+          skipDirtyRef.current = true
+          setForm((prev) => ({ ...prev, pageMenus: clonedMenus }))
+        })
+        .finally(() => {
+          if (editHydrationRef.current === '__create__') setLoadingPageMenus(false)
+        })
+    } else {
+      setLoadingPageMenus(false)
+    }
   }
 
   async function handleApplyTemplate(templateId) {
@@ -676,6 +725,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
     try {
       let savedPageId = editingRow?.page?.id || null
       let savedPageSlug = form.slug || cleanSlug
+      let savedPageData = null
       // 1. Save Page content (unless external URL)
       if (!external) {
         let safeContent = form.content || ''
@@ -716,25 +766,27 @@ export default function PagesNavManager({ onEditorOpenChange }) {
           ? finalUrl.replace(/^\/page\//, '').split('/')[0]
           : extractSlugFromMenuItem({ url: finalUrl }) || cleanSlug
 
+        savedPageData = {
+          title: (form.labelHi || form.labelEn || cleanTitle).trim(),
+          slug: pageSlug,
+          content: safeContent,
+          interactiveCard: form.interactiveCard || null,
+          pageMenus: safePageMenus,
+          defaultPageMenuId: form.defaultPageMenuId || '',
+          defaultPageSubmenuId: form.defaultPageSubmenuId || '',
+          showMainContent: form.showMainContent !== false,
+          seoTitle: form.seoTitle || cleanTitle,
+          metaDescription: form.metaDescription || '',
+          ogImage: form.ogImage || '',
+          allowComments: form.allowComments || 'allow',
+          order: Number(form.order) || 10,
+          showInFooter: form.location === 'footer',
+        }
+
         const pageRes = await savePage({
           id: editingRow?.page?.id || null,
           existingPage: editingRow?.page || null,
-          data: {
-            title: (form.labelHi || form.labelEn || cleanTitle).trim(),
-            slug: pageSlug,
-            content: safeContent,
-            interactiveCard: form.interactiveCard || null,
-            pageMenus: safePageMenus,
-            defaultPageMenuId: form.defaultPageMenuId || '',
-            defaultPageSubmenuId: form.defaultPageSubmenuId || '',
-            showMainContent: form.showMainContent !== false,
-            seoTitle: form.seoTitle || cleanTitle,
-            metaDescription: form.metaDescription || '',
-            ogImage: form.ogImage || '',
-            allowComments: form.allowComments || 'allow',
-            order: Number(form.order) || 10,
-            showInFooter: form.location === 'footer',
-          },
+          data: savedPageData,
           user,
           status: targetStatus,
         })
@@ -742,72 +794,130 @@ export default function PagesNavManager({ onEditorOpenChange }) {
         if (pageRes?.slug) savedPageSlug = pageRes.slug
       }
 
-      // 2. Save or update Menu Item
-      let savedMenuId = editingRow?.menuItem?.id || null
+      // 2. Save or update Menu Item only when menu fields actually changed
+      const origM = editingRow?.menuItem || null
+      let savedMenuId = origM?.id || null
+      const nextLabelEn = (form.labelEn || cleanTitle).trim()
+      const nextLabelHi = (form.labelHi || form.labelEn || cleanTitle).trim()
+      const nextIcon = form.icon || ''
+      const nextParentId = form.parentId || ''
+      const nextOrder = Number(form.order) || 10
+      const nextOpenInNewTab = Boolean(form.openInNewTab)
+      let nextMenuObj = origM
+
       if (form.location !== 'none') {
-        const menuRes = await saveMenuItem({
-          id: editingRow?.menuItem?.id || undefined,
-          data: {
-            labelEn: (form.labelEn || cleanTitle).trim(),
-            labelHi: (form.labelHi || form.labelEn || cleanTitle).trim(),
+        const menuFieldsChanged =
+          !origM?.id ||
+          (origM.labelEn || '') !== nextLabelEn ||
+          (origM.labelHi || origM.labelEn || '') !== nextLabelHi ||
+          (origM.url || '') !== finalUrl ||
+          (origM.icon || '') !== nextIcon ||
+          (origM.parentId || '') !== nextParentId ||
+          (origM.location || 'header') !== form.location ||
+          Boolean(origM.openInNewTab) !== nextOpenInNewTab ||
+          (origM.enabled !== false) !== menuEnabled ||
+          Number(origM.order ?? 10) !== nextOrder
+
+        if (menuFieldsChanged) {
+          const menuRes = await saveMenuItem({
+            id: origM?.id || undefined,
+            data: {
+              labelEn: nextLabelEn,
+              labelHi: nextLabelHi,
+              url: finalUrl,
+              icon: nextIcon,
+              parentId: nextParentId,
+              location: form.location,
+              openInNewTab: nextOpenInNewTab,
+              enabled: menuEnabled,
+              order: nextOrder,
+            },
+            user,
+            allItems: menuItems,
+          })
+          if (menuRes?.id) savedMenuId = menuRes.id
+          nextMenuObj = {
+            ...(origM || {}),
+            id: savedMenuId,
+            labelEn: nextLabelEn,
+            labelHi: nextLabelHi,
             url: finalUrl,
-            icon: form.icon || '',
-            parentId: form.parentId || '',
+            icon: nextIcon,
+            parentId: nextParentId,
             location: form.location,
-            openInNewTab: Boolean(form.openInNewTab),
+            openInNewTab: nextOpenInNewTab,
             enabled: menuEnabled,
-            order: Number(form.order) || 10,
-          },
-          user,
-          allItems: menuItems,
-        })
-        if (menuRes?.id) savedMenuId = menuRes.id
-      } else if (editingRow?.menuItem?.id) {
-        await toggleMenuItemEnabled(editingRow.menuItem.id, false, user)
+            order: nextOrder,
+          }
+        }
+      } else if (origM?.id && origM.enabled !== false) {
+        await toggleMenuItemEnabled(origM.id, false, user)
+        nextMenuObj = { ...origM, enabled: false }
       }
 
-      await loadData()
-      skipDirtyRef.current = true
-      setForm((prev) => ({ ...prev, status: targetStatus, slug: savedPageSlug, url: finalUrl }))
-      setEditingRow((prev) => ({
-        ...(prev || {}),
-        titleEn: (form.labelEn || cleanTitle).trim(),
-        titleHi: (form.labelHi || form.labelEn || cleanTitle).trim(),
-        page: !external
+      // 3. Update local state & cache immediately without re-downloading every page from Firestore/R2
+      const updatedPageObj =
+        !external && savedPageId
           ? {
-              ...(prev?.page || {}),
+              ...(editingRow?.page || {}),
+              ...savedPageData,
               id: savedPageId,
               slug: savedPageSlug,
-              title: (form.labelHi || form.labelEn || cleanTitle).trim(),
-              content: form.content || '',
-              interactiveCard: form.interactiveCard || null,
-              pageMenus: form.pageMenus || [],
-              defaultPageMenuId: form.defaultPageMenuId || '',
-              defaultPageSubmenuId: form.defaultPageSubmenuId || '',
-              showMainContent: form.showMainContent !== false,
-              seoTitle: form.seoTitle || cleanTitle,
-              metaDescription: form.metaDescription || '',
-              ogImage: form.ogImage || '',
+              pageMenusExternal:
+                JSON.stringify(savedPageData.pageMenus || []).length > 24000 ? 'rtdb' : '',
               status: targetStatus,
+              updatedAt: Date.now(),
             }
-          : prev?.page || null,
-        menuItem:
-          form.location !== 'none'
-            ? {
-                ...(prev?.menuItem || {}),
-                id: savedMenuId,
-                labelEn: (form.labelEn || cleanTitle).trim(),
-                labelHi: (form.labelHi || form.labelEn || cleanTitle).trim(),
-                url: finalUrl,
-                location: form.location,
-                enabled: menuEnabled,
-                order: Number(form.order) || 10,
-              }
-            : prev?.menuItem || null,
+          : editingRow?.page || null
+
+      if (updatedPageObj?.id) {
+        setPages((prev) => {
+          const exists = prev.some((p) => p.id === updatedPageObj.id)
+          const nextPages = exists
+            ? prev.map((p) => (p.id === updatedPageObj.id ? updatedPageObj : p))
+            : [updatedPageObj, ...prev]
+          try {
+            const pub = nextPages
+              .filter((p) => p.status === 'published')
+              .map((p) => (p.pageMenusExternal === 'rtdb' ? { ...p, pageMenus: [] } : p))
+            localStorage.setItem('swadhyay_cached_pages', JSON.stringify(pub))
+          } catch {}
+          return nextPages
+        })
+      }
+
+      if (nextMenuObj?.id) {
+        setMenuItems((prev) => {
+          const exists = prev.some((m) => m.id === nextMenuObj.id)
+          const nextMenus = (exists
+            ? prev.map((m) => (m.id === nextMenuObj.id ? nextMenuObj : m))
+            : [...prev, nextMenuObj]
+          ).sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
+          try {
+            localStorage.setItem('swadhyay_cached_menus', JSON.stringify(nextMenus))
+          } catch {}
+          return nextMenus
+        })
+      }
+
+      skipDirtyRef.current = true
+      setForm((prev) => ({
+        ...prev,
+        status: targetStatus,
+        slug: savedPageSlug,
+        url: finalUrl,
+        ...(savedPageData ? { content: savedPageData.content, pageMenus: savedPageData.pageMenus } : {}),
+      }))
+      setEditingRow((prev) => ({
+        ...(prev || {}),
+        titleEn: nextLabelEn,
+        titleHi: nextLabelHi,
+        page: updatedPageObj,
+        menuItem: form.location !== 'none' ? nextMenuObj : prev?.menuItem || null,
       }))
       setIsDirty(false)
       setRestorableDraft(null)
-      setAutosaveNote('')
+      setAutosaveNote(targetStatus === 'published' ? 'सेव एवं प्रकाशित ✓' : 'ड्राफ्ट सेव ✓')
       setStatusError(false)
       setStatusMessage('')
       try {
@@ -1022,7 +1132,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                   <button
                     type="button"
                     className="adm-btn-secondary"
-                    disabled={saving}
+                    disabled={saving || loadingPageMenus}
                     onClick={() => handleSaveUnified('draft')}
                     style={{ width: '100%', padding: '7px 10px', fontSize: '0.8rem', justifyContent: 'center' }}
                   >
@@ -1033,7 +1143,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                   <button
                     type="button"
                     className="adm-btn-primary"
-                    disabled={saving}
+                    disabled={saving || loadingPageMenus}
                     onClick={() => handleSaveUnified('published')}
                     style={{
                       width: '100%',
@@ -1354,6 +1464,21 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                   transition: 'max-height 0.28s ease, opacity 0.22s ease, transform 0.25s ease',
                 }}
               >
+                {loadingPageMenus ? (
+                  <div
+                    style={{
+                      padding: '8px 12px',
+                      marginBottom: 8,
+                      borderRadius: 8,
+                      background: 'rgba(37, 99, 235, 0.08)',
+                      color: '#2563eb',
+                      fontSize: '0.82rem',
+                      fontWeight: 600,
+                    }}
+                  >
+                    पेज के मेन्यू लोड हो रहे हैं…
+                  </div>
+                ) : null}
                 <PageMenusBuilder
                   key={`pmb_${currentEditKey}`}
                   canvasMode
@@ -1423,6 +1548,10 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                 allowPdfUpload={
                   normalizeMenuPath(form.url || '') === '/ncert' ||
                   String(form.slug || '').trim().toLowerCase() === 'ncert'
+                }
+                hideUi={
+                  ['upessc', 'upessc-desk'].includes(String(form.slug || '').trim().toLowerCase()) ||
+                  normalizeMenuPath(form.url || '') === '/upessc'
                 }
                 quizDefaults={(() => {
                   const isNcert =
@@ -1644,7 +1773,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                 <button
                   type="button"
                   className="adm-btn-secondary"
-                  disabled={saving}
+                  disabled={saving || loadingPageMenus}
                   onClick={() => handleSaveUnified('draft')}
                   style={{ width: '100%', padding: '7px 10px', fontSize: '0.8rem', justifyContent: 'center' }}
                 >
@@ -1655,7 +1784,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                 <button
                   type="button"
                   className="adm-btn-primary"
-                  disabled={saving}
+                  disabled={saving || loadingPageMenus}
                   onClick={() => handleSaveUnified('published')}
                   style={{
                     width: '100%',

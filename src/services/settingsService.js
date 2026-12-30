@@ -2,8 +2,25 @@ import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore'
 import { db } from '../firebase.js'
 import { logActivity } from './auditService.js'
 import { normalizeRtdbList, readWithRtdbFallback, writeRtdbNode } from './rtdbHelper.js'
+import { clearWebsiteCachesPreserveAuth, setLocalCacheEpoch } from '../utils/clientCache.js'
 
 const SETTINGS_RTDB_PATH = 'settings/general'
+
+const PUBLIC_CACHE_NODES_TO_PURGE = [
+  'public_cache/published_posts',
+  'public_cache/published_pages',
+  'public_cache/categories',
+  'public_cache/published_ncert',
+  'public_cache/published_pyq',
+  'public_cache/published_notes',
+  'public_cache/published_quizzes_quizzes',
+  'public_cache/menus',
+  'settings/exam_dates',
+  'settings/exam_countdown_table',
+  'settings/seo_global',
+  'settings/seo_robots',
+  'settings/comments',
+]
 
 export const DEFAULT_WEBSITE_SETTINGS = {
   siteName: 'Swadhyay',
@@ -45,6 +62,8 @@ export const DEFAULT_WEBSITE_SETTINGS = {
   showPracticeSolvedPdf: true,
   showPracticeUnsolvedPdf: true,
   adsEnabled: false,
+  forceCacheClearAt: 0,
+  forceCacheClearBy: '',
 }
 
 function normalizeWebsiteSettings(data = {}) {
@@ -65,6 +84,10 @@ export async function getWebsiteSettings() {
     return await readWithRtdbFallback({
       rtdbPath: SETTINGS_RTDB_PATH,
       normalizeRtdb: normalizeWebsiteSettings,
+      toRtdbPayload: (data) => ({
+        ...normalizeWebsiteSettings(data),
+        updatedAtMs: Number(data?.updatedAtMs || Date.now()),
+      }),
       firestoreFetcher: async () => {
         if (!db) return { ...DEFAULT_WEBSITE_SETTINGS }
         const snap = await getDoc(doc(db, 'website_settings', 'general'))
@@ -179,4 +202,76 @@ export async function savePdfVisibilitySettings({ showSolvedPdf, showUnsolvedPdf
   } catch {
     // ignore storage errors
   }
+}
+
+/**
+ * Purge public R2/RTDB caches, re-seed fresh public content from Firestore, and
+ * bump `forceCacheClearAt` so returning visitors automatically clear stale
+ * site caches on their next visit while preserving their login session.
+ */
+export async function forceClearAllUsersCache(user) {
+  if (!db) throw new Error('Firestore is not configured.')
+  const clearedAt = Date.now()
+  const clearedBy = user?.email || 'Admin'
+
+  await clearWebsiteCachesPreserveAuth()
+
+  await Promise.allSettled(
+    PUBLIC_CACHE_NODES_TO_PURGE.map((path) => writeRtdbNode(path, null)),
+  )
+
+  const [cmsMod, eduMod, menuMod, examDatesMod] = await Promise.all([
+    import('./cmsService.js'),
+    import('./eduService.js'),
+    import('./menuService.js'),
+    import('./examDatesService.js'),
+  ])
+
+  await Promise.allSettled([
+    cmsMod.listPublishedPosts(),
+    cmsMod.listPublishedPages(),
+    cmsMod.listCategories(),
+    eduMod.listPublishedNcertItems(),
+    eduMod.listPublishedPyqItems(),
+    eduMod.listPublishedNotes(),
+    eduMod.listPublishedQuizzes('quizzes'),
+    menuMod.listMenuItems(),
+    examDatesMod.listExamDates(),
+    examDatesMod.listExamCountdownRows(),
+  ])
+
+  await setDoc(
+    doc(db, 'website_settings', 'general'),
+    {
+      forceCacheClearAt: clearedAt,
+      forceCacheClearBy: clearedBy,
+      updatedBy: clearedBy,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  )
+
+  const snap = await getDoc(doc(db, 'website_settings', 'general'))
+  const latestSettings = normalizeWebsiteSettings(snap.exists() ? snap.data() || {} : {})
+
+  await writeRtdbNode(SETTINGS_RTDB_PATH, {
+    ...latestSettings,
+    forceCacheClearAt: clearedAt,
+    forceCacheClearBy: clearedBy,
+    updatedBy: clearedBy,
+    updatedAtMs: clearedAt,
+  })
+
+  setLocalCacheEpoch(clearedAt)
+
+  await logActivity({
+    user,
+    role: user?.role || 'admin',
+    action: 'FORCE_CLEAR_USER_CACHE',
+    module: 'settings',
+    recordId: 'general',
+    description: `Cleared public caches and bumped forceCacheClearAt=${clearedAt} for fresh visitor loads`,
+  })
+
+  return { clearedAt, clearedBy }
 }

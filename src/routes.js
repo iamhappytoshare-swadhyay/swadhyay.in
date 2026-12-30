@@ -72,25 +72,81 @@ export function normalizeRoutePath(rawPath = '/home') {
   return clean
 }
 
-export function navigateToPath(nextPath, { replace = false } = {}) {
+const NON_SPA_ASSET_REGEX = /\.(?:pdf|png|jpe?g|gif|webp|svg|ico|docx?|xlsx?|pptx?|zip|mp3|mp4|json|xml|txt)$/i
+
+export function resolveInternalPath(rawHref) {
+  if (!rawHref) return null
+  const href = String(rawHref).trim()
+  if (
+    !href ||
+    href === '#' ||
+    href.startsWith('javascript:') ||
+    href.startsWith('mailto:') ||
+    href.startsWith('tel:')
+  ) {
+    return null
+  }
+  const stripOriginIfInternal = (candidate) => {
+    const clean = String(candidate || '').trim()
+    const pathOnly = clean.split('?')[0].split('#')[0]
+    if (NON_SPA_ASSET_REGEX.test(pathOnly) || pathOnly.startsWith('/media/') || pathOnly.startsWith('/assets/')) {
+      return null
+    }
+    return clean
+  }
+  if (href.startsWith('#/')) {
+    return stripOriginIfInternal(href.slice(1))
+  }
+  if (href.startsWith('#') && href.length > 1) {
+    return stripOriginIfInternal(`/${href.slice(1).replace(/^\/+/, '')}`)
+  }
+  if (href.startsWith('/') && !href.startsWith('//')) {
+    return stripOriginIfInternal(href)
+  }
+  try {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://swadhyay.in'
+    const parsed = new URL(href, origin)
+    const host = parsed.hostname.toLowerCase()
+    const isSameSite =
+      (typeof window !== 'undefined' && parsed.origin === window.location.origin) ||
+      host === 'swadhyay.in' ||
+      host === 'www.swadhyay.in'
+    if (isSameSite) {
+      if (parsed.hash && parsed.hash.startsWith('#/')) {
+        return stripOriginIfInternal(parsed.hash.slice(1))
+      }
+      return stripOriginIfInternal(`${parsed.pathname || '/'}${parsed.search || ''}`)
+    }
+  } catch {
+    /* not a valid URL */
+  }
+  return null
+}
+
+export function isInternalHref(rawHref) {
+  return Boolean(resolveInternalPath(rawHref))
+}
+
+export function navigateToPath(nextPath, { replace = false, state = null } = {}) {
   if (typeof window === 'undefined') return
   const normalized = normalizeRoutePath(nextPath)
   const [pathOnly, queryPart] = normalized.split('?')
   const targetUrl = queryPart !== undefined ? `${pathOnly}?${queryPart}` : pathOnly
   const currentUrl = `${window.location.pathname || '/'}${window.location.search || ''}`
-  if (currentUrl !== targetUrl || window.location.hash) {
+  const nextState = state && typeof state === 'object' ? state : null
+  if (currentUrl !== targetUrl || window.location.hash || nextState) {
     try {
       if (replace) {
-        window.history.replaceState(null, '', targetUrl)
+        window.history.replaceState(nextState, '', targetUrl)
       } else {
-        window.history.pushState(null, '', targetUrl)
+        window.history.pushState(nextState, '', targetUrl)
       }
     } catch {
       window.location.assign(targetUrl)
       return
     }
   }
-  window.dispatchEvent(new CustomEvent('swadhyay_route_change', { detail: { path: targetUrl } }))
+  window.dispatchEvent(new CustomEvent('swadhyay_route_change', { detail: { path: targetUrl, state: nextState } }))
 }
 
 function extractHashPath() {

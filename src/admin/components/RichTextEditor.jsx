@@ -77,8 +77,8 @@ const ResizableImage = Image.extend({
     return {
       ...this.parent?.(),
       width: {
-        default: '320px',
-        parseHTML: (element) => element.getAttribute('data-sw-width') || element.style.width || element.getAttribute('width') || '320px',
+        default: '480px',
+        parseHTML: (element) => element.getAttribute('data-sw-width') || element.style.width || element.getAttribute('width') || '',
         renderHTML: (attributes) =>
           attributes.width
             ? {
@@ -86,6 +86,11 @@ const ResizableImage = Image.extend({
                 style: `width: ${attributes.width}; max-width: 100%; height: auto;`,
               }
             : {},
+      },
+      autoCap: {
+        default: false,
+        parseHTML: () => false,
+        renderHTML: () => ({}),
       },
       align: {
         default: 'right',
@@ -358,7 +363,7 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
   const [imageUrl, setImageUrl] = useState('')
   const [imageAlt, setImageAlt] = useState('')
   const [imageCaption, setImageCaption] = useState('')
-  const [imageWidth, setImageWidth] = useState('100%')
+  const [imageWidth, setImageWidth] = useState('480px')
   const [videoUrl, setVideoUrl] = useState('')
   const [mathExpr, setMathExpr] = useState('')
   const [mathDisplay, setMathDisplay] = useState(false)
@@ -485,10 +490,31 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
           reader.onerror = () => resolve('')
           reader.readAsDataURL(file)
         })
+      const readNaturalWidth = (file) =>
+        new Promise((resolve) => {
+          if (!file || typeof Image === 'undefined' || typeof URL === 'undefined') {
+            resolve(0)
+            return
+          }
+          const objUrl = URL.createObjectURL(file)
+          const probe = new Image()
+          probe.onload = () => {
+            const w = Number(probe.naturalWidth) || 0
+            URL.revokeObjectURL(objUrl)
+            resolve(w)
+          }
+          probe.onerror = () => {
+            URL.revokeObjectURL(objUrl)
+            resolve(0)
+          }
+          probe.src = objUrl
+        })
       try {
         const idToken = await getIdToken().catch(() => '')
         let pos = typeof insertPos === 'number' ? insertPos : editor.state.selection.from
         for (const file of files) {
+          const naturalWidth = await readNaturalWidth(file)
+          const targetWidth = naturalWidth > 0 && naturalWidth < 480 ? `${naturalWidth}px` : '480px'
           let imgSrc = ''
           if (idToken) {
             try {
@@ -518,7 +544,7 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
                 attrs: {
                   src: imgSrc,
                   alt: file.name || 'Image',
-                  width: '320px',
+                  width: targetWidth,
                   wrap: 'right',
                   align: 'right',
                 },
@@ -963,6 +989,7 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
         alt: imageAlt.trim(),
         title: imageCaption.trim() || imageAlt.trim(),
         width: imageWidth,
+        autoCap: imageWidth === '480px',
       })
       .run()
     if (imageCaption.trim()) {
@@ -971,7 +998,7 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
     setImageUrl('')
     setImageAlt('')
     setImageCaption('')
-    setImageWidth('100%')
+    setImageWidth('480px')
     setModal(null)
   }
 
@@ -1849,6 +1876,7 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
               onChange={(event) => setImageCaption(event.target.value)}
             />
             <select value={imageWidth} onChange={(event) => setImageWidth(event.target.value)}>
+              <option value="480px">Large (480px)</option>
               <option value="100%">Full Width (100%)</option>
               <option value="75%">Large (75%)</option>
               <option value="50%">Medium (50%)</option>
@@ -2298,8 +2326,8 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
                 : mode === 'preview_pc'
                   ? {
                       width: '100%',
-                      padding: '8px 10px',
-                      background: 'var(--surface, #ffffff)',
+                      padding: '0',
+                      background: 'transparent',
                     }
                   : undefined
             }

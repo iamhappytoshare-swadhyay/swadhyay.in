@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import katex from 'katex'
-import { renderMathInHtml } from '../utils/renderMathHtml.js'
+import { adjustNarrowFloatedImages, renderMathInHtml } from '../utils/renderMathHtml.js'
 import { postNeedsUniversalFrame } from '../utils/postValidator.js'
 
 const BASE_POST_CSS = `
@@ -1220,8 +1220,9 @@ export default function UniversalPostRenderer({
   }
 
   useEffect(() => {
-    if (useIframe) return
+    if (useIframe) return undefined
     applyProseDarkContrast(proseRef.current, activeTheme)
+    return adjustNarrowFloatedImages(proseRef.current)
   }, [useIframe, simpleHtml, activeTheme])
 
   if (!useIframe) {

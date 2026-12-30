@@ -29,7 +29,6 @@ import {
   RotateCcw,
   Save,
   Search,
-  Send,
   Smartphone,
   Table2,
   Tags,
@@ -333,22 +332,70 @@ export default function PostsManager({ onEditorOpenChange }) {
         mode,
       })
       dirtyRef.current = false
+      const prevPost = editingPost?.id ? editingPost : null
       const nextStatus =
-        mode === 'publish'
+        res.status ||
+        (mode === 'publish'
           ? 'published'
           : mode === 'schedule'
             ? 'scheduled'
-            : editingPost?.status === 'published'
+            : prevPost?.status === 'published'
               ? 'published'
-              : 'draft'
-      setEditingPost((prev) => ({
-        ...(prev || {}),
-        id: res.id,
-        slug: res.slug,
-        status: nextStatus,
-        hasUnpublishedChanges: res.savedToDraftBuffer,
-      }))
-      await loadData()
+              : 'draft')
+      const nowMs = Date.now()
+      const savedFields = res.contentPayload || {}
+      const updatedPostRecord = res.savedToDraftBuffer
+        ? {
+            ...(prevPost || {}),
+            id: res.id,
+            slug: res.slug,
+            status: prevPost?.status || 'published',
+            hasUnpublishedChanges: true,
+            draftSnapshot: {
+              ...savedFields,
+              savedAt: new Date(nowMs).toISOString(),
+            },
+            updatedAt: nowMs,
+          }
+        : {
+            ...(prevPost || {}),
+            ...savedFields,
+            id: res.id,
+            slug: res.slug,
+            status: nextStatus,
+            hasUnpublishedChanges: false,
+            draftSnapshot: null,
+            updatedAt: nowMs,
+            createdAt: prevPost?.createdAt || nowMs,
+            publishedAt:
+              nextStatus === 'published' ? prevPost?.publishedAt || nowMs : prevPost?.publishedAt || null,
+            views: prevPost?.views ?? 0,
+          }
+
+      if (safeForm.content !== form.content || res.slug !== form.slug) {
+        setForm((prev) => ({
+          ...prev,
+          slug: res.slug,
+          content: safeForm.content,
+        }))
+      }
+      setEditingPost(updatedPostRecord)
+      setPosts((prev) => {
+        const exists = prev.some((p) => p.id === res.id)
+        if (exists) {
+          return prev.map((p) => (p.id === res.id ? { ...p, ...updatedPostRecord } : p))
+        }
+        return [updatedPostRecord, ...prev]
+      })
+      if (Array.isArray(savedFields.tags) && savedFields.tags.length > 0) {
+        setAllTags((prev) => {
+          const existingNames = new Set(prev.map((t) => String(t.name || '').toLowerCase()))
+          const additions = savedFields.tags
+            .filter((name) => !existingNames.has(name.toLowerCase()))
+            .map((name) => ({ id: slugify(name, 'tag'), name, slug: slugify(name, 'tag') }))
+          return additions.length > 0 ? [...prev, ...additions] : prev
+        })
+      }
       setStatusMessage(
         res.savedToDraftBuffer
           ? 'Saved to unpublished draft buffer. Live published post remains unchanged.'
@@ -611,7 +658,6 @@ export default function PostsManager({ onEditorOpenChange }) {
                       cursor: saving ? 'not-allowed' : 'pointer',
                     }}
                   >
-                    <Send size={14} />
                     <span>
                       {saving
                         ? 'सेव हो रहा है...'
@@ -1358,7 +1404,6 @@ export default function PostsManager({ onEditorOpenChange }) {
                     cursor: saving ? 'not-allowed' : 'pointer',
                   }}
                 >
-                  <Send size={14} />
                   <span>
                     {saving
                       ? 'सेव हो रहा है...'
@@ -1502,55 +1547,48 @@ export default function PostsManager({ onEditorOpenChange }) {
 
   return (
     <>
-      <section className="admin-page-head">
-        <div>
-          <h1>Posts Manager</h1>
-          <p>
-            Write, schedule, revise, and publish study articles with Blogger-style rich editing and
-            KaTeX equations.
-          </p>
-        </div>
-        <div className="admin-quick-actions">
-          <button type="button" className="admin-pill-link" onClick={loadData} disabled={loading}>
-            <RefreshCw size={15} />
-            <span>Refresh</span>
-          </button>
-          <button type="button" className="admin-pill-link is-primary" onClick={openNewPost}>
-            <FilePlus2 size={15} />
-            <span>New Post</span>
-          </button>
-        </div>
-      </section>
+      <section className="admin-card pm-list-card">
+        <div className="pm-compact-bars">
+          <div className="pm-bar-row pm-bar-top">
+            <div className="cms-status-tabs" role="tablist">
+              {[
+                ['all', `All (${tabCounts.all})`],
+                ['published', `Published (${tabCounts.published})`],
+                ['draft', `Drafts (${tabCounts.draft})`],
+                ['scheduled', `Scheduled (${tabCounts.scheduled})`],
+                ['trashed', `Trash (${tabCounts.trashed})`],
+              ].map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={statusTab === key}
+                  className={statusTab === key ? 'cms-tab-btn is-active' : 'cms-tab-btn'}
+                  onClick={() => {
+                    setStatusTab(key)
+                    setSelectedIds([])
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
 
-      <section className="admin-card">
-        <div className="cms-toolbar-bar">
-          <div className="cms-status-tabs" role="tablist">
-            {[
-              ['all', `All (${tabCounts.all})`],
-              ['published', `Published (${tabCounts.published})`],
-              ['draft', `Drafts (${tabCounts.draft})`],
-              ['scheduled', `Scheduled (${tabCounts.scheduled})`],
-              ['trashed', `Trash (${tabCounts.trashed})`],
-            ].map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={statusTab === key}
-                className={statusTab === key ? 'cms-tab-btn is-active' : 'cms-tab-btn'}
-                onClick={() => {
-                  setStatusTab(key)
-                  setSelectedIds([])
-                }}
-              >
-                {label}
+            <div className="admin-quick-actions pm-top-actions">
+              <button type="button" className="admin-pill-link" onClick={loadData} disabled={loading}>
+                <RefreshCw size={14} />
+                <span>Refresh</span>
               </button>
-            ))}
+              <button type="button" className="admin-pill-link is-primary" onClick={openNewPost}>
+                <FilePlus2 size={14} />
+                <span>New Post</span>
+              </button>
+            </div>
           </div>
 
-          <div className="cms-filter-group">
-            <label className="admin-search">
-              <Search size={15} />
+          <div className="pm-bar-row pm-bar-filters">
+            <label className="admin-search pm-search-input">
+              <Search size={14} />
               <input
                 type="search"
                 placeholder="Search posts…"
@@ -1559,7 +1597,7 @@ export default function PostsManager({ onEditorOpenChange }) {
               />
             </label>
             <select
-              className="rte-select"
+              className="rte-select pm-cat-select"
               aria-label="Filter by category"
               value={categoryFilter}
               onChange={(event) => setCategoryFilter(event.target.value)}

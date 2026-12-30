@@ -1650,6 +1650,13 @@
     z-index: 999999 !important;
   }
 
+  html.sw-html-viewer-open,
+  body.sw-html-viewer-open {
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+  }
+
   body.sw-html-viewer-open > #root {
     display: none !important;
   }
@@ -1661,7 +1668,8 @@
     height: auto !important;
     min-height: 100vh !important;
     min-height: 100dvh !important;
-    overflow: visible !important;
+    overflow-x: clip !important;
+    overflow-y: visible !important;
   }
 
   .sw-html-viewer-modal .sw-html-viewer-body {
@@ -3542,14 +3550,12 @@ body.quiz-active.oneliner-scroll-active,
 html.oneliner-scroll-active,
 body.oneliner-scroll-active {
   overflow: visible !important;
-  overflow-y: auto !important;
   height: auto !important;
   max-height: none !important;
 }
 
-body.oneliner-scroll-active #root {
-  height: 100dvh;
-  overflow: hidden;
+body.oneliner-scroll-active > #root {
+  display: none !important;
 }
 
 body.oneliner-scroll-active .modern-quiz-player:not(.mqp-oneliner-backdrop) {
@@ -3558,13 +3564,10 @@ body.oneliner-scroll-active .modern-quiz-player:not(.mqp-oneliner-backdrop) {
 
 .mqp-oneliner-backdrop,
 .mqp-oneliner-backdrop.modern-quiz-player {
-  position: absolute !important;
-  top: 0 !important;
-  left: 0 !important;
-  right: 0 !important;
-  bottom: auto !important;
-  inset: 0 0 auto 0 !important;
+  position: relative !important;
+  inset: auto !important;
   z-index: 1000050 !important;
+  width: 100% !important;
   min-height: 100vh;
   min-height: 100dvh;
   height: auto !important;
@@ -3575,7 +3578,19 @@ body.oneliner-scroll-active .modern-quiz-player:not(.mqp-oneliner-backdrop) {
   align-items: stretch;
   justify-content: flex-start;
   padding: 0;
-  overflow: visible !important;
+  overflow-x: clip !important;
+  overflow-y: visible !important;
+}
+
+.mqp-oneliner-backdrop .mqp-oneliner-header {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  transition: transform 0.24s ease;
+}
+
+.mqp-oneliner-backdrop .mqp-oneliner-header.is-scroll-hidden {
+  transform: translateY(-105%);
 }
 
 .mqp-oneliner-modal {
@@ -3606,6 +3621,81 @@ body.oneliner-scroll-active .modern-quiz-player:not(.mqp-oneliner-backdrop) {
 .mqp-oneliner-header-left {
   min-width: 0;
   flex: 1;
+  display: flex;
+  align-items: center;
+}
+
+.sw-font-stepper {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1.5px solid #cbd5e1;
+  background: linear-gradient(135deg, #ffffff 0%, #f1f5f9 100%);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+  gap: 2px;
+}
+
+.sw-font-step-btn {
+  width: 30px;
+  height: 28px;
+  border: none;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%);
+  color: #ffffff;
+  font-size: 1.05rem;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.14s ease, filter 0.14s ease, opacity 0.14s ease;
+  user-select: none;
+}
+
+.sw-font-step-btn:hover:not(:disabled) {
+  filter: brightness(1.1);
+  transform: scale(1.05);
+}
+
+.sw-font-step-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.sw-font-step-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.sw-font-step-val {
+  min-width: 38px;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: #0f172a;
+  font-size: 0.92rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  user-select: none;
+}
+
+:root[data-theme="dark"] .sw-html-viewer-modal .sw-font-stepper,
+.sw-html-viewer-modal.theme-dark .sw-font-stepper {
+  border-color: rgba(148, 163, 184, 0.38);
+  background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.32);
+}
+
+:root[data-theme="dark"] .sw-html-viewer-modal .sw-font-step-val,
+.sw-html-viewer-modal.theme-dark .sw-font-step-val {
+  color: #f8fafc;
 }
 
 .mqp-oneliner-title-row {
@@ -3912,7 +4002,8 @@ body.oneliner-scroll-active .modern-quiz-player:not(.mqp-oneliner-backdrop) {
   color: #1d4ed8;
 }
 
-.mqp-oneliner-tts-btn.is-speaking {
+.mqp-oneliner-tts-btn.is-speaking,
+.mqp-oneliner-share-btn.is-copied {
   background: #dcfce7;
   color: #15803d;
   border-color: #86efac;

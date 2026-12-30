@@ -95,6 +95,9 @@ export function useArticleReader({ title = '', html = '', contentKey = '', ttsEn
 
     let startDist = 0
     let startScale = mobileZoomScaleRef.current
+    let activeScale = mobileZoomScaleRef.current
+    let rafId = 0
+    let pendingScale = null
 
     const getTouchDist = (touches) => {
       const dx = touches[0].clientX - touches[1].clientX
@@ -102,10 +105,22 @@ export function useArticleReader({ title = '', html = '', contentKey = '', ttsEn
       return Math.hypot(dx, dy)
     }
 
+    const applyFrame = () => {
+      rafId = 0
+      if (pendingScale === null) return
+      const nextScale = pendingScale
+      pendingScale = null
+      activeScale = nextScale
+      mobileZoomScaleRef.current = nextScale
+      const panel = el.closest('.article-panel') || el
+      panel.style.setProperty('--post-mobile-zoom', String(nextScale))
+    }
+
     const onTouchStart = (e) => {
       if (e.touches && e.touches.length === 2) {
         startDist = getTouchDist(e.touches)
         startScale = mobileZoomScaleRef.current
+        activeScale = startScale
       }
     }
 
@@ -113,14 +128,23 @@ export function useArticleReader({ title = '', html = '', contentKey = '', ttsEn
       if (e.touches && e.touches.length === 2 && startDist > 0) {
         e.preventDefault()
         const currDist = getTouchDist(e.touches)
-        const nextScale = Math.min(2.2, Math.max(0.85, Number((startScale * (currDist / startDist)).toFixed(2))))
-        setMobileZoomScale(nextScale)
+        pendingScale = Math.min(2.4, Math.max(0.85, Math.round(startScale * (currDist / startDist) * 100) / 100))
+        if (!rafId) {
+          rafId = window.requestAnimationFrame(applyFrame)
+        }
       }
     }
 
     const onTouchEnd = (e) => {
       if (!e.touches || e.touches.length < 2) {
-        startDist = 0
+        if (startDist > 0) {
+          startDist = 0
+          if (rafId) {
+            window.cancelAnimationFrame(rafId)
+            applyFrame()
+          }
+          setMobileZoomScale(activeScale)
+        }
       }
     }
 
@@ -129,6 +153,7 @@ export function useArticleReader({ title = '', html = '', contentKey = '', ttsEn
     el.addEventListener('touchend', onTouchEnd, { passive: true })
     el.addEventListener('touchcancel', onTouchEnd, { passive: true })
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId)
       el.removeEventListener('touchstart', onTouchStart)
       el.removeEventListener('touchmove', onTouchMove)
       el.removeEventListener('touchend', onTouchEnd)

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ExternalLink, X } from 'lucide-react'
 import { isExternalUrl, normalizeMenuPath } from '../services/menuService.js'
+import { resolveInternalPath } from '../routes.js'
 import { adjustNarrowFloatedImages, renderMathInHtml } from '../utils/renderMathHtml.js'
 import { slugify } from '../utils/slugify.js'
 import { hasDevanagari, translatePostToEnglish, translateTextsToEnglish } from '../utils/translateHtml.js'
 import { decodeUtf8B64 } from '../utils/swCodec.js'
-import { handleTemplateCardClick } from '../utils/templateActionHandler.js'
+import { clearSwDocParam, getEnclosingContainerTitle, handleTemplateCardClick } from '../utils/templateActionHandler.js'
+import { formatPostShareBreadcrumbs } from '../utils/postShareContext.js'
 import InteractiveInfoCard from './InteractiveInfoCard.jsx'
 import SwHtmlViewerModal from './SwHtmlViewerModal.jsx'
 
@@ -39,17 +41,41 @@ function matchesItemParam(item, param) {
   return key === p || compactKey === p.replace(/-/g, '') || String(item.id || '').toLowerCase() === p
 }
 
-function getPageBasePath(page) {
-  if (typeof window === 'undefined') return '/home'
+function pageSlugMatchesSegment(page, seg) {
+  const s = String(page?.slug || '').trim().toLowerCase()
+  const target = String(seg || '').trim().toLowerCase()
+  if (!s || !target) return false
+  if (s === target) return true
+  if ((s === 'kvs-nvs' || s === 'kvs' || s === 'kvs_nvs') && (target === 'kvs-nvs' || target === 'kvs' || target === 'kvs_nvs')) return true
+  if ((s === 'emrs' || s === 'emrs-portal') && (target === 'emrs' || target === 'emrs-portal')) return true
+  if ((s === 'upessc' || s === 'upessc-desk') && (target === 'upessc' || target === 'upessc-desk')) return true
+  return false
+}
+
+function isUrlOwnedByPage(page) {
+  if (typeof window === 'undefined' || !page) return false
   const pathname = (window.location.pathname || '/').replace(/\/+$/, '') || '/'
   const parts = pathname.split('/').filter(Boolean)
+  const slug = String(page?.slug || '').trim().toLowerCase()
+  if (parts.length === 0) return slug === 'home' || !slug
   if (parts[0]?.toLowerCase() === 'page' && parts[1]) {
-    return `/page/${parts[1]}`
+    return pageSlugMatchesSegment(page, parts[1])
   }
-  if (parts[0]) {
-    return `/${parts[0]}`
-  }
+  return pageSlugMatchesSegment(page, parts[0])
+}
+
+function getPageBasePath(page) {
   const slug = String(page?.slug || '').trim()
+  if (typeof window !== 'undefined' && isUrlOwnedByPage(page)) {
+    const pathname = (window.location.pathname || '/').replace(/\/+$/, '') || '/'
+    const parts = pathname.split('/').filter(Boolean)
+    if (parts[0]?.toLowerCase() === 'page' && parts[1]) {
+      return `/page/${parts[1]}`
+    }
+    if (parts[0]) {
+      return `/${parts[0]}`
+    }
+  }
   if (slug === 'upessc' || slug === 'emrs' || slug === 'kvs-nvs') return `/${slug}`
   return slug ? `/page/${slug}` : '/home'
 }
@@ -113,6 +139,7 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
   const [activeSubmenuId, setActiveSubmenuId] = useState('')
 
   const syncFromUrlOrDefault = useCallback(() => {
+    if (!isUrlOwnedByPage(page)) return
     const { menuParam, subParam } = readUrlMenuParams(page)
     if (menuParam) {
       const matchedMenu = menus.find((m) => matchesItemParam(m, menuParam))
@@ -129,7 +156,16 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
 
     const defMenuId = String(page?.defaultPageMenuId || '').trim()
     const defSubId = String(page?.defaultPageSubmenuId || '').trim()
-    const targetMenu = (defMenuId ? menus.find((m) => m.id === defMenuId) : null) || menus[0] || null
+    const hasMainPageBody = Boolean(
+      page?.showMainContent !== false &&
+        page?.content &&
+        String(page.content).replace(/<[^>]+>/g, '').trim(),
+    )
+    const targetMenu = defMenuId
+      ? menus.find((m) => m.id === defMenuId) || (hasMainPageBody ? null : menus[0] || null)
+      : hasMainPageBody
+        ? null
+        : menus[0] || null
     if (targetMenu) {
       setActiveMenuId(targetMenu.id)
       const subs = sortByOrder(targetMenu.submenus)
@@ -155,8 +191,6 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
       window.removeEventListener('swadhyay_route_change', onPopOrRoute)
     }
   }, [syncFromUrlOrDefault])
-
-  if (menus.length === 0) return null
 
   const activeMenu = menus.find((m) => m.id === activeMenuId) || null
   const activeSubmenus = activeMenu ? sortByOrder(activeMenu.submenus) : []
@@ -216,6 +250,11 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
 
   const [translatedMenuItem, setTranslatedMenuItem] = useState(null)
   const [activeHtmlPopup, setActiveHtmlPopup] = useState(null)
+
+  const handleCloseHtmlPopup = useCallback(() => {
+    setActiveHtmlPopup(null)
+    clearSwDocParam()
+  }, [])
 
   useEffect(() => {
     if (lang !== 'en' || !activeContentItem || !hasTextContent(activeContentItem.content)) {
@@ -305,6 +344,8 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
     syncUrlMenuParams(page, activeMenu, nextSub)
   }
 
+  if (menus.length === 0) return null
+
   return (
     <div className="page-menus-wrapper">
       <div className="page-menus-strip">
@@ -353,18 +394,22 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
       </div>
 
       {/* Page's own Interactive Card (right below Menu/Submenu bar, before selected Menu/Submenu data) */}
-      {showPageCard && page?.interactiveCard?.enabled ? (
-        <InteractiveInfoCard card={page.interactiveCard} />
-      ) : null}
+      {(() => {
+        const isUpessc = ['upessc', 'upessc-desk'].includes(String(page?.slug || '').trim().toLowerCase())
+        return (
+          <>
+            {!isUpessc && showPageCard && page?.interactiveCard?.enabled ? (
+              <InteractiveInfoCard card={page.interactiveCard} />
+            ) : null}
 
-      {mainPageContentNode}
+            {mainPageContentNode}
 
-      {/* Selected Menu / Submenu Content */}
-      {activeContentItem ? (
-        <>
-          {activeContentItem.interactiveCard?.enabled ? (
-            <InteractiveInfoCard card={activeContentItem.interactiveCard} />
-          ) : null}
+            {/* Selected Menu / Submenu Content */}
+            {activeContentItem ? (
+              <>
+                {!isUpessc && activeContentItem.interactiveCard?.enabled ? (
+                  <InteractiveInfoCard card={activeContentItem.interactiveCard} />
+                ) : null}
           {hasTextContent(activeContentItem.content) ? (
             <section className="panel article-panel page-menu-content-panel">
               {activeContentItem.url ? (
@@ -385,19 +430,52 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
                 }}
                 className="article-prose"
                 onClick={(e) => {
-                  if (handleTemplateCardClick(e, { onOpenHtmlPopup: setActiveHtmlPopup })) {
+                  const menuShareContext = [
+                    page?.title,
+                    activeMenu ? getLabel(activeMenu) : '',
+                    activeSubmenu ? getLabel(activeSubmenu) : '',
+                  ].filter(Boolean)
+                  if (
+                    handleTemplateCardClick(e, {
+                      onOpenHtmlPopup: setActiveHtmlPopup,
+                      shareContext: menuShareContext,
+                    })
+                  ) {
                     return
                   }
                   const htmlBtn = e.target.closest('[data-sw-html-toggle]')
                   if (htmlBtn) {
                     e.preventDefault()
+                    const containerTitle = getEnclosingContainerTitle(htmlBtn)
                     setActiveHtmlPopup({
-                      title: htmlBtn.getAttribute('data-title') || 'HTML',
+                      title: containerTitle || htmlBtn.getAttribute('data-title') || 'HTML',
                       html:
                         decodeUtf8B64(htmlBtn.getAttribute('data-raw-html-b64')) ||
                         htmlBtn.getAttribute('data-raw-html') ||
                         '',
                     })
+                    return
+                  }
+                  const link = e.target.closest('a')
+                  if (!link) return
+                  const rawHref = link.getAttribute('href') || ''
+                  if (e.ctrlKey || e.metaKey || e.shiftKey) return
+                  const internalPath = resolveInternalPath(rawHref)
+                  if (internalPath && onOpenPath) {
+                    e.preventDefault()
+                    const containerTitle = getEnclosingContainerTitle(link)
+                    const btnLabel = link.textContent?.replace(/\s+/g, ' ').trim() || ''
+                    const postShareTitle = formatPostShareBreadcrumbs([
+                      ...menuShareContext,
+                      containerTitle,
+                      btnLabel,
+                    ])
+                    onOpenPath(
+                      internalPath,
+                      containerTitle || postShareTitle
+                        ? { state: { containerTitle, postShareTitle } }
+                        : undefined,
+                    )
                   }
                 }}
                 dangerouslySetInnerHTML={{
@@ -412,7 +490,10 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
           ) : null}
         </>
       ) : null}
-      <SwHtmlViewerModal item={activeHtmlPopup} onClose={() => setActiveHtmlPopup(null)} />
+          </>
+        )
+      })()}
+      <SwHtmlViewerModal item={activeHtmlPopup} onClose={handleCloseHtmlPopup} />
     </div>
   )
 }

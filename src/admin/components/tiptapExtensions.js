@@ -1,6 +1,7 @@
 import { Extension, Mark, Node, mergeAttributes } from '@tiptap/core'
 import { Fragment } from '@tiptap/pm/model'
 import { ReactNodeViewRenderer } from '@tiptap/react'
+import { isInternalHref } from '../../routes.js'
 import { decodeUtf8B64, encodeUtf8B64 } from '../../utils/swCodec.js'
 import { getEffectContainerClasses, parseEffects } from '../../utils/swEffects.js'
 import { SwActionButtonView, SwContainerCardView, SwHtmlBlockView } from './SwBlockNodeViews.jsx'
@@ -421,8 +422,7 @@ export const ActionButton = Node.create({
         ...(ef.blinkDot ? { 'data-blink-dot': 'true' } : {}),
         ...(ef.liveBadge ? { 'data-live-badge': 'true' } : {}),
         href: url,
-        target: '_blank',
-        rel: 'noopener noreferrer',
+        ...(isInternalHref(url) ? {} : { target: '_blank', rel: 'noopener noreferrer' }),
         class: `sw-inline-btn sw-inline-btn--${tone} sw-chip-size-${size}${description ? ' sw-inline-btn--has-desc' : ''}${efCls ? ` ${efCls}` : ''}`,
       },
       ...children,
@@ -516,6 +516,7 @@ export const SwContainerCard = Node.create({
       subtitle: { default: '' },
       theme: { default: 'royal' },
       cols: { default: '1' },
+      effectsJson: { default: '{}' },
     }
   },
 
@@ -536,6 +537,10 @@ export const SwContainerCard = Node.create({
             subtitle: el.getAttribute('data-subtitle') || '',
             theme: el.getAttribute('data-theme') || 'royal',
             cols: el.getAttribute('data-cols') || '1',
+            effectsJson:
+              decodeUtf8B64(el.getAttribute('data-effects-b64')) ||
+              el.getAttribute('data-effects') ||
+              '{}',
           }
         },
         getContent: (el, schema) => {
@@ -562,6 +567,7 @@ export const SwContainerCard = Node.create({
                 shimmer: Boolean(item.shimmer),
                 blinkDot: Boolean(item.blinkDot),
                 liveBadge: Boolean(item.liveBadge),
+                effectsJson: item.effectsJson || '{}',
               })
               nodes.push(schema.nodes.paragraph.create(null, btn))
             } else if (item.kind === 'quiz' && schema.nodes.actionButton && schema.nodes.paragraph) {
@@ -581,6 +587,7 @@ export const SwContainerCard = Node.create({
                   shimmer: Boolean(item.shimmer),
                   blinkDot: Boolean(item.blinkDot),
                   liveBadge: Boolean(item.liveBadge),
+                  effectsJson: item.effectsJson || '{}',
                 }),
               )
             } else if (item.kind === 'date' && schema.nodes.paragraph) {
@@ -608,12 +615,18 @@ export const SwContainerCard = Node.create({
           subtitle: el.getAttribute('data-subtitle') || '',
           theme: el.getAttribute('data-theme') || 'royal',
           cols: el.getAttribute('data-cols') || '1',
+          effectsJson:
+            decodeUtf8B64(el.getAttribute('data-effects-b64')) ||
+            el.getAttribute('data-effects') ||
+            '{}',
         }),
       },
     ]
   },
 
   renderHTML({ HTMLAttributes }) {
+    const ef = parseEffects({ effectsJson: HTMLAttributes.effectsJson || '{}' })
+    const efCls = getEffectContainerClasses(ef)
     return [
       'div',
       {
@@ -622,7 +635,8 @@ export const SwContainerCard = Node.create({
         'data-subtitle': HTMLAttributes.subtitle || '',
         'data-theme': HTMLAttributes.theme || 'royal',
         'data-cols': HTMLAttributes.cols || '1',
-        class: `sw-container-card-placeholder sw-card-theme-${HTMLAttributes.theme || 'royal'} sw-container-cols-${HTMLAttributes.cols || '1'}`,
+        'data-effects-b64': encodeUtf8B64(HTMLAttributes.effectsJson || '{}'),
+        class: `sw-container-card-placeholder sw-card-theme-${HTMLAttributes.theme || 'royal'} sw-container-cols-${HTMLAttributes.cols || '1'}${efCls ? ` ${efCls}` : ''}`,
       },
       0,
     ]

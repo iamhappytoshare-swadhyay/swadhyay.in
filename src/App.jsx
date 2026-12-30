@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, startTransition, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import Header from './components/Header.jsx'
 import Navigation from './components/Navigation.jsx'
 import LeftSidebar from './components/LeftSidebar.jsx'
@@ -44,9 +44,24 @@ import {
 import { trackAnalyticsEvent } from './services/analyticsService.js'
 import { getGlobalSeoSettings } from './services/seoService.js'
 import { getWebsiteSettings } from './services/settingsService.js'
+import { listExamCountdownRows, listPublishedExamDates } from './services/examDatesService.js'
 import { navigateToPath, normalizeRoutePath, pathForCategory, readAdminSection, readDynamicSlug, readHash } from './routes.js'
 import Icon from './components/Icon.jsx'
 import { idbGet, idbSet } from './utils/idbCache.js'
+import { applyRemoteCacheEpochIfNeeded } from './utils/clientCache.js'
+
+function isQuizModalCurrentlyOpen() {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return false
+  return (
+    Boolean(document.querySelector('.mqp-modal-backdrop')) ||
+    window.history.state?.swadhyayModal === 'quiz-runner'
+  )
+}
+
+function isAdminRouteActive() {
+  if (typeof window === 'undefined') return false
+  return window.location.pathname.startsWith('/admin') || window.location.hash.startsWith('#/admin')
+}
 
 function lazyWithRetry(importer, retries = 2, delayMs = 600) {
   return lazy(async () => {
@@ -70,22 +85,43 @@ const AdminApp = lazyWithRetry(() => import('./admin/AdminApp.jsx'))
 function safeSetCachedList(key, list = []) {
   const safeList = Array.isArray(list) ? list : []
   void idbSet(key, safeList)
-  try {
-    const slim = safeList.map((item) => {
-      if (!item || typeof item !== 'object') return item
-      const { questions: _q, content: _c, ...rest } = item
-      return rest
-    })
-    localStorage.setItem(key, JSON.stringify(slim))
-  } catch {
+  const PROTECTED_CACHE_KEYS = new Set([
+    'swadhyay_cached_menus',
+    'swadhyay_cached_cats',
+    'swadhyay_site_settings',
+  ])
+  const writeLocal = () => {
+    const payload = JSON.stringify(
+      safeList.map((item) => {
+        if (!item || typeof item !== 'object') return item
+        const { questions: _q, content: _c, ...rest } = item
+        return rest
+      }),
+    )
     try {
-      for (let i = localStorage.length - 1; i >= 0; i -= 1) {
-        const k = localStorage.key(i)
-        if (k && (k.startsWith('swadhyay_cached_') || k.startsWith('firestore_'))) {
-          localStorage.removeItem(k)
+      localStorage.setItem(key, payload)
+    } catch {
+      try {
+        for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+          const k = localStorage.key(i)
+          if (
+            k &&
+            !PROTECTED_CACHE_KEYS.has(k) &&
+            (k.startsWith('swadhyay_cached_') || k.startsWith('firestore_'))
+          ) {
+            localStorage.removeItem(k)
+          }
         }
-      }
-    } catch {}
+        if (PROTECTED_CACHE_KEYS.has(key)) {
+          localStorage.setItem(key, payload)
+        }
+      } catch {}
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(writeLocal, { timeout: 2000 })
+  } else {
+    setTimeout(writeLocal, 0)
   }
 }
 
@@ -235,6 +271,7 @@ export default function App() {
   const [publishedPages, setPublishedPages] = useState(() => readCachedList('swadhyay_cached_pages'))
   const [pagesLoaded, setPagesLoaded] = useState(() => readCachedList('swadhyay_cached_pages').length > 0)
   const [dynamicCategories, setDynamicCategories] = useState(() => readCachedList('swadhyay_cached_cats'))
+  const [catsLoaded, setCatsLoaded] = useState(() => readCachedList('swadhyay_cached_cats').length > 0)
   const [publishedNcert, setPublishedNcert] = useState([])
   const [publishedPyq, setPublishedPyq] = useState(() => readCachedList('swadhyay_cached_pyq'))
   const [publishedNotes, setPublishedNotes] = useState(() => readCachedList('swadhyay_cached_notes'))
@@ -264,6 +301,15 @@ export default function App() {
       return []
     }
   })
+  const [menusLoaded, setMenusLoaded] = useState(() => {
+    try {
+      const cached = localStorage.getItem('swadhyay_cached_menus')
+      const parsed = cached ? JSON.parse(cached) : []
+      return Array.isArray(parsed) && parsed.length > 0
+    } catch {
+      return false
+    }
+  })
   const [siteSettings, setSiteSettings] = useState(() => {
     try {
       const cached = localStorage.getItem('swadhyay_site_settings')
@@ -273,7 +319,15 @@ export default function App() {
     }
   })
   const [seoSettings, setSeoSettings] = useState(null)
-  const [allIndiaRank, setAllIndiaRank] = useState(PAUSE_AIR_LEADERBOARD ? '—' : '00')
+  const [allIndiaRank, setAllIndiaRank] = useState(() => {
+    if (PAUSE_AIR_LEADERBOARD) return '—'
+    try {
+      const cachedAir = localStorage.getItem('swadhyay_cached_air')
+      return cachedAir ? cachedAir : '—'
+    } catch {
+      return '—'
+    }
+  })
 
   const fetchUserRank = useCallback(async () => {
     if (PAUSE_AIR_LEADERBOARD) {
@@ -283,24 +337,36 @@ export default function App() {
     try {
       const list = await listLeaderboardEntries(user)
       const me = list.find((e) => e.isCurrentUser)
-      if (me && me.rank) {
-        setAllIndiaRank(me.rank)
-      } else {
-        setAllIndiaRank('00')
-      }
+      const nextRank = me && me.rank ? String(me.rank) : '00'
+      setAllIndiaRank(nextRank)
+      try {
+        localStorage.setItem('swadhyay_cached_air', nextRank)
+      } catch {}
     } catch {
-      setAllIndiaRank('00')
+      setAllIndiaRank((prev) => (prev && prev !== '—' ? prev : '00'))
     }
   }, [user])
 
   useEffect(() => {
-    fetchUserRank()
+    let idleId = 0
+    let timerId = 0
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(() => {
+        void fetchUserRank()
+      }, { timeout: 1200 })
+    } else {
+      timerId = window.setTimeout(() => {
+        void fetchUserRank()
+      }, 700)
+    }
     const handleQuizDone = () => {
       fetchUserRank()
     }
     window.addEventListener('swadhyay_quiz_completed', handleQuizDone)
     window.addEventListener('swadhyay_student_code_changed', handleQuizDone)
     return () => {
+      if (idleId && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId)
+      if (timerId) clearTimeout(timerId)
       window.removeEventListener('swadhyay_quiz_completed', handleQuizDone)
       window.removeEventListener('swadhyay_student_code_changed', handleQuizDone)
     }
@@ -338,6 +404,7 @@ export default function App() {
   }, [])
 
   const updateCachedMenus = useCallback((list) => {
+    setMenusLoaded(true)
     if (Array.isArray(list) && list.length > 0) {
       setMenuItems(list)
       safeSetCachedList('swadhyay_cached_menus', list)
@@ -371,13 +438,16 @@ export default function App() {
         listMenuItems(),
         getWebsiteSettings(),
         getGlobalSeoSettings(),
+        listPublishedExamDates(),
+        listExamCountdownRows(),
       ])
       const [postsRes, pagesRes, catsRes, ncertRes, pyqRes, notesRes, quizRes, practiceRes, ncertQuizRes, menuRes, settingsRes, seoRes] = results
       if (postsRes.status === 'fulfilled') updateCachedPosts(postsRes.value)
       if (pagesRes.status === 'fulfilled') updateCachedPages(pagesRes.value)
       if (catsRes.status === 'fulfilled') {
         setDynamicCategories(catsRes.value)
-        try { localStorage.setItem('swadhyay_cached_cats', JSON.stringify(catsRes.value || [])) } catch {}
+        setCatsLoaded(true)
+        safeSetCachedList('swadhyay_cached_cats', catsRes.value || [])
       }
       if (ncertRes.status === 'fulfilled') setPublishedNcert(ncertRes.value)
       if (pyqRes.status === 'fulfilled') {
@@ -399,8 +469,18 @@ export default function App() {
       }
       if (menuRes.status === 'fulfilled') updateCachedMenus(menuRes.value)
       if (settingsRes.status === 'fulfilled' && settingsRes.value) {
-        setSiteSettings(settingsRes.value)
-        try { localStorage.setItem('swadhyay_site_settings', JSON.stringify(settingsRes.value)) } catch {}
+        const latestSettings = settingsRes.value
+        setSiteSettings(latestSettings)
+        const adminActive = isAdminRouteActive()
+        const cacheRes = await applyRemoteCacheEpochIfNeeded(latestSettings.forceCacheClearAt, {
+          allowReload: !adminActive && !isQuizModalCurrentlyOpen(),
+        })
+        if (cacheRes.reloaded) return
+        try { localStorage.setItem('swadhyay_site_settings', JSON.stringify(latestSettings)) } catch {}
+        if (cacheRes.cleared && cacheRes.hadPriorCache && !adminActive) {
+          void refreshPublicContent()
+          return
+        }
       }
       if (seoRes.status === 'fulfilled' && seoRes.value) {
         setSeoSettings(seoRes.value)
@@ -411,6 +491,8 @@ export default function App() {
     } finally {
       setContentLoading(false)
       setPagesLoaded(true)
+      setMenusLoaded(true)
+      setCatsLoaded(true)
     }
   }, [updateCachedPosts, updateCachedPages, updateCachedMenus, updateCachedQuizzes])
 
@@ -421,7 +503,8 @@ export default function App() {
       idbGet('swadhyay_cached_posts'),
       idbGet('swadhyay_cached_quizzes'),
       idbGet('swadhyay_cached_menus'),
-    ]).then(([idbPages, idbPosts, idbQuizzes, idbMenus]) => {
+      idbGet('swadhyay_cached_cats'),
+    ]).then(([idbPages, idbPosts, idbQuizzes, idbMenus, idbCats]) => {
       if (!active) return
       if (Array.isArray(idbPages) && idbPages.length > 0) {
         setPublishedPages((prev) => (prev && prev.length > 0 ? prev : idbPages))
@@ -437,20 +520,101 @@ export default function App() {
       }
       if (Array.isArray(idbMenus) && idbMenus.length > 0) {
         setMenuItems((prev) => (prev && prev.length > 0 ? prev : idbMenus))
+        setMenusLoaded(true)
+      }
+      if (Array.isArray(idbCats) && idbCats.length > 0) {
+        setDynamicCategories((prev) => (prev && prev.length > 0 ? prev : idbCats))
+        setCatsLoaded(true)
       }
     })
     const safetyTimer = setTimeout(() => {
       if (active) {
         setContentLoading(false)
         setPagesLoaded(true)
+        setMenusLoaded(true)
+        setCatsLoaded(true)
       }
-    }, 12000)
+    }, 35000)
+
+    const runSecondaryFetches = () => {
+      if (!active) return []
+      const deferred = []
+      if (!needsNcertNow) {
+        deferred.push(
+          listPublishedNcertItems()
+            .then((list) => {
+              if (active) startTransition(() => setPublishedNcert(list))
+            })
+            .catch(() => {}),
+          listPublishedQuizzes('quizzes', 'ncert')
+            .then((list) => {
+              if (!active) return
+              startTransition(() => setPublishedNcertQuizzes(list))
+              safeSetCachedList('swadhyay_cached_ncert_quizzes', list || [])
+            })
+            .catch(() => {}),
+        )
+      }
+      if (!needsPyqNow) {
+        deferred.push(
+          listPublishedPyqItems()
+            .then((list) => {
+              if (!active) return
+              startTransition(() => setPublishedPyq(list))
+              try { localStorage.setItem('swadhyay_cached_pyq', JSON.stringify(list || [])) } catch {}
+            })
+            .catch(() => {}),
+        )
+      }
+      if (!needsNotesNow) {
+        deferred.push(
+          listPublishedNotes()
+            .then((list) => {
+              if (!active) return
+              startTransition(() => setPublishedNotes(list))
+              try { localStorage.setItem('swadhyay_cached_notes', JSON.stringify(list || [])) } catch {}
+              if (Array.isArray(list) && list.length > 0) setContentLoading(false)
+            })
+            .catch(() => {}),
+        )
+      }
+      if (!needsTimerNow) {
+        deferred.push(
+          listPublishedExamDates().catch(() => {}),
+          listExamCountdownRows().catch(() => {}),
+        )
+      }
+      return deferred
+    }
+
+    const startView = readHash()
+    const needsNcertNow = startView === 'ncert'
+    const needsPyqNow = startView === 'pyq'
+    const needsNotesNow = startView === 'notes'
+    const needsQuizzesNow = startView === 'quiz' || startView === 'home'
+    const needsPracticeNow = startView === 'practice'
+    const needsTimerNow = startView === 'timer'
 
     const pMenus = listMenuItems()
       .then((list) => {
         if (active) updateCachedMenus(list)
       })
       .catch(() => {})
+      .finally(() => {
+        if (active) setMenusLoaded(true)
+      })
+
+    const pCats = listCategories()
+      .then((list) => {
+        if (!active) return
+        setDynamicCategories(list)
+        setCatsLoaded(true)
+        safeSetCachedList('swadhyay_cached_cats', list || [])
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setCatsLoaded(true)
+      })
 
     const pPosts = listPublishedPosts()
       .then((list) => {
@@ -465,74 +629,109 @@ export default function App() {
         if (active) updateCachedPages(list)
       })
       .catch(() => {})
+      .finally(() => {
+        if (active) setPagesLoaded(true)
+      })
 
-    const pCats = listCategories()
-      .then((list) => {
+    const fetchQuizList = () =>
+      listPublishedQuizzes('quizzes', 'quiz')
+        .then((list) => {
+          if (!active) return
+          updateCachedQuizzes(list)
+          if (Array.isArray(list) && list.length > 0) setContentLoading(false)
+        })
+        .catch(() => {})
+
+    const fetchPracticeList = () =>
+      listPublishedQuizzes('quizzes', 'practice')
+        .then((list) => {
+          if (!active) return
+          startTransition(() => setPublishedPracticeSets(list))
+          safeSetCachedList('swadhyay_cached_practice_sets', list || [])
+        })
+        .catch(() => {})
+
+    const immediatePromises = [pPosts, pPages, pMenus, pCats]
+    if (needsQuizzesNow) immediatePromises.push(fetchQuizList())
+    if (needsPracticeNow) immediatePromises.push(fetchPracticeList())
+    if (needsNcertNow) {
+      immediatePromises.push(
+        listPublishedNcertItems()
+          .then((list) => {
+            if (active) setPublishedNcert(list)
+          })
+          .catch(() => {}),
+        listPublishedQuizzes('quizzes', 'ncert')
+          .then((list) => {
+            if (!active) return
+            setPublishedNcertQuizzes(list)
+            safeSetCachedList('swadhyay_cached_ncert_quizzes', list || [])
+          })
+          .catch(() => {}),
+      )
+    }
+    if (needsPyqNow) {
+      immediatePromises.push(
+        listPublishedPyqItems()
+          .then((list) => {
+            if (!active) return
+            setPublishedPyq(list)
+            try { localStorage.setItem('swadhyay_cached_pyq', JSON.stringify(list || [])) } catch {}
+          })
+          .catch(() => {}),
+      )
+    }
+    if (needsNotesNow) {
+      immediatePromises.push(
+        listPublishedNotes()
+          .then((list) => {
+            if (!active) return
+            setPublishedNotes(list)
+            try { localStorage.setItem('swadhyay_cached_notes', JSON.stringify(list || [])) } catch {}
+            if (Array.isArray(list) && list.length > 0) setContentLoading(false)
+          })
+          .catch(() => {}),
+      )
+    }
+    if (needsTimerNow) {
+      immediatePromises.push(
+        listPublishedExamDates().catch(() => {}),
+        listExamCountdownRows().catch(() => {}),
+      )
+    }
+
+    let deferredTimer = 0
+    let deferredIdleId = 0
+    Promise.allSettled(immediatePromises)
+      .then(() => {
         if (!active) return
-        setDynamicCategories(list)
-        try { localStorage.setItem('swadhyay_cached_cats', JSON.stringify(list || [])) } catch {}
+        try {
+          localStorage.setItem('swadhyay_public_sync_ts', String(Date.now()))
+        } catch {}
+        const startDeferred = () => {
+          if (!active) return
+          const extra = runSecondaryFetches()
+          if (!needsQuizzesNow) extra.push(fetchQuizList())
+          if (!needsPracticeNow) extra.push(fetchPracticeList())
+          void Promise.allSettled(extra)
+        }
+        if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+          deferredIdleId = window.requestIdleCallback(startDeferred, { timeout: 1200 })
+        } else {
+          deferredTimer = window.setTimeout(startDeferred, 800)
+        }
       })
-      .catch(() => {})
-
-    const pNcert = listPublishedNcertItems()
-      .then((list) => {
-        if (active) setPublishedNcert(list)
+      .finally(() => {
+        clearTimeout(safetyTimer)
+        if (active) setContentLoading(false)
       })
-      .catch(() => {})
-
-    const pPyq = listPublishedPyqItems()
-      .then((list) => {
-        if (!active) return
-        setPublishedPyq(list)
-        try { localStorage.setItem('swadhyay_cached_pyq', JSON.stringify(list || [])) } catch {}
-      })
-      .catch(() => {})
-
-    const pNotes = listPublishedNotes()
-      .then((list) => {
-        if (!active) return
-        setPublishedNotes(list)
-        try { localStorage.setItem('swadhyay_cached_notes', JSON.stringify(list || [])) } catch {}
-        if (Array.isArray(list) && list.length > 0) setContentLoading(false)
-      })
-      .catch(() => {})
-
-    const pQuiz = listPublishedQuizzes('quizzes', 'quiz')
-      .then((list) => {
-        if (!active) return
-        updateCachedQuizzes(list)
-        if (Array.isArray(list) && list.length > 0) setContentLoading(false)
-      })
-      .catch(() => {})
-
-    const pPractice = listPublishedQuizzes('quizzes', 'practice')
-      .then((list) => {
-        if (!active) return
-        setPublishedPracticeSets(list)
-        safeSetCachedList('swadhyay_cached_practice_sets', list || [])
-      })
-      .catch(() => {})
-
-    const pNcertQuiz = listPublishedQuizzes('quizzes', 'ncert')
-      .then((list) => {
-        if (!active) return
-        setPublishedNcertQuizzes(list)
-        safeSetCachedList('swadhyay_cached_ncert_quizzes', list || [])
-      })
-      .catch(() => {})
-
-    Promise.allSettled([pPosts, pPages, pCats, pNcert, pPyq, pNotes, pQuiz, pPractice, pNcertQuiz, pMenus]).then(() => {
-      if (!active) return
-      try {
-        localStorage.setItem('swadhyay_public_sync_ts', String(Date.now()))
-      } catch {}
-    }).finally(() => {
-      clearTimeout(safetyTimer)
-      if (active) setContentLoading(false)
-    })
     return () => {
       active = false
       clearTimeout(safetyTimer)
+      if (deferredTimer) clearTimeout(deferredTimer)
+      if (deferredIdleId && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(deferredIdleId)
+      }
     }
   }, [isAdmin, updateCachedPosts, updateCachedPages, updateCachedMenus, updateCachedQuizzes])
 
@@ -565,7 +764,7 @@ export default function App() {
   // Revalidate lightweight R2 metadata on tab focus/visibility (throttled) and sync across tabs via storage events.
   useEffect(() => {
     let lastFocusCheckTs = Date.now()
-    const FOCUS_REVALIDATE_THROTTLE_MS = 15000
+    const FOCUS_REVALIDATE_THROTTLE_MS = 120000
 
     function onOnline() {
       if (!isAdmin) {
@@ -583,6 +782,10 @@ export default function App() {
       if (typeof document !== 'undefined' && document.hidden) return
       const now = Date.now()
       if (now - lastFocusCheckTs < FOCUS_REVALIDATE_THROTTLE_MS) return
+      try {
+        const lastSyncTs = Number(localStorage.getItem('swadhyay_public_sync_ts') || 0)
+        if (lastSyncTs > 0 && now - lastSyncTs < FOCUS_REVALIDATE_THROTTLE_MS) return
+      } catch {}
       lastFocusCheckTs = now
       refreshPublicContent()
     }
@@ -618,15 +821,23 @@ export default function App() {
 
   useEffect(() => {
     getWebsiteSettings()
-      .then((settings) => {
+      .then(async (settings) => {
         setSiteSettings(settings)
+        const adminActive = isAdminRouteActive()
+        const cacheRes = await applyRemoteCacheEpochIfNeeded(settings?.forceCacheClearAt, {
+          allowReload: !adminActive && !isQuizModalCurrentlyOpen(),
+        })
+        if (cacheRes.reloaded) return
         try {
           localStorage.setItem('swadhyay_site_settings', JSON.stringify(settings))
         } catch {}
+        if (cacheRes.cleared && cacheRes.hadPriorCache && !adminActive) {
+          void refreshPublicContent()
+        }
       })
       .catch(() => {})
     getGlobalSeoSettings().then(setSeoSettings).catch(() => {})
-  }, [])
+  }, [refreshPublicContent])
 
   useEffect(() => {
     const trimmed = String(query || '').trim()
@@ -1096,6 +1307,11 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    const hash = typeof window !== 'undefined' ? window.location.hash || '' : ''
+    if (hash && !hash.startsWith('#/')) {
+      skipScroll.current = false
+      return
+    }
     if (skipScroll.current) {
       skipScroll.current = false
       return
@@ -1103,12 +1319,77 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }, [view, routeSlug])
 
-  function navigate(path) {
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return undefined
+    let active = true
+    let observer = null
+    let fallbackTimer = 0
+    let highlightTimer = 0
+
+    const scrollToHashAnchor = () => {
+      const rawHash = window.location.hash || ''
+      if (!rawHash || rawHash.startsWith('#/')) return
+      let targetId = ''
+      try {
+        targetId = decodeURIComponent(rawHash.slice(1)).trim()
+      } catch {
+        targetId = rawHash.slice(1).trim()
+      }
+      if (!targetId) return
+
+      const tryFocusElement = () => {
+        if (!active) return false
+        const el = document.getElementById(targetId)
+        if (!el) return false
+        window.requestAnimationFrame(() => {
+          if (!active) return
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          el.classList.add('sw-anchor-highlight')
+          if (highlightTimer) clearTimeout(highlightTimer)
+          highlightTimer = window.setTimeout(() => {
+            el.classList.remove('sw-anchor-highlight')
+          }, 2400)
+        })
+        return true
+      }
+
+      if (tryFocusElement()) return
+
+      if (observer) observer.disconnect()
+      observer = new MutationObserver(() => {
+        if (tryFocusElement() && observer) {
+          observer.disconnect()
+          observer = null
+        }
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+
+      if (fallbackTimer) clearTimeout(fallbackTimer)
+      fallbackTimer = window.setTimeout(() => {
+        if (observer) {
+          observer.disconnect()
+          observer = null
+        }
+      }, 6000)
+    }
+
+    scrollToHashAnchor()
+    window.addEventListener('hashchange', scrollToHashAnchor)
+    return () => {
+      active = false
+      window.removeEventListener('hashchange', scrollToHashAnchor)
+      if (observer) observer.disconnect()
+      if (fallbackTimer) clearTimeout(fallbackTimer)
+      if (highlightTimer) clearTimeout(highlightTimer)
+    }
+  }, [view, routeSlug])
+
+  function navigate(path, options) {
     const cleanTarget = normalizeRoutePath(path)
     setQuery('')
     setLeftOpen(false)
     setRightOpen(false)
-    navigateToPath(cleanTarget)
+    navigateToPath(cleanTarget, options)
   }
 
   function openCategory(id) {
@@ -1160,7 +1441,7 @@ export default function App() {
     navigate(item.path)
   }
 
-  if (authLoading && !user) {
+  if (view === 'admin' && authLoading && !user) {
     return (
       <div
         className="app-auth-loading-screen"
@@ -1171,8 +1452,8 @@ export default function App() {
           alignItems: 'center',
           justifyContent: 'center',
           gap: 16,
-          background: 'var(--surface-bg, #0f172a)',
-          color: 'var(--text, #f9fafb)',
+          background: 'var(--bg, #f3f5f8)',
+          color: 'var(--text, #1a2332)',
         }}
       >
         <div
@@ -1370,6 +1651,7 @@ export default function App() {
         view={view}
         routeSlug={routeSlug}
         menuItems={menuItems}
+        menusLoaded={menusLoaded}
         publishedPages={publishedPages}
         publishedPosts={publishedPosts}
         user={user}
@@ -1381,6 +1663,7 @@ export default function App() {
           t={t}
           category={category}
           dynamicCategories={dynamicCategories}
+          catsLoaded={catsLoaded}
           open={leftOpen}
           user={user}
           onSelect={openCategory}

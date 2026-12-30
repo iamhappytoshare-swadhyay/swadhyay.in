@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from '../context/AuthContext.jsx'
 import Icon from './Icon.jsx'
 import { isAndroid, isInAppBrowser } from '../utils/browserDetection.js'
+import { lockBodyScroll, unlockBodyScroll } from '../utils/scrollLock.js'
 
 function GoogleMark() {
   return (
@@ -72,11 +73,11 @@ export default function LoginPromptModal({ t }) {
     if (isOpen) {
       window.addEventListener('keydown', onKeyDown)
       // Prevent background scrolling while modal is open
-      document.body.style.overflow = 'hidden'
+      lockBodyScroll()
     }
     return () => {
       window.removeEventListener('keydown', onKeyDown)
-      document.body.style.overflow = ''
+      if (isOpen) unlockBodyScroll()
     }
   }, [isOpen, handleDismiss])
 

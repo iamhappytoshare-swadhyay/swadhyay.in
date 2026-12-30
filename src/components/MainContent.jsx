@@ -1,13 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { BookOpen, ClipboardCheck, FileText } from 'lucide-react'
+import { BookOpen, Check, ClipboardCheck, FileText, Share2 } from 'lucide-react'
 import Icon from './Icon.jsx'
 import ErrorBoundary from './ErrorBoundary.jsx'
-import PostCommentsSection from './PostCommentsSection.jsx'
-import UniversalPostRenderer from './UniversalPostRenderer.jsx'
-import ExamDatesPage from './ExamDatesPage.jsx'
-import InteractiveInfoCard from './InteractiveInfoCard.jsx'
+const PostCommentsSection = lazy(() => import('./PostCommentsSection.jsx'))
+const UniversalPostRenderer = lazy(() => import('./UniversalPostRenderer.jsx'))
+const ExamDatesPage = lazy(() => import('./ExamDatesPage.jsx'))
+const InteractiveInfoCard = lazy(() => import('./InteractiveInfoCard.jsx'))
+const SwHtmlViewerModal = lazy(() => import('./SwHtmlViewerModal.jsx'))
 import PageMenuBar from './PageMenuBar.jsx'
-import SwHtmlViewerModal from './SwHtmlViewerModal.jsx'
 
 const QuizRunnerModal = lazy(() => import('./QuizRunnerModal.jsx'))
 const QuizLeaderboardModal = lazy(() => import('./QuizLeaderboardModal.jsx'))
@@ -16,7 +16,7 @@ const BookmarkedQuizModal = lazy(() => import('./BookmarkedQuizModal.jsx'))
 import { useAuth } from '../context/AuthContext.jsx'
 import { PAUSE_GLOBAL_LEADERBOARD } from '../config/featureFlags.js'
 import { trackAnalyticsEvent } from '../services/analyticsService.js'
-import { getPublishedPostBySlugOrId } from '../services/cmsService.js'
+import { getPublishedPostBySlugOrId, loadExternalPageMenus } from '../services/cmsService.js'
 import {
   BOOKMARK_CHANGED_EVENT,
   claimStudentCode,
@@ -49,11 +49,75 @@ import {
   matchesQuizCategory,
   subscribeQuizFilterChips,
 } from '../services/eduService.js'
-import { isStudentView, navigateToPath } from '../routes.js'
+import { isStudentView, navigateToPath, resolveInternalPath } from '../routes.js'
+import { idbGet } from '../utils/idbCache.js'
 import { toMillis } from '../utils/slugify.js'
 import { getOrCreateStudentCode, getStoredStudentCode, getStoredStudentName, saveStudentCode, saveStudentName } from '../utils/studentCode.js'
-import { extractHeadingsAndInjectIds, formatExplanationText, renderMathInHtml } from '../utils/renderMathHtml.js'
-import { handleTemplateCardClick } from '../utils/templateActionHandler.js'
+import { adjustNarrowFloatedImages, extractHeadingsAndInjectIds, formatExplanationText, renderMathInHtml } from '../utils/renderMathHtml.js'
+import { clearSwDocParam, getEnclosingContainerTitle, handleTemplateCardClick, restoreSwDocPopupFromUrl } from '../utils/templateActionHandler.js'
+import {
+  copyPostShareLinkToClipboard,
+  formatPostShareBreadcrumbs,
+  getCachedPostContainerTitle,
+  getCachedPostShareTitleLine,
+  warmPostShareContextIndex,
+} from '../utils/postShareContext.js'
+
+function stripSummaryOneLinerPrefix(rawTitle) {
+  const text = String(rawTitle || '').trim()
+  if (!text) return ''
+  const stripped = text
+    .replace(/^(?:सारांश|वन\s*लाइनर|1\s*लाइनर|one[\s-]*liner|summary)\s*(?:[-–—:|/]+|\s+)\s*/i, '')
+    .trim()
+  return stripped || text
+}
+
+function useHydratedPageMenus(rawPage) {
+  const [extMenus, setExtMenus] = useState(null)
+  const [loadingMenus, setLoadingMenus] = useState(false)
+  const needsExternal = Boolean(
+    rawPage?.id &&
+      rawPage?.pageMenusExternal === 'rtdb' &&
+      (!Array.isArray(rawPage.pageMenus) || rawPage.pageMenus.length === 0),
+  )
+
+  useEffect(() => {
+    if (!needsExternal) {
+      setExtMenus(null)
+      setLoadingMenus(false)
+      return undefined
+    }
+    let cancelled = false
+    let hasCached = false
+    setLoadingMenus(true)
+    void idbGet(`swadhyay_page_menus_${rawPage.id}`).then((rec) => {
+      if (!cancelled && rec && Array.isArray(rec.menus) && rec.menus.length > 0) {
+        hasCached = true
+        setExtMenus((prev) => (prev && prev.length > 0 ? prev : rec.menus))
+        setLoadingMenus(false)
+      }
+    })
+    loadExternalPageMenus(rawPage.id)
+      .then((menus) => {
+        if (!cancelled) setExtMenus(Array.isArray(menus) ? menus : [])
+      })
+      .catch(() => {
+        if (!cancelled && !hasCached) setExtMenus([])
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingMenus(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [needsExternal, rawPage?.id])
+
+  const hydratedPage = useMemo(
+    () => (rawPage && extMenus !== null ? { ...rawPage, pageMenus: extMenus } : rawPage),
+    [rawPage, extMenus],
+  )
+  return { page: hydratedPage, loadingMenus }
+}
 
 function TocJumpPills({ headings }) {
   if (!Array.isArray(headings) || headings.length < 2) return null
@@ -389,23 +453,83 @@ function getPostExcerpt(post) {
   return 'विस्तार से अध्ययन करने और संपूर्ण विवरण देखने के लिए यहाँ क्लिक करें...'
 }
 
-function PostCardsGrid({ posts, onOpenPath }) {
+const LIST_PAGE_SIZE = 18
+
+function PostCardsGrid({ posts, publishedPages = [], lang = 'hi', onOpenPath }) {
+  const [visibleLimit, setVisibleLimit] = useState(LIST_PAGE_SIZE)
+  const [copiedPostId, setCopiedPostId] = useState('')
+  const copiedTimerRef = useRef(null)
+  const firstPostId = posts?.[0]?.id || ''
+  useEffect(() => {
+    setVisibleLimit(LIST_PAGE_SIZE)
+  }, [posts?.length, firstPostId])
+  useEffect(() => () => {
+    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+  }, [])
+  useEffect(() => {
+    if (!Array.isArray(publishedPages) || publishedPages.length === 0) return undefined
+    let idleId = 0
+    let timerId = 0
+    const runWarm = () => {
+      void warmPostShareContextIndex(publishedPages, lang)
+    }
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(runWarm, { timeout: 1500 })
+    } else {
+      timerId = window.setTimeout(runWarm, 600)
+    }
+    return () => {
+      if (idleId && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId)
+      if (timerId) clearTimeout(timerId)
+    }
+  }, [publishedPages, lang])
+
+  const handleCopyPostLink = (e, post) => {
+    e.stopPropagation()
+    e.preventDefault()
+    if (!post) return
+    const slugOrId = String(post.slug || post.id || '').trim()
+    const id = String(post.id || slugOrId)
+    const shareTitleLine = getCachedPostShareTitleLine(post) || String(post.title || '').trim()
+    void copyPostShareLinkToClipboard({
+      post,
+      shareTitleLine,
+      onCopied: () => {
+        setCopiedPostId(id)
+        if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+        copiedTimerRef.current = setTimeout(() => setCopiedPostId(''), 1800)
+      },
+    })
+  }
+
   if (!posts?.length) return null
+  const shownPosts = posts.length > visibleLimit ? posts.slice(0, visibleLimit) : posts
+  const remainingCount = posts.length - shownPosts.length
 
   return (
-    <div className="post-card-grid">
-      {posts.map((post, idx) => {
+    <>
+      <div className="post-card-grid">
+        {shownPosts.map((post, idx) => {
         const theme = POST_RAINBOW_THEMES[idx % POST_RAINBOW_THEMES.length]
         const primaryCat = Array.isArray(post.categories) ? post.categories[0] : post.category
         const iconName = categoryIcon[primaryCat] || post.icon || 'file'
         const description = getPostExcerpt(post)
+        const postKey = String(post.id || post.slug || idx)
+        const isCopied = copiedPostId === postKey
 
         return (
-          <button
+          <div
             key={post.id}
-            type="button"
+            role="button"
+            tabIndex={0}
             className="post-card-rainbow"
             onClick={() => onOpenPath(`/post/${post.slug}`)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                onOpenPath(`/post/${post.slug}`)
+              }
+            }}
             style={{
               background: theme.bg,
               color: theme.text,
@@ -413,7 +537,7 @@ function PostCardsGrid({ posts, onOpenPath }) {
               boxShadow: theme.shadow,
             }}
           >
-            {/* Header: Icon then Title */}
+            {/* Header: Icon, Title, and Top-Right Share Button */}
             <div className="post-card-rainbow-header">
               <span
                 className="post-card-rainbow-icon"
@@ -431,6 +555,21 @@ function PostCardsGrid({ posts, onOpenPath }) {
               >
                 {post.title}
               </span>
+              <button
+                type="button"
+                className={`post-card-rainbow-share-btn${isCopied ? ' is-copied' : ''}`}
+                onClick={(e) => handleCopyPostLink(e, post)}
+                onKeyDown={(e) => e.stopPropagation()}
+                title="पोस्ट लिंक कॉपी करें"
+                aria-label={`${post.title || 'Post'} का लिंक कॉपी करें`}
+                style={{
+                  background: theme.iconBg,
+                  color: theme.iconColor,
+                  borderColor: theme.iconBorder,
+                }}
+              >
+                {isCopied ? <Check size={13} strokeWidth={2.6} /> : <Share2 size={13} strokeWidth={2.2} />}
+              </button>
             </div>
 
             {/* Description space (strictly 2 lines) */}
@@ -464,10 +603,32 @@ function PostCardsGrid({ posts, onOpenPath }) {
                 </div>
               </div>
             ) : null}
-          </button>
+          </div>
         )
       })}
-    </div>
+      </div>
+      {remainingCount > 0 ? (
+        <div style={{ marginTop: 14, display: 'flex', justifyContent: 'center' }}>
+          <button
+            type="button"
+            className="btn-show-all-posts"
+            onClick={() => setVisibleLimit((prev) => prev + LIST_PAGE_SIZE)}
+            style={{
+              padding: '8px 20px',
+              borderRadius: 999,
+              fontSize: '0.86rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+              border: '1px solid var(--border, #cbd5e1)',
+              background: 'var(--surface, #ffffff)',
+              color: 'var(--text, #0f172a)',
+            }}
+          >
+            और पोस्ट दिखाएं ({remainingCount} शेष)
+          </button>
+        </div>
+      ) : null}
+    </>
   )
 }
 
@@ -543,6 +704,7 @@ function QuizCardsGrid({
   siteSettings = null,
 }) {
   const [pdfLoadingKey, setPdfLoadingKey] = useState('')
+  const [visibleLimit, setVisibleLimit] = useState(LIST_PAGE_SIZE)
 
   const handleDownloadPdf = async (quiz, solved) => {
     if (!quiz || pdfLoadingKey) return
@@ -573,11 +735,19 @@ function QuizCardsGrid({
     }
   }
   const safeQuizzes = (Array.isArray(quizzes) ? quizzes : []).filter((q) => q && typeof q === 'object')
+  const firstQuizId = safeQuizzes[0]?.id || safeQuizzes[0]?.slug || ''
+  useEffect(() => {
+    setVisibleLimit(LIST_PAGE_SIZE)
+  }, [safeQuizzes.length, firstQuizId])
   const attemptCounts = useMemo(() => getQuizAttemptCounts(quizResults), [quizResults])
   if (!safeQuizzes.length) return null
+  const shownQuizzes = safeQuizzes.length > visibleLimit ? safeQuizzes.slice(0, visibleLimit) : safeQuizzes
+  const remainingQuizzes = safeQuizzes.length - shownQuizzes.length
+
   return (
-    <div className="quiz-cards-grid-2col">
-      {safeQuizzes.map((quiz, idx) => {
+    <>
+      <div className="quiz-cards-grid-2col">
+        {shownQuizzes.map((quiz, idx) => {
         const color = RAINBOW_COLORS[idx % RAINBOW_COLORS.length]
         const questionCount =
           quiz.totalQuestions ||
@@ -829,7 +999,29 @@ function QuizCardsGrid({
           </div>
         )
       })}
-    </div>
+      </div>
+      {remainingQuizzes > 0 ? (
+        <div style={{ marginTop: 14, display: 'flex', justifyContent: 'center' }}>
+          <button
+            type="button"
+            className="btn-show-all-posts"
+            onClick={() => setVisibleLimit((prev) => prev + LIST_PAGE_SIZE)}
+            style={{
+              padding: '8px 20px',
+              borderRadius: 999,
+              fontSize: '0.86rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+              border: '1px solid var(--border, #cbd5e1)',
+              background: 'var(--surface, #ffffff)',
+              color: 'var(--text, #0f172a)',
+            }}
+          >
+            और क्विज़ दिखाएं ({remainingQuizzes} शेष)
+          </button>
+        </div>
+      ) : null}
+    </>
   )
 }
 
@@ -1149,6 +1341,7 @@ function Home({
   t,
   category,
   publishedPosts,
+  publishedPages = [],
   publishedNotes = [],
   publishedQuizzes = [],
   publishedPracticeSets = [],
@@ -1327,6 +1520,8 @@ function Home({
           <h2 id="latest-articles-heading">{t.latestArticlesTitle}</h2>
           <PostCardsGrid
             posts={showAllPosts ? sortedLatestPosts : sortedLatestPosts.slice(0, 5)}
+            publishedPages={publishedPages}
+            lang={t?.locale === 'en' || t?.lang === 'en' || t?.nav?.home === 'Home' ? 'en' : 'hi'}
             onOpenPath={onOpenPath}
           />
           {sortedLatestPosts.length > 5 ? (
@@ -1434,6 +1629,7 @@ function SectionPage({
   theme = 'light',
   view,
   publishedPages = [],
+  pagesLoaded = true,
   publishedPosts = [],
   publishedNcert = [],
   publishedPyq = [],
@@ -1540,12 +1736,13 @@ function SectionPage({
   const cmsPageMatches = publishedPages.filter(
     (p) => (isSectionSlugMatch(p.slug, view) || isSectionSlugMatch(p.id, view)) && p.status === 'published',
   )
-  const cmsPage =
+  const rawCmsPage =
     cmsPageMatches.sort((a, b) => {
       const cardDiff = (b.interactiveCard?.enabled ? 1 : 0) - (a.interactiveCard?.enabled ? 1 : 0)
       if (cardDiff !== 0) return cardDiff
       return toMillis(b.updatedAt || b.createdAt) - toMillis(a.updatedAt || a.createdAt)
     })[0] || null
+  const { page: cmsPage, loadingMenus } = useHydratedPageMenus(rawCmsPage)
   const isCmsEnglishLang = t?.locale === 'en' || t?.lang === 'en' || t?.nav?.home === 'Home'
   const [translatedCmsPageHtml, setTranslatedCmsPageHtml] = useState(null)
   const [translatingCmsEn, setTranslatingCmsEn] = useState(false)
@@ -1689,6 +1886,69 @@ function SectionPage({
     contentKey: featuredArticle?.id || featuredArticle?.slug || view,
   })
 
+  const waitingForSectionPage =
+    (!hasContent && (!pagesLoaded || contentLoading)) ||
+    Boolean(cmsPage && loadingMenus && (!cmsPage.pageMenus || cmsPage.pageMenus.length === 0))
+
+  if (waitingForSectionPage) {
+    return (
+      <article className="panel article-panel" style={{ padding: '40px 24px', textAlign: 'center' }} aria-busy="true">
+        <div className="skeleton-line" style={{ width: '42%', height: 26, margin: '0 auto 16px', borderRadius: 6 }} />
+        <div className="skeleton-line" style={{ width: '82%', height: 16, margin: '0 auto 10px', borderRadius: 6 }} />
+        <div className="skeleton-line" style={{ width: '68%', height: 16, margin: '0 auto 18px', borderRadius: 6 }} />
+        <p style={{ color: 'var(--text-muted, #64748b)', fontSize: '0.92rem', margin: 0 }}>
+          {t.loading || 'सामग्री लोड हो रही है…'}
+        </p>
+      </article>
+    )
+  }
+
+  const hasCmsPageMenus = Boolean(
+    cmsPage && Array.isArray(cmsPage.pageMenus) && cmsPage.pageMenus.length > 0,
+  )
+  const hasCmsPageHtml = Boolean(
+    cmsPage?.content && cmsPage.content.replace(/<[^>]+>/g, '').trim(),
+  )
+  const isCmsMainContentEnabled = cmsPage?.showMainContent !== false
+  const sectionMainPageNode =
+    cmsPage && isCmsMainContentEnabled && hasCmsPageHtml ? (
+      <section
+        className="panel article-panel"
+        style={{
+          marginBottom: hasCmsPageMenus ? 8 : 18,
+          position: 'relative',
+          overflow: 'hidden',
+        }}
+      >
+        {translatingCmsEn ? <div className="sw-tr-progress-line" aria-hidden="true" /> : null}
+        <TocJumpPills headings={cmsPageParsed.headings} />
+        <div
+          ref={(el) => {
+            if (el) adjustNarrowFloatedImages(el)
+          }}
+          className="article-prose"
+          onClick={(e) => {
+            if (
+              handleTemplateCardClick(e, {
+                shareContext: [cmsPage?.title || featuredArticle?.title || t?.nav?.[view]].filter(Boolean),
+              })
+            ) {
+              return
+            }
+            const link = e.target.closest('a')
+            if (!link || e.ctrlKey || e.metaKey || e.shiftKey) return
+            const rawHref = link.getAttribute('href') || ''
+            const internalPath = resolveInternalPath(rawHref)
+            if (internalPath && onOpenPath) {
+              e.preventDefault()
+              onOpenPath(internalPath)
+            }
+          }}
+          dangerouslySetInnerHTML={{ __html: cmsPageHtml }}
+        />
+      </section>
+    ) : null
+
   return (
     <>
       {cmsPage ? (
@@ -1697,6 +1957,7 @@ function SectionPage({
           lang={t?.locale === 'hi' || t?.lang === 'hi' || t?.nav?.home === 'होम' ? 'hi' : 'en'}
           onOpenPath={onOpenPath}
           showPageCard={true}
+          mainPageContentNode={hasCmsPageMenus ? sectionMainPageNode : null}
         />
       ) : null}
       {isQuizOrPracticeView ? (
@@ -1790,31 +2051,23 @@ function SectionPage({
         </header>
       ) : null}
 
-      {/* Admin-authored CMS Page Content (shown at the top when present; card is rendered inside PageMenuBar if pageMenus exist) */}
+      {/* Admin-authored CMS Page Content (shown at the top when no pageMenus exist; when pageMenus exist, rendered inside PageMenuBar above active menu content) */}
       {cmsPage &&
       cmsPage.interactiveCard?.enabled &&
-      !(Array.isArray(cmsPage.pageMenus) && cmsPage.pageMenus.length > 0) ? (
-        <InteractiveInfoCard card={cmsPage.interactiveCard} />
+      !hasCmsPageMenus ? (
+        <Suspense fallback={null}>
+          <InteractiveInfoCard card={cmsPage.interactiveCard} />
+        </Suspense>
       ) : null}
-      {cmsPage &&
-      cmsPage.content &&
-      cmsPage.content.replace(/<[^>]+>/g, '').trim() &&
-      !(Array.isArray(cmsPage.pageMenus) && cmsPage.pageMenus.length > 0) ? (
-        <section className="panel article-panel" style={{ marginBottom: 18, position: 'relative', overflow: 'hidden' }}>
-          {translatingCmsEn ? <div className="sw-tr-progress-line" aria-hidden="true" /> : null}
-          <TocJumpPills headings={cmsPageParsed.headings} />
-          <div
-            className="article-prose"
-            dangerouslySetInnerHTML={{ __html: cmsPageHtml }}
-          />
-        </section>
-      ) : null}
+      {!hasCmsPageMenus ? sectionMainPageNode : null}
 
       {/* Featured Main Article for Section */}
       {featuredArticle ? (
         <>
           {featuredArticle.interactiveCard?.enabled ? (
-            <InteractiveInfoCard title={featuredArticle.title} card={featuredArticle.interactiveCard} />
+            <Suspense fallback={null}>
+              <InteractiveInfoCard title={featuredArticle.title} card={featuredArticle.interactiveCard} />
+            </Suspense>
           ) : null}
           <article
             className={`panel article-panel article-${featuredReader.viewMode}-view`}
@@ -1861,16 +2114,20 @@ function SectionPage({
               />
             </div>
           ) : null}
-          <UniversalPostRenderer
-            html={featuredArticle.content || ''}
-            customCss={featuredArticle.customCss || ''}
-            interactiveTool={Boolean(featuredArticle.interactiveTool)}
-            title={featuredArticle.title || 'Post content'}
-            theme={theme}
-          />
+          <Suspense fallback={<div style={{ padding: '24px 12px', textAlign: 'center', color: 'var(--text-muted, #64748b)' }}>सामग्री लोड हो रही है…</div>}>
+            <UniversalPostRenderer
+              html={featuredArticle.content || ''}
+              customCss={featuredArticle.customCss || ''}
+              interactiveTool={Boolean(featuredArticle.interactiveTool)}
+              title={featuredArticle.title || 'Post content'}
+              theme={theme}
+            />
+          </Suspense>
           {featuredArticle.commentsEnabled !== false &&
           !(cmsPage && cmsPage.allowComments === 'allow') ? (
-            <PostCommentsSection post={featuredArticle} />
+            <Suspense fallback={null}>
+              <PostCommentsSection post={featuredArticle} />
+            </Suspense>
           ) : null}
           {featuredReader.floatingBar}
           </article>
@@ -2021,7 +2278,12 @@ function SectionPage({
               ? `${t.latestArticlesTitle || 'संबंधित अध्ययन लेख'} (${secondaryPosts.length})`
               : t.latestArticlesTitle}
           </h2>
-          <PostCardsGrid posts={secondaryPosts} onOpenPath={onOpenPath} />
+          <PostCardsGrid
+            posts={secondaryPosts}
+            publishedPages={publishedPages}
+            lang={t?.locale === 'en' || t?.lang === 'en' || t?.nav?.home === 'Home' ? 'en' : 'hi'}
+            onOpenPath={onOpenPath}
+          />
         </section>
       ) : null}
 
@@ -2112,9 +2374,11 @@ function SectionPage({
         )
       ) : null}
       {cmsPage && cmsPage.allowComments === 'allow' ? (
-        <PostCommentsSection
-          post={{ id: `page_${cmsPage.id}`, title: cmsPage.title, slug: cmsPage.slug }}
-        />
+        <Suspense fallback={null}>
+          <PostCommentsSection
+            post={{ id: `page_${cmsPage.id}`, title: cmsPage.title, slug: cmsPage.slug }}
+          />
+        </Suspense>
       ) : null}
     </>
   )
@@ -2125,6 +2389,7 @@ function CategoryPage({
   slug,
   dynamicCategories = [],
   publishedPosts = [],
+  publishedPages = [],
   onOpenPath,
   showQuizOneLiner = true,
   user,
@@ -2191,39 +2456,15 @@ function CategoryPage({
       {matchingPosts.length === 0 ? (
         <p className="empty">{t.noCategoryPosts || 'इस श्रेणी में अभी कोई सामग्री प्रकाशित नहीं है।'}</p>
       ) : (
-        <PostCardsGrid posts={matchingPosts} onOpenPath={onOpenPath} />
+        <PostCardsGrid
+          posts={matchingPosts}
+          publishedPages={publishedPages}
+          lang={t?.locale === 'en' || t?.lang === 'en' || t?.nav?.home === 'Home' ? 'en' : 'hi'}
+          onOpenPath={onOpenPath}
+        />
       )}
     </section>
   )
-}
-
-function resolveInternalPath(rawHref) {
-  if (!rawHref) return null
-  const href = String(rawHref).trim()
-  if (!href || href.startsWith('javascript:') || href.startsWith('mailto:') || href.startsWith('tel:')) {
-    return null
-  }
-  if (href.startsWith('#/')) {
-    return href.slice(1)
-  }
-  if (href.startsWith('#') && href.length > 1) {
-    return `/${href.slice(1).replace(/^\/+/, '')}`
-  }
-  if (href.startsWith('/')) {
-    return href
-  }
-  try {
-    const parsed = new URL(href, window.location.href)
-    if (parsed.origin === window.location.origin) {
-      if (parsed.hash) {
-        return parsed.hash.replace(/^#\/?/, '/')
-      }
-      return parsed.pathname || '/'
-    }
-  } catch {
-    /* not a valid URL */
-  }
-  return null
 }
 
 function PostDetailView({
@@ -2233,71 +2474,49 @@ function PostDetailView({
   publishedPages = [],
   contentLoading = false,
   onHome,
-  isBookmarked,
-  onToggleBookmark,
   onOpenFile,
   onOpenPath,
-  showQuizOneLiner = true,
   user,
   onSignIn,
   theme,
+  onTheme,
+  onLang,
 }) {
   const [directPost, setDirectPost] = useState(null)
-  const [fetchingDirect, setFetchingDirect] = useState(false)
-  const [translatedPost, setTranslatedPost] = useState(null)
-  const [translatingEn, setTranslatingEn] = useState(false)
+  const [resolvedDirectSlug, setResolvedDirectSlug] = useState('')
+  const normSlug = String(slug || '').trim().toLowerCase()
 
   useEffect(() => {
     setDirectPost(null)
-    setTranslatedPost(null)
-  }, [slug])
+  }, [normSlug])
 
   const matchedDirect =
-    directPost && (directPost.slug === slug || directPost.id === slug) ? directPost : null
-  const matchedListPost = publishedPosts.find((p) => p.slug === slug || p.id === slug)
+    directPost &&
+    (String(directPost.slug || '').trim().toLowerCase() === normSlug ||
+      String(directPost.id || '').trim().toLowerCase() === normSlug)
+      ? directPost
+      : null
+  const matchedListPost = publishedPosts.find(
+    (p) =>
+      String(p.slug || '').trim().toLowerCase() === normSlug ||
+      String(p.id || '').trim().toLowerCase() === normSlug,
+  )
   const post =
     matchedDirect && typeof matchedDirect.content === 'string' && matchedDirect.content.trim().length > 0
       ? matchedDirect
       : matchedListPost || matchedDirect
   const hasPostContent = Boolean(post && typeof post.content === 'string' && post.content.trim().length > 0)
-  const fallbackPage = !post && publishedPages ? publishedPages.find((p) => (p.slug === slug || p.id === slug) && p.status === 'published') : null
+  const fallbackPage =
+    !post && publishedPages
+      ? publishedPages.find(
+          (p) =>
+            (String(p.slug || '').trim().toLowerCase() === normSlug ||
+              String(p.id || '').trim().toLowerCase() === normSlug) &&
+            p.status === 'published',
+        )
+      : null
 
   const isEnglishLang = t?.locale === 'en' || t?.lang === 'en' || t?.nav?.home === 'Home'
-
-  useEffect(() => {
-    if (!isEnglishLang || !post || post.interactiveTool) {
-      setTranslatedPost(null)
-      setTranslatingEn(false)
-      return undefined
-    }
-    let cancelled = false
-    setTranslatingEn(true)
-    translatePostToEnglish({
-      id: post.id || slug,
-      title: post.title || '',
-      html: post.content || '',
-    })
-      .then((res) => {
-        if (!cancelled && res) setTranslatedPost(res)
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setTranslatingEn(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [isEnglishLang, post?.id, post?.title, post?.content, post?.interactiveTool, slug])
-
-  const displayTitle = isEnglishLang && translatedPost?.title ? translatedPost.title : post?.title || ''
-  const displayHtml = isEnglishLang && translatedPost?.html !== undefined ? translatedPost.html : post?.content || ''
-
-  const postReader = useArticleReader({
-    title: displayTitle,
-    html: displayHtml,
-    contentKey: `${post?.id || slug}_${isEnglishLang ? 'en' : 'hi'}`,
-    ttsEnabled: post?.showTts !== false,
-  })
 
   useEffect(() => {
     if (!post && !fallbackPage && (slug === 'kvs-nvs' || slug === 'kvs' || slug === 'emrs' || slug === 'upessc')) {
@@ -2311,21 +2530,22 @@ function PostDetailView({
   }, [post, fallbackPage, slug, onOpenPath])
 
   useEffect(() => {
-    if (hasPostContent) return
+    if (hasPostContent || !normSlug) return
     let active = true
-    setFetchingDirect(true)
     getPublishedPostBySlugOrId(slug)
       .then((res) => {
         if (active && res) setDirectPost(res)
       })
       .catch(() => {})
       .finally(() => {
-        if (active) setFetchingDirect(false)
+        if (active) setResolvedDirectSlug(normSlug)
       })
     return () => {
       active = false
     }
-  }, [slug, hasPostContent])
+  }, [slug, normSlug, hasPostContent])
+
+  const fetchingDirect = !hasPostContent && resolvedDirectSlug !== normSlug
 
   useEffect(() => {
     if (!post?.id) return
@@ -2337,10 +2557,88 @@ function PostDetailView({
     })
   }, [post?.id, post?.title, post?.slug, post?.category, post?.categories])
 
+  const historyContainerTitle =
+    typeof window !== 'undefined' && typeof window.history?.state?.containerTitle === 'string'
+      ? window.history.state.containerTitle.trim()
+      : ''
+  const historyPostShareTitle =
+    typeof window !== 'undefined' && typeof window.history?.state?.postShareTitle === 'string'
+      ? window.history.state.postShareTitle.trim()
+      : ''
+  const [resolvedShareTitle, setResolvedShareTitle] = useState('')
+  const [resolvedContainerTitle, setResolvedContainerTitle] = useState('')
+
+  useEffect(() => {
+    setResolvedShareTitle('')
+    setResolvedContainerTitle('')
+    if (!post || !Array.isArray(publishedPages) || publishedPages.length === 0) {
+      return undefined
+    }
+    const existingShare = !historyPostShareTitle ? getCachedPostShareTitleLine(post) : ''
+    const existingContainer = !historyContainerTitle ? getCachedPostContainerTitle(post) : ''
+    if (existingShare) setResolvedShareTitle(existingShare)
+    if (existingContainer) setResolvedContainerTitle(existingContainer)
+    if ((historyPostShareTitle || existingShare) && (historyContainerTitle || existingContainer)) {
+      return undefined
+    }
+    let active = true
+    void warmPostShareContextIndex(publishedPages, isEnglishLang ? 'en' : 'hi').then(() => {
+      if (!active) return
+      if (!historyPostShareTitle) {
+        const foundShare = getCachedPostShareTitleLine(post)
+        if (foundShare) setResolvedShareTitle(foundShare)
+      }
+      if (!historyContainerTitle) {
+        const foundContainer = getCachedPostContainerTitle(post)
+        if (foundContainer) setResolvedContainerTitle(foundContainer)
+      }
+    })
+    return () => {
+      active = false
+    }
+  }, [post, publishedPages, isEnglishLang, historyPostShareTitle, historyContainerTitle])
+
+  const effectiveShareTitle =
+    historyPostShareTitle || resolvedShareTitle || getCachedPostShareTitleLine(post) || post?.title || ''
+  const effectiveContainerTitle =
+    historyContainerTitle || resolvedContainerTitle || getCachedPostContainerTitle(post) || ''
+  const isSummaryOrOneLinerPost =
+    Boolean(effectiveContainerTitle) ||
+    /सारांश|वन\s*लाइनर|1\s*लाइनर|one[\s-]*liner|summary/i.test(
+      `${post?.title || ''} ${post?.slug || ''} ${effectiveShareTitle}`,
+    )
+
+  const viewerItem = useMemo(() => {
+    if (!post) return null
+    const cleanFallbackTitle = stripSummaryOneLinerPrefix(post.title || '')
+    return {
+      id: post.id || slug,
+      title: effectiveContainerTitle || cleanFallbackTitle || post.title || 'Post',
+      html: post.content || '',
+      customCss: post.customCss || '',
+      interactiveTool: Boolean(post.interactiveTool),
+      featuredImage: post.featuredImage || '',
+      isOneLiner: /वन\s*लाइनर|1\s*लाइनर|one[\s-]*liner/i.test(
+        `${post.title || ''} ${post.slug || ''} ${effectiveShareTitle}`,
+      ),
+    }
+  }, [post, slug, effectiveContainerTitle, effectiveShareTitle])
+
+  const handleClosePost = useCallback(() => {
+    if (
+      typeof window !== 'undefined' &&
+      window.history.length > 1 &&
+      (!document.referrer || document.referrer.startsWith(window.location.origin))
+    ) {
+      window.history.back()
+      return
+    }
+    onHome?.()
+  }, [onHome])
+
   if (!post && !fallbackPage && (slug === 'kvs-nvs' || slug === 'kvs' || slug === 'emrs' || slug === 'upessc')) {
     return null
   }
-
 
   if (!post && fallbackPage) {
     return (
@@ -2383,103 +2681,83 @@ function PostDetailView({
   }
 
   const cats = Array.isArray(post.categories) ? post.categories : []
-  const tags = Array.isArray(post.tags) ? post.tags : []
-  const saved = isBookmarked ? isBookmarked(post.id, 'post') : false
 
-  const isCompactToolPost =
-    Boolean(post.interactiveTool) ||
-    String(post.slug || '').trim().toLowerCase() === 'up-tgt-score-analysis'
+  const handlePostContentClick = (e) => {
+    if (
+      handleTemplateCardClick(e, {
+        shareContext: [historyContainerTitle || post?.title].filter(Boolean),
+      })
+    ) {
+      return
+    }
+    const link = e.target.closest('a')
+    if (!link) return
+    const rawHref = link.getAttribute('href') || ''
+    const isPdfOrDownload = /\.pdf($|\?)/i.test(rawHref) || link.hasAttribute('download')
+    if (isPdfOrDownload && onOpenFile) {
+      onOpenFile(e, {
+        href: rawHref,
+        id: `post_link_${post.id}`,
+        type: 'pdf',
+        title: link.textContent?.trim() || post.title || 'PDF Document',
+        category: cats[0] || post.category || 'general',
+      })
+      return
+    }
+
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {
+      return
+    }
+
+    const internalPath = resolveInternalPath(rawHref)
+    if (internalPath && onOpenPath) {
+      e.preventDefault()
+      const containerTitle = getEnclosingContainerTitle(link)
+      onOpenPath(internalPath, containerTitle ? { state: { containerTitle } } : undefined)
+    }
+  }
 
   return (
-    <article
-      className={`panel article-panel article-${postReader.viewMode}-view${isCompactToolPost ? ' is-compact-post' : ''}`}
-      ref={postReader.articleRef}
-      onDoubleClick={postReader.handleDoubleClick}
-      style={
-        postReader.viewMode === 'mobile'
-          ? { '--post-mobile-zoom': postReader.mobileZoomScale }
-          : undefined
+    <Suspense
+      fallback={
+        <article className="panel article-panel" style={{ padding: '48px 24px', textAlign: 'center' }}>
+          <div className="skeleton-line" style={{ width: '50%', height: 26, margin: '0 auto 16px', borderRadius: 4 }} />
+          <div className="skeleton-line" style={{ width: '85%', height: 16, margin: '0 auto 10px', borderRadius: 4 }} />
+          <p style={{ color: 'var(--text-muted, #64748b)', fontSize: '0.95rem' }}>
+            {t.loading || 'सामग्री लोड हो रही है…'}
+          </p>
+        </article>
       }
     >
-      <header className="article-head" style={{ marginTop: 0 }}>
-        <div className="article-head-top-row">
-          <h1 style={{ margin: '0 0 8px', fontSize: 'clamp(1.3rem, 2.3vw, 1.85rem)', flex: 1, minWidth: 0 }}>
-            {displayTitle}
-          </h1>
-          {postReader.headerActions}
-        </div>
-        {(post.showAuthor && post.author) || post.showDate !== false ? (
-          <p className="article-meta">
-            {post.showAuthor && post.author ? <span>{post.author}</span> : null}
-            {post.showDate !== false ? (
-              <span>{formatDate(post.publishedAt || post.updatedAt)}</span>
+      <SwHtmlViewerModal
+        item={viewerItem}
+        onClose={handleClosePost}
+        loading={!hasPostContent && fetchingDirect}
+        loadingText={t.loading || 'सामग्री लोड हो रही है…'}
+        initialLang={isEnglishLang ? 'en' : 'hi'}
+        initialTheme={theme}
+        onLangChange={onLang}
+        onThemeChange={onTheme}
+        onShare={
+          isSummaryOrOneLinerPost
+            ? null
+            : () => copyPostShareLinkToClipboard({ post, shareTitleLine: effectiveShareTitle })
+        }
+        onContentClick={handlePostContentClick}
+        afterContent={
+          <>
+            {post.interactiveCard?.enabled ? (
+              <Suspense fallback={null}>
+                <InteractiveInfoCard title={post.title} card={post.interactiveCard} />
+              </Suspense>
             ) : null}
-          </p>
-        ) : null}
-        {cats.length > 0 || tags.length > 0 ? (
-          <div className="article-tags">
-            {cats.map((c) => (
-              <span key={c} className="index-pill">
-                {formatCategoryLabel(c)}
-              </span>
-            ))}
-            {tags.map((tag) => (
-              <span key={tag} className="article-tag-chip">
-                #{tag}
-              </span>
-            ))}
-          </div>
-        ) : null}
-      </header>
-      {post.featuredImage ? (
-        <img src={post.featuredImage} alt="" className="article-cover" />
-      ) : null}
-      <div
-        onClick={(e) => {
-          const link = e.target.closest('a')
-          if (!link) return
-          const rawHref = link.getAttribute('href') || ''
-          const isPdfOrDownload = /\.pdf($|\?)/i.test(rawHref) || link.hasAttribute('download')
-          if (isPdfOrDownload && onOpenFile) {
-            onOpenFile(e, {
-              href: rawHref,
-              id: `post_link_${post.id}`,
-              type: 'pdf',
-              title: link.textContent?.trim() || post.title || 'PDF Document',
-              category: cats[0] || post.category || 'general',
-            })
-            return
-          }
-
-          if (link.target === '_blank' || e.ctrlKey || e.metaKey || e.shiftKey) {
-            return
-          }
-
-          const internalPath = resolveInternalPath(rawHref)
-          if (internalPath && onOpenPath) {
-            e.preventDefault()
-            onOpenPath(internalPath)
-          }
-        }}
-      >
-        {!hasPostContent && fetchingDirect ? (
-          <div style={{ padding: '24px 12px', textAlign: 'center', color: 'var(--text-muted, #64748b)' }}>
-            {t.loading || 'सामग्री लोड हो रही है…'}
-          </div>
-        ) : (
-          <UniversalPostRenderer
-            html={displayHtml}
-            customCss={post.customCss || ''}
-            interactiveTool={Boolean(post.interactiveTool)}
-            title={displayTitle || 'Post content'}
-            theme={theme}
-          />
-        )}
-      </div>
-      <InteractiveInfoCard title={post.title} card={post.interactiveCard} />
-      <PostCommentsSection post={post} />
-      {postReader.floatingBar}
-    </article>
+            <Suspense fallback={null}>
+              <PostCommentsSection post={post} />
+            </Suspense>
+          </>
+        }
+      />
+    </Suspense>
   )
 }
 
@@ -2503,12 +2781,13 @@ function PageDetailView({
       (String(p.slug || '').trim().toLowerCase() === normalizedSlug ||
         String(p.id || '').trim().toLowerCase() === normalizedSlug),
   )
-  const page =
+  const rawPage =
     pageMatches.sort((a, b) => {
       const cardDiff = (b.interactiveCard?.enabled ? 1 : 0) - (a.interactiveCard?.enabled ? 1 : 0)
       if (cardDiff !== 0) return cardDiff
       return toMillis(b.updatedAt || b.createdAt) - toMillis(a.updatedAt || a.createdAt)
     })[0] || null
+  const { page, loadingMenus } = useHydratedPageMenus(rawPage)
 
   const isEnglishLang = t?.locale === 'en' || t?.lang === 'en' || t?.nav?.home === 'Home'
   const [translatedPage, setTranslatedPage] = useState(null)
@@ -2617,6 +2896,18 @@ function PageDetailView({
     )
   }
 
+  if (loadingMenus && (!page.pageMenus || page.pageMenus.length === 0)) {
+    return (
+      <article className="panel article-panel" style={{ padding: '48px 24px', textAlign: 'center' }}>
+        <div className="skeleton-line" style={{ width: '40%', height: 26, margin: '0 auto 16px', borderRadius: 4 }} />
+        <div className="skeleton-line" style={{ width: '80%', height: 16, margin: '0 auto 10px', borderRadius: 4 }} />
+        <p style={{ color: 'var(--text-muted, #64748b)', fontSize: '0.95rem' }}>
+          {t.loading || 'सामग्री लोड हो रही है…'}
+        </p>
+      </article>
+    )
+  }
+
   const hasPageHtml = Boolean(page.content && page.content.replace(/<[^>]+>/g, '').trim())
   const hasPageMenus = Array.isArray(page.pageMenus) && page.pageMenus.length > 0
   const isMainContentEnabled = page.showMainContent !== false
@@ -2652,10 +2943,18 @@ function PageDetailView({
             <>
               <TocJumpPills headings={renderedParsed.headings} />
               <div
+                ref={(el) => {
+                  if (el) adjustNarrowFloatedImages(el)
+                }}
                 className="article-prose"
                 dangerouslySetInnerHTML={{ __html: renderedHtml }}
               onClick={(e) => {
-                if (handleTemplateCardClick(e, { onOpenHtmlPopup: setActiveHtmlPopup })) {
+                if (
+                  handleTemplateCardClick(e, {
+                    onOpenHtmlPopup: setActiveHtmlPopup,
+                    shareContext: [displayPageTitle || page?.title].filter(Boolean),
+                  })
+                ) {
                   return
                 }
                 const pdfBtn = e.target.closest('[data-sw-pdf-preview]')
@@ -2674,8 +2973,9 @@ function PageDetailView({
                 const htmlBtn = e.target.closest('[data-sw-html-toggle]')
                 if (htmlBtn) {
                   e.preventDefault()
+                  const containerTitle = getEnclosingContainerTitle(htmlBtn)
                   setActiveHtmlPopup({
-                    title: htmlBtn.getAttribute('data-title') || 'HTML',
+                    title: containerTitle || htmlBtn.getAttribute('data-title') || 'HTML',
                     html:
                       decodeUtf8B64(htmlBtn.getAttribute('data-raw-html-b64')) ||
                       htmlBtn.getAttribute('data-raw-html') ||
@@ -2711,13 +3011,26 @@ function PageDetailView({
                 const link = e.target.closest('a')
                 if (!link) return
                 const rawHref = link.getAttribute('href') || ''
-                if (link.target === '_blank' || e.ctrlKey || e.metaKey || e.shiftKey) {
+                if (e.ctrlKey || e.metaKey || e.shiftKey) {
                   return
                 }
                 const internalPath = resolveInternalPath(rawHref)
                 if (internalPath && onOpenPath) {
                   e.preventDefault()
-                  onOpenPath(internalPath)
+                  const containerTitle = getEnclosingContainerTitle(link)
+                  const sectionLabel = displayPageTitle || page?.title || ''
+                  const btnLabel = link.textContent?.replace(/\s+/g, ' ').trim() || ''
+                  const postShareTitle = formatPostShareBreadcrumbs([
+                    sectionLabel,
+                    containerTitle,
+                    btnLabel,
+                  ])
+                  onOpenPath(
+                    internalPath,
+                    containerTitle || postShareTitle
+                      ? { state: { containerTitle, postShareTitle } }
+                      : undefined,
+                  )
                 }
               }}
             />
@@ -2736,15 +3049,23 @@ function PageDetailView({
         mainPageContentNode={hasPageMenus ? mainPageArticleNode : null}
       />
       {page.interactiveCard?.enabled && !hasPageMenus ? (
-        <InteractiveInfoCard card={page.interactiveCard} />
+        <Suspense fallback={null}>
+          <InteractiveInfoCard card={page.interactiveCard} />
+        </Suspense>
       ) : null}
       {!hasPageMenus ? mainPageArticleNode : null}
       {page.allowComments === 'allow' ? (
-        <PostCommentsSection
-          post={{ id: `page_${page.id}`, title: page.title, slug: page.slug }}
-        />
+        <Suspense fallback={null}>
+          <PostCommentsSection
+            post={{ id: `page_${page.id}`, title: page.title, slug: page.slug }}
+          />
+        </Suspense>
       ) : null}
-      <SwHtmlViewerModal item={activeHtmlPopup} onClose={() => setActiveHtmlPopup(null)} />
+      {activeHtmlPopup ? (
+        <Suspense fallback={null}>
+          <SwHtmlViewerModal item={activeHtmlPopup} onClose={() => setActiveHtmlPopup(null)} />
+        </Suspense>
+      ) : null}
     </>
   )
 }
@@ -4314,6 +4635,8 @@ function StudentView({
 function renderBody({
   t,
   theme = 'light',
+  onTheme,
+  onLang,
   view,
   routeSlug,
   category,
@@ -4385,6 +4708,8 @@ function renderBody({
         user={user}
         onSignIn={onSignIn}
         theme={theme}
+        onTheme={onTheme}
+        onLang={onLang}
       />
     )
   }
@@ -4410,6 +4735,7 @@ function renderBody({
         slug={routeSlug}
         dynamicCategories={dynamicCategories}
         publishedPosts={publishedPosts}
+        publishedPages={publishedPages}
         onOpenPath={onOpenPath}
         onHome={onHome}
         user={user}
@@ -4418,7 +4744,7 @@ function renderBody({
     )
   }
   if (view === 'notfound') {
-    if (contentLoading || !pagesLoaded) {
+    if (!pagesLoaded) {
       return (
         <article className="panel article-panel" style={{ padding: '48px 24px', textAlign: 'center' }}>
           <div className="skeleton-line" style={{ width: '50%', height: 26, margin: '0 auto 16px', borderRadius: 4 }} />
@@ -4481,7 +4807,20 @@ function renderBody({
           user={user}
           onSignIn={onSignIn}
           theme={theme}
+          onTheme={onTheme}
+          onLang={onLang}
         />
+      )
+    }
+    if (contentLoading) {
+      return (
+        <article className="panel article-panel" style={{ padding: '48px 24px', textAlign: 'center' }}>
+          <div className="skeleton-line" style={{ width: '50%', height: 26, margin: '0 auto 16px', borderRadius: 4 }} />
+          <div className="skeleton-line" style={{ width: '85%', height: 16, margin: '0 auto 10px', borderRadius: 4 }} />
+          <p style={{ color: 'var(--text-muted, #64748b)', fontSize: '0.95rem' }}>
+            {t.loading || 'सामग्री लोड हो रही है…'}
+          </p>
+        </article>
       )
     }
     if (rawSlug === 'kvs' || rawSlug === 'kvs-nvs' || rawSlug === 'emrs' || rawSlug === 'upessc') {
@@ -4492,6 +4831,7 @@ function renderBody({
           theme={theme}
           view={targetView}
           publishedPages={publishedPages}
+          pagesLoaded={pagesLoaded}
           publishedPosts={publishedPosts}
           publishedNcert={publishedNcert}
           publishedPyq={publishedPyq}
@@ -4521,7 +4861,11 @@ function renderBody({
     )
   }
   if (view === 'timer' || (view === 'page' && String(routeSlug || '').toLowerCase() === 'timer')) {
-    return <ExamDatesPage />
+    return (
+      <Suspense fallback={<div className="panel" style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted, #64748b)' }}>परीक्षा तिथियाँ लोड हो रही हैं…</div>}>
+        <ExamDatesPage />
+      </Suspense>
+    )
   }
   if (isStudentView(view)) {
     return (
@@ -4548,6 +4892,7 @@ function renderBody({
         t={t}
         category={category}
         publishedPosts={publishedPosts}
+        publishedPages={publishedPages}
         publishedNotes={publishedNotes}
         publishedQuizzes={publishedQuizzes}
         publishedPracticeSets={publishedPracticeSets}
@@ -4572,6 +4917,7 @@ function renderBody({
       theme={theme}
       view={view}
       publishedPages={publishedPages}
+      pagesLoaded={pagesLoaded}
       publishedPosts={publishedPosts}
       publishedNcert={publishedNcert}
       publishedPyq={publishedPyq}
@@ -4901,7 +5247,7 @@ export default function MainContent(props) {
       } else if (url && url !== '#' && props.onOpenPath) {
         props.onOpenPath(url)
       } else {
-        showToast('अभी इस बटन में क्विज़ जोड़ी नहीं गई है।')
+        showToast('कृपया अन्य सेक्शन से अध्ययन करें। इस टॉपिक से संबंधित अध्ययन सामग्री अपडेट की जा रही है।')
       }
     }
     const onOpenLeaderboard = (ev) => {
@@ -4912,13 +5258,13 @@ export default function MainContent(props) {
       } else if (quizId) {
         setLeaderboardQuiz({ id: quizId, title: title || 'Quiz', collectionId: 'quizzes', active: true })
       } else {
-        showToast('अभी इस अध्याय में कोई क्विज़ लिंक नहीं है।')
+        showToast('कृपया अन्य सेक्शन से अध्ययन करें। इस टॉपिक से संबंधित अध्ययन सामग्री अपडेट की जा रही है।')
       }
     }
     const onOpenBookmarks = (ev) => {
       const { quizId, title } = ev.detail || {}
       if (!quizId) {
-        showToast('अभी इस अध्याय में कोई क्विज़ लिंक नहीं है।')
+        showToast('कृपया अन्य सेक्शन से अध्ययन करें। इस टॉपिक से संबंधित अध्ययन सामग्री अपडेट की जा रही है।')
         return
       }
       const allBm = getEffectiveBookmarks(user?.uid, profile?.bookmarks)
@@ -4950,6 +5296,12 @@ export default function MainContent(props) {
       window.removeEventListener('swadhyay:open-quiz-bookmarks', onOpenBookmarks)
     }
   }, [findPublishedQuizByRef, handleStartQuiz, profile?.bookmarks, props.onOpenPath, showToast, user?.uid])
+
+  useEffect(() => {
+    return restoreSwDocPopupFromUrl((item) => {
+      setChapterHtmlPopup((prev) => prev || item)
+    })
+  }, [props.view, props.routeSlug, props.publishedPages, props.publishedPosts])
 
   const handleCloseQuiz = useCallback(() => {
     const closingQuiz = activeQuiz
@@ -5150,7 +5502,17 @@ export default function MainContent(props) {
           />
         </Suspense>
       ) : null}
-      <SwHtmlViewerModal item={chapterHtmlPopup} onClose={() => setChapterHtmlPopup(null)} />
+      {chapterHtmlPopup ? (
+        <Suspense fallback={null}>
+          <SwHtmlViewerModal
+            item={chapterHtmlPopup}
+            onClose={() => {
+              setChapterHtmlPopup(null)
+              clearSwDocParam()
+            }}
+          />
+        </Suspense>
+      ) : null}
       {toastMsg ? (
         <div className="share-floating-toast" role="status" aria-live="polite">
           {toastMsg}

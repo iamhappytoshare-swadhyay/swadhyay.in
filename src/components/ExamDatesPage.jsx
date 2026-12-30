@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Calendar, ChevronLeft, ChevronRight, Clock, ExternalLink, FileText, Search, Star } from 'lucide-react'
-import { subscribeExamCountdownRows, subscribePublishedExamDates } from '../services/examDatesService.js'
+import {
+  getCachedExamCountdownRows,
+  getCachedPublishedExamDates,
+  subscribeExamCountdownRows,
+  subscribePublishedExamDates,
+} from '../services/examDatesService.js'
 import WatchClockBadge from './WatchClockBadge.jsx'
 
 const MONTHS_HI = [
@@ -108,9 +113,27 @@ function getApplyProgressPercent(applyStartDate, lastDate) {
   return Math.max(0, Math.min(100, Math.round((elapsed / total) * 100)))
 }
 
+function ExamTodayDatetime() {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 1000)
+    return () => clearInterval(id)
+  }, [])
+  const hours24 = now.getHours()
+  const hours12 = hours24 % 12 || 12
+  const timeStr = `${String(hours12).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')} ${hours24 >= 12 ? 'PM' : 'AM'}`
+  return (
+    <div className="exam-today-datetime">
+      <span className="exam-today-date-val">{formatDdMmYyyy(now)}</span>
+      <span className="exam-today-weekday">{WEEKDAYS_HI[now.getDay()]}</span>
+      <span className="exam-today-time-val">{timeStr}</span>
+    </div>
+  )
+}
+
 export default function ExamDatesPage() {
-  const [items, setItems] = useState([])
-  const [countdownRows, setCountdownRows] = useState([])
+  const [items, setItems] = useState(() => getCachedPublishedExamDates())
+  const [countdownRows, setCountdownRows] = useState(() => getCachedExamCountdownRows())
   const [starredExamIds, setStarredExamIds] = useState(() => {
     try {
       const raw = localStorage.getItem('swadhyay_starred_countdown_exams')
@@ -120,10 +143,9 @@ export default function ExamDatesPage() {
       return []
     }
   })
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(() => getCachedPublishedExamDates().length === 0)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
-  const [now, setNow] = useState(() => new Date())
   const [showCalendar, setShowCalendar] = useState(false)
   const [selectedCalDate, setSelectedCalDate] = useState('')
   const calTouchStartRef = useRef(null)
@@ -131,11 +153,6 @@ export default function ExamDatesPage() {
     const d = new Date()
     return { year: d.getFullYear(), month: d.getMonth() }
   })
-
-  useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 1000)
-    return () => clearInterval(id)
-  }, [])
 
   useEffect(() => {
     const unsub = subscribePublishedExamDates(
@@ -159,12 +176,17 @@ export default function ExamDatesPage() {
 
   const sortedCountdownRows = useMemo(() => {
     const starredSet = new Set(starredExamIds)
-    return [...countdownRows].sort((a, b) => {
-      const aStar = starredSet.has(a.id) ? 0 : 1
-      const bStar = starredSet.has(b.id) ? 0 : 1
-      if (aStar !== bStar) return aStar - bStar
-      return String(a.examDate || '').localeCompare(String(b.examDate || ''))
-    })
+    return countdownRows
+      .filter((row) => {
+        const diff = diffDaysFromToday(row.examDate)
+        return diff === null || diff >= 0
+      })
+      .sort((a, b) => {
+        const aStar = starredSet.has(a.id) ? 0 : 1
+        const bStar = starredSet.has(b.id) ? 0 : 1
+        if (aStar !== bStar) return aStar - bStar
+        return String(a.examDate || '').localeCompare(String(b.examDate || ''))
+      })
   }, [countdownRows, starredExamIds])
 
   function toggleStarredExam(id) {
@@ -244,21 +266,14 @@ export default function ExamDatesPage() {
     return cells
   }, [calMonth])
 
-  const todayKey = toYmdKey(now.getFullYear(), now.getMonth(), now.getDate())
-
-  const hours24 = now.getHours()
-  const hours12 = hours24 % 12 || 12
-  const timeStr = `${String(hours12).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')} ${hours24 >= 12 ? 'PM' : 'AM'}`
+  const todayDateObj = getTodayMidnight()
+  const todayKey = toYmdKey(todayDateObj.getFullYear(), todayDateObj.getMonth(), todayDateObj.getDate())
 
   return (
     <div className="exam-timer-page">
       {/* Top Date / Day / Time (left) + Big Watch & Calendar (right) */}
       <section className="exam-today-banner">
-        <div className="exam-today-datetime">
-          <span className="exam-today-date-val">{formatDdMmYyyy(now)}</span>
-          <span className="exam-today-weekday">{WEEKDAYS_HI[now.getDay()]}</span>
-          <span className="exam-today-time-val">{timeStr}</span>
-        </div>
+        <ExamTodayDatetime />
 
         <div className="exam-today-right">
           <div className="exam-today-big-watch">
@@ -331,9 +346,10 @@ export default function ExamDatesPage() {
               <button
                 type="button"
                 className="exam-cal-today-btn"
-                onClick={() =>
-                  setCalMonth({ year: now.getFullYear(), month: now.getMonth() })
-                }
+                onClick={() => {
+                  const d = new Date()
+                  setCalMonth({ year: d.getFullYear(), month: d.getMonth() })
+                }}
               >
                 आज
               </button>
@@ -467,7 +483,7 @@ export default function ExamDatesPage() {
       ) : null}
 
       {/* Stylish 3-Column Exam Countdown Card Table (परीक्षा | दिनांक | शेष दिन) above Search Box */}
-      {countdownRows.length > 0 ? (
+      {sortedCountdownRows.length > 0 ? (
         <section className="exam-countdown-card" aria-label="आगामी परीक्षा तालिका">
           <div className="exam-countdown-table-wrap">
             <table className="exam-countdown-table">

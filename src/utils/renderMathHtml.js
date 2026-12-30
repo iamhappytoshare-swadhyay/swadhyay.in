@@ -1,6 +1,21 @@
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
+import { isInternalHref } from '../routes.js'
 import { decodeUtf8B64, encodeUtf8B64 } from './swCodec.js'
+
+function linkTargetAttrs(url) {
+  return isInternalHref(url) ? '' : ' target="_blank" rel="noopener noreferrer"'
+}
+
+function hashTitleToAsciiId(text) {
+  const str = String(text || '').trim()
+  let h = 2166136261
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return (h >>> 0).toString(36)
+}
 import {
   buildEffectInnerHtml,
   ensureCountdownTicker,
@@ -184,6 +199,18 @@ function hydrateSwBlocksInHtml(html) {
   ) return html
   try {
     const doc = new DOMParser().parseFromString(html, 'text/html')
+    const usedContainerIds = new Map()
+    const assignContainerId = (explicitId, titleText, fallbackPrefix) => {
+      const cleanExplicit = String(explicitId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '')
+      const base = cleanExplicit || `sw-c-${hashTitleToAsciiId(titleText || fallbackPrefix)}`
+      const count = (usedContainerIds.get(base) || 0) + 1
+      usedContainerIds.set(base, count)
+      return count === 1 ? base : `${base}-${count}`
+    }
+    const buildContainerShareBtnHtml = (containerId, titleText, extraClass = '') => {
+      const aria = titleText ? `${titleText} का लिंक कॉपी करें` : 'लिंक कॉपी करें'
+      return `<button type="button" class="sw-container-share-btn${extraClass ? ` ${extraClass}` : ''}" data-sw-container-share="1" data-anchor-id="${escHtml(containerId)}" data-container-title="${escHtml(titleText || '')}" title="लिंक कॉपी करें" aria-label="${escHtml(aria)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>`
+    }
 
     const getBtnIconHtml = (iconKey) => {
       if (!iconKey || iconKey === 'none') return ''
@@ -213,6 +240,14 @@ function hydrateSwBlocksInHtml(html) {
         blinkDot: el.getAttribute('data-blink-dot') === 'true',
         liveBadge: el.getAttribute('data-live-badge') === 'true',
       })
+      const efCls = getEffectContainerClasses(ef)
+      if (efCls) {
+        efCls.split(/\s+/).filter(Boolean).forEach((cls) => el.classList.add(cls))
+      }
+      if (isInternalHref(el.getAttribute('href'))) {
+        el.removeAttribute('target')
+        el.removeAttribute('rel')
+      }
       const titleInner = `${iconHtml}${buildEffectInnerHtml(label, ef)}`
       if (description) {
         el.classList.add('sw-inline-btn--has-desc')
@@ -264,7 +299,7 @@ function hydrateSwBlocksInHtml(html) {
       wrap.innerHTML = links
         .map((lk) => {
           const tone = (lk?.tone || 'primary').replace(/[^a-z0-9_-]/gi, '') || 'primary'
-          return `<a class="sw-inline-btn sw-inline-btn--${tone} sw-chip-size-${size}" href="${escHtml(lk?.url || '#')}" target="_blank" rel="noopener noreferrer">${escHtml(lk?.label || 'लिंक')}</a>`
+          return `<a class="sw-inline-btn sw-inline-btn--${tone} sw-chip-size-${size}" href="${escHtml(lk?.url || '#')}"${linkTargetAttrs(lk?.url)}>${escHtml(lk?.label || 'लिंक')}</a>`
         })
         .join('')
       el.replaceWith(wrap)
@@ -397,6 +432,9 @@ function hydrateSwBlocksInHtml(html) {
                 const bEf = parseEffects(b || {})
                 const bEfCls = getEffectContainerClasses(bEf)
                 const labelHtml = buildEffectInnerHtml(label, bEf)
+                if (action === 'doc_popup' && url && url !== '#') {
+                  return `<a class="sw-tpl-rect-btn${bEfCls ? ` ${bEfCls}` : ''}" href="${escHtml(url)}"${linkTargetAttrs(url)}>${getActionIconSvg('doc_popup')}<span>${labelHtml}</span></a>`
+                }
                 if (action) {
                   const quizId = b?.quizId || ''
                   const fileName = b?.fileName || ''
@@ -404,18 +442,24 @@ function hydrateSwBlocksInHtml(html) {
                   const hideIcon = variant === 'chapter_action' && action === 'pdf_read'
                   return `<button type="button" class="sw-tpl-rect-btn${bEfCls ? ` ${bEfCls}` : ''}" data-sw-tpl-action="${escHtml(action)}" data-title="${escHtml(label)}" data-url="${escHtml(url)}" data-quiz-id="${escHtml(quizId)}"${fileName ? ` data-filename="${escHtml(fileName)}"` : ''}${rawB64 ? ` data-raw-html-b64="${rawB64}"` : ''}>${hideIcon ? '' : getActionIconSvg(action)}<span>${labelHtml}</span></button>`
                 }
-                return `<a class="sw-tpl-rect-btn${bEfCls ? ` ${bEfCls}` : ''}" href="${escHtml(url)}" target="_blank" rel="noopener noreferrer">${labelHtml}</a>`
+                return `<a class="sw-tpl-rect-btn${bEfCls ? ` ${bEfCls}` : ''}" href="${escHtml(url)}"${linkTargetAttrs(url)}>${labelHtml}</a>`
               })
               .join('')}</div>`
           : ''
       const summaryB64 = summaryHtml ? encodeUtf8B64(summaryHtml) : ''
       const topActionHtml =
         variant === 'chapter_action'
-          ? `<button type="button" class="sw-tpl-play-btn sw-tpl-share-btn${playEfCls ? ` ${playEfCls}` : ''}" data-sw-tpl-action="doc_popup" data-title="${escHtml(playLabel)}"${summaryB64 ? ` data-raw-html-b64="${summaryB64}"` : ''}>${getActionIconSvg('doc_popup')}<span>${buildEffectInnerHtml(playLabel, playEf)}</span></button>`
-          : `<a class="sw-tpl-play-btn${playEfCls ? ` ${playEfCls}` : ''}" href="${escHtml(playUrl)}" target="_blank" rel="noopener noreferrer">${buildEffectInnerHtml(`▶ ${playLabel}`, playEf)}</a>`
+          ? playUrl && playUrl !== '#'
+            ? `<a class="sw-tpl-play-btn sw-tpl-share-btn${playEfCls ? ` ${playEfCls}` : ''}" href="${escHtml(playUrl)}"${linkTargetAttrs(playUrl)}>${getActionIconSvg('doc_popup')}<span>${buildEffectInnerHtml(playLabel, playEf)}</span></a>`
+            : `<button type="button" class="sw-tpl-play-btn sw-tpl-share-btn${playEfCls ? ` ${playEfCls}` : ''}" data-sw-tpl-action="doc_popup" data-title="${escHtml(playLabel)}"${summaryB64 ? ` data-raw-html-b64="${summaryB64}"` : ''}>${getActionIconSvg('doc_popup')}<span>${buildEffectInnerHtml(playLabel, playEf)}</span></button>`
+          : `<a class="sw-tpl-play-btn${playEfCls ? ` ${playEfCls}` : ''}" href="${escHtml(playUrl)}"${linkTargetAttrs(playUrl)}>${buildEffectInnerHtml(`▶ ${playLabel}`, playEf)}</a>`
       const sec = doc.createElement('section')
+      const containerId = assignContainerId(el.getAttribute('id'), title, 'tpl')
       sec.className = `sw-tpl-card sw-tpl-theme-${theme}${variant === 'chapter_action' ? ' sw-tpl-card-3d' : ''}${cardEfCls ? ` ${cardEfCls}` : ''}`
-      sec.innerHTML = `<div class="sw-tpl-head"><div class="sw-tpl-title">${escHtml(title)}</div>${topActionHtml}</div>${renderBtnRow(row1)}${renderBtnRow(row2)}${renderBtnRow(row3)}`
+      sec.setAttribute('id', containerId)
+      if (title) sec.setAttribute('data-container-title', title)
+      const shareBtnHtml = buildContainerShareBtnHtml(containerId, title)
+      sec.innerHTML = `<div class="sw-tpl-head"><div class="sw-tpl-title">${buildEffectInnerHtml(title, cardEf)}</div><div class="sw-tpl-head-actions">${topActionHtml}${shareBtnHtml}</div></div>${renderBtnRow(row1)}${renderBtnRow(row2)}${renderBtnRow(row3)}`
       el.replaceWith(sec)
     })
 
@@ -426,11 +470,25 @@ function hydrateSwBlocksInHtml(html) {
         const subtitle = el.getAttribute('data-subtitle') || ''
         const theme = (el.getAttribute('data-theme') || 'royal').replace(/[^a-z0-9_-]/gi, '') || 'royal'
         const cols = (el.getAttribute('data-cols') || '1').replace(/[^1-3]/g, '') || '1'
+        const cardEf = parseEffects({
+          effectsJson:
+            decodeUtf8B64(el.getAttribute('data-effects-b64')) ||
+            el.getAttribute('data-effects') ||
+            '{}',
+          shimmer: el.getAttribute('data-shimmer') === 'true',
+          blinkDot: el.getAttribute('data-blink-dot') === 'true',
+          liveBadge: el.getAttribute('data-live-badge') === 'true',
+        })
+        const cardEfCls = getEffectContainerClasses(cardEf)
         const sec = doc.createElement('section')
-        sec.className = `sw-container-card sw-card-theme-${theme}`
+        const containerId = assignContainerId(el.getAttribute('id'), title || subtitle, 'box')
+        sec.className = `sw-container-card sw-card-theme-${theme}${cardEfCls ? ` ${cardEfCls}` : ''}`
+        sec.setAttribute('id', containerId)
+        if (title) sec.setAttribute('data-container-title', title)
+        const cardShareBtnHtml = buildContainerShareBtnHtml(containerId, title || subtitle, 'is-on-dark')
         const headHtml =
           title || subtitle
-            ? `<div class="sw-container-card-head">${title ? `<span class="sw-container-card-title">${escHtml(title)}</span>` : ''}${subtitle ? `<span class="sw-container-card-subtitle">${escHtml(subtitle)}</span>` : ''}</div>`
+            ? `<div class="sw-container-card-head"><div class="sw-container-card-head-main">${title ? `<span class="sw-container-card-title">${buildEffectInnerHtml(title, cardEf)}</span>` : ''}${subtitle ? `<span class="sw-container-card-subtitle">${escHtml(subtitle)}</span>` : ''}</div>${cardShareBtnHtml}</div>`
             : ''
 
         if (el.children && el.children.length > 0) {
@@ -454,12 +512,10 @@ function hydrateSwBlocksInHtml(html) {
           if (!item || !item.kind) return ''
           if (item.kind === 'button') {
             const tone = (item.tone || 'primary').replace(/[^a-z0-9_-]/gi, '') || 'primary'
-            const shimmerCls = item.shimmer ? ' is-shimmer' : ''
-            const inner = buildEffectInnerHtml(item.label || 'बटन', {
-              blinkDot: Boolean(item.blinkDot),
-              liveBadge: Boolean(item.liveBadge),
-            })
-            return `<a class="sw-inline-btn sw-inline-btn--${tone}${shimmerCls}" href="${escHtml(item.url || '#')}" target="_blank" rel="noopener noreferrer">${inner}</a>`
+            const itemEf = parseEffects(item)
+            const itemEfCls = getEffectContainerClasses(itemEf)
+            const inner = buildEffectInnerHtml(item.label || 'बटन', itemEf)
+            return `<a class="sw-inline-btn sw-inline-btn--${tone}${itemEfCls ? ` ${itemEfCls}` : ''}" href="${escHtml(item.url || '#')}"${linkTargetAttrs(item.url)}>${inner}</a>`
           }
           if (item.kind === 'quiz') {
             return `<a class="sw-inline-btn sw-inline-btn--emerald" href="${escHtml(item.url || '/quiz')}">❓ ${escHtml(item.label || 'क्विज शुरू करें')}</a>`
@@ -471,12 +527,10 @@ function hydrateSwBlocksInHtml(html) {
             const iTheme = (item.theme || theme || 'royal').replace(/[^a-z0-9_-]/gi, '') || 'royal'
             const iDepth = String(item.gradientDepth || '80').replace(/[^0-9]/g, '') || '80'
             const iTitle = item.title || 'HTML'
-            const shimmerCls = item.shimmer ? ' is-shimmer' : ''
-            const inner = buildEffectInnerHtml(iTitle, {
-              blinkDot: Boolean(item.blinkDot),
-              liveBadge: Boolean(item.liveBadge),
-            })
-            return `<button type="button" class="sw-html-trigger-btn sw-card-theme-${iTheme} sw-grad-${iDepth}${shimmerCls}" data-sw-html-toggle="true" data-title="${escHtml(iTitle)}" data-raw-html-b64="${encodeUtf8B64(item.rawHtml || '')}">${inner}</button>`
+            const itemEf = parseEffects(item)
+            const itemEfCls = getEffectContainerClasses(itemEf)
+            const inner = buildEffectInnerHtml(iTitle, itemEf)
+            return `<button type="button" class="sw-html-trigger-btn sw-card-theme-${iTheme} sw-grad-${iDepth}${itemEfCls ? ` ${itemEfCls}` : ''}" data-sw-html-toggle="true" data-title="${escHtml(iTitle)}" data-raw-html-b64="${encodeUtf8B64(item.rawHtml || '')}">${inner}</button>`
           }
           if (item.kind === 'text') {
             return `<div class="sw-container-note">${escHtml(item.text || '')}</div>`
@@ -499,6 +553,18 @@ export function extractHeadingsAndInjectIds(html) {
   }
   try {
     const doc = new DOMParser().parseFromString(html, 'text/html')
+    const usedContainerIds = new Map()
+    const assignContainerId = (explicitId, titleText, fallbackPrefix) => {
+      const cleanExplicit = String(explicitId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '')
+      const base = cleanExplicit || `sw-c-${hashTitleToAsciiId(titleText || fallbackPrefix)}`
+      const count = (usedContainerIds.get(base) || 0) + 1
+      usedContainerIds.set(base, count)
+      return count === 1 ? base : `${base}-${count}`
+    }
+    const buildContainerShareBtnHtml = (containerId, titleText, extraClass = '') => {
+      const aria = titleText ? `${titleText} का लिंक कॉपी करें` : 'लिंक कॉपी करें'
+      return `<button type="button" class="sw-container-share-btn${extraClass ? ` ${extraClass}` : ''}" data-sw-container-share="1" data-anchor-id="${escHtml(containerId)}" data-container-title="${escHtml(titleText || '')}" title="लिंक कॉपी करें" aria-label="${escHtml(aria)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg></button>`
+    }
     const headings = []
     let seq = 1
     doc.querySelectorAll('h2, h3').forEach((el) => {
@@ -522,9 +588,18 @@ export function extractHeadingsAndInjectIds(html) {
   }
 }
 
+const RENDERED_HTML_CACHE_LIMIT = 36
+const renderedHtmlCache = new Map()
+
 export function renderMathInHtml(rawHtml) {
   const safe = sanitizeBasicHtml(rawHtml)
   if (!safe) return ''
+  ensureCountdownTicker()
+
+  const cached = renderedHtmlCache.get(safe)
+  if (cached !== undefined) {
+    return cached
+  }
 
   const hydrated = hydrateSwBlocksInHtml(safe)
 
@@ -542,7 +617,20 @@ export function renderMathInHtml(rawHtml) {
     return `${prefix}${renderLatexPreview(cleanExpr, false)}`
   })
 
-  return injectDarkModeColors(withInlineMath)
+  const withLazyImages = withInlineMath.replace(/<img\b([^>]*)>/gi, (_full, attrs) => {
+    let nextAttrs = attrs
+    if (!/\bloading\s*=/i.test(nextAttrs)) nextAttrs = ` loading="lazy"${nextAttrs}`
+    if (!/\bdecoding\s*=/i.test(nextAttrs)) nextAttrs = ` decoding="async"${nextAttrs}`
+    return `<img${nextAttrs}>`
+  })
+
+  const finalHtml = injectDarkModeColors(withLazyImages)
+  if (renderedHtmlCache.size >= RENDERED_HTML_CACHE_LIMIT) {
+    const oldestKey = renderedHtmlCache.keys().next().value
+    if (oldestKey !== undefined) renderedHtmlCache.delete(oldestKey)
+  }
+  renderedHtmlCache.set(safe, finalHtml)
+  return finalHtml
 }
 
 export function formatExplanationText(text) {
@@ -584,43 +672,66 @@ export function adjustNarrowFloatedImages(container) {
     return false
   }
 
+  const getFloatTarget = (img) => {
+    const wrapper = img.closest('.sw-img-node, figure')
+    return wrapper && container.contains(wrapper) ? wrapper : img
+  }
+
   const checkImages = () => {
     const imgs = container.querySelectorAll('img')
+    const isMobileOrLandscape =
+      window.innerWidth <= 960 ||
+      Boolean(window.matchMedia?.('(pointer: coarse)')?.matches) ||
+      (window.innerWidth > window.innerHeight && window.innerHeight <= 560)
+
     imgs.forEach((img) => {
-      if (img.dataset.origFloat === undefined) {
-        const computed = window.getComputedStyle(img)
-        img.dataset.origFloat = computed.float || 'none'
+      const target = getFloatTarget(img)
+      if (target.dataset.clearedNarrowFloat === '1') {
+        delete target.dataset.clearedNarrowFloat
+        target.style.removeProperty('float')
+        target.style.removeProperty('clear')
+        target.style.removeProperty('display')
+        target.style.removeProperty('margin-top')
+        target.style.removeProperty('margin-bottom')
+        target.style.removeProperty('margin-left')
+        target.style.removeProperty('margin-right')
       }
-      const origFloat = img.dataset.origFloat
-      if (origFloat !== 'left' && origFloat !== 'right') return
-      if (img.dataset.clearedNarrowFloat === '1') {
-        delete img.dataset.clearedNarrowFloat
-        img.style.removeProperty('float')
-        img.style.removeProperty('display')
-        img.style.removeProperty('margin-top')
-        img.style.removeProperty('margin-bottom')
-        img.style.removeProperty('margin-left')
-        img.style.removeProperty('margin-right')
-      }
-      const box = img.parentElement || container
-      const containerW = box.clientWidth || container.clientWidth || 0
+
+      const computed = window.getComputedStyle(target)
+      const activeFloat = computed.float || target.style?.float || 'none'
+      if (activeFloat !== 'left' && activeFloat !== 'right') return
+
+      const box = target.parentElement || container
+      const containerW = container.clientWidth || box.clientWidth || 0
+      const targetRect = target.getBoundingClientRect()
       const imgRect = img.getBoundingClientRect()
-      const imgW = imgRect.width || img.naturalWidth || 0
-      if (containerW <= 0 || imgW <= 0) return
-      const remaining = containerW - imgW
-      if (remaining < containerW / 3 || !hasSideText(img, imgRect, origFloat)) {
-        img.dataset.clearedNarrowFloat = '1'
-        img.style.setProperty('float', 'none', 'important')
-        img.style.setProperty('display', 'block', 'important')
-        img.style.setProperty('margin-top', '2px', 'important')
-        img.style.setProperty('margin-bottom', '4px', 'important')
-        img.style.setProperty('margin-left', 'auto', 'important')
-        img.style.setProperty('margin-right', 'auto', 'important')
+      const visualW = Math.max(targetRect.width || 0, imgRect.width || 0)
+      const layoutW = Math.max(target.offsetWidth || 0, img.offsetWidth || 0, visualW)
+      if (containerW <= 0 || layoutW <= 0) return
+
+      const remaining = containerW - layoutW
+      const coversMoreThanHalfContainer = layoutW > containerW * 0.5
+      const coversMoreThanHalfScreen = visualW > window.innerWidth * 0.5
+      const tooNarrowForText = isMobileOrLandscape
+        ? coversMoreThanHalfContainer || coversMoreThanHalfScreen || remaining < containerW / 3
+        : remaining < containerW / 3
+
+      if (tooNarrowForText || !hasSideText(target, targetRect, activeFloat)) {
+        target.dataset.clearedNarrowFloat = '1'
+        target.style.setProperty('float', 'none', 'important')
+        target.style.setProperty('clear', 'both', 'important')
+        target.style.setProperty('display', 'block', 'important')
+        target.style.setProperty('margin-top', '6px', 'important')
+        target.style.setProperty('margin-bottom', '10px', 'important')
+        target.style.setProperty('margin-left', 'auto', 'important')
+        target.style.setProperty('margin-right', 'auto', 'important')
       }
     })
   }
+  const imgs = Array.from(container.querySelectorAll('img'))
+  if (imgs.length === 0) return () => {}
+
   checkImages()
-  const imgs = container.querySelectorAll('img')
   const loadHandlers = []
   imgs.forEach((img) => {
     if (!img.complete) {
@@ -635,10 +746,12 @@ export function adjustNarrowFloatedImages(container) {
     ro.observe(container)
   }
   window.addEventListener('resize', checkImages)
+  window.addEventListener('orientationchange', checkImages)
   const cleanup = () => {
     loadHandlers.forEach(([img, fn]) => img.removeEventListener('load', fn))
     ro?.disconnect()
     window.removeEventListener('resize', checkImages)
+    window.removeEventListener('orientationchange', checkImages)
     if (container.__swFloatCleanup === cleanup) {
       delete container.__swFloatCleanup
     }

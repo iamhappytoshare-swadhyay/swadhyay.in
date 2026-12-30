@@ -140,28 +140,29 @@ export async function uploadInlineDataImagesInHtml(html, { idToken, user } = {})
     const imgs = Array.from(doc.querySelectorAll('img[src^="data:image/"]'))
     if (imgs.length === 0) return raw
 
-    for (let i = 0; i < imgs.length; i += 1) {
-      const img = imgs[i]
-      const dataUrl = img.getAttribute('src') || ''
-      if (!dataUrl.startsWith('data:image/')) continue
-      try {
-        const resp = await fetch(dataUrl)
-        const blob = await resp.blob()
-        const ext = (blob.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '') || 'png'
-        const altBase = (img.getAttribute('alt') || `pasted-image-${i + 1}`)
-          .replace(/\.[^.]+$/, '')
-          .replace(/[^a-z0-9_-]+/gi, '-')
-          .slice(0, 40) || `image-${i + 1}`
-        const file = new File([blob], `${altBase}.${ext}`, { type: blob.type || 'image/png' })
-        const uploaded = await uploadMediaFile({ file, folder: 'general', idToken, user })
-        const finalUrl = resolveReliableMediaUrl(uploaded)
-        if (finalUrl) {
-          img.setAttribute('src', finalUrl)
+    await Promise.all(
+      imgs.map(async (img, i) => {
+        const dataUrl = img.getAttribute('src') || ''
+        if (!dataUrl.startsWith('data:image/')) return
+        try {
+          const resp = await fetch(dataUrl)
+          const blob = await resp.blob()
+          const ext = (blob.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '') || 'png'
+          const altBase = (img.getAttribute('alt') || `pasted-image-${i + 1}`)
+            .replace(/\.[^.]+$/, '')
+            .replace(/[^a-z0-9_-]+/gi, '-')
+            .slice(0, 40) || `image-${i + 1}`
+          const file = new File([blob], `${altBase}.${ext}`, { type: blob.type || 'image/png' })
+          const uploaded = await uploadMediaFile({ file, folder: 'general', idToken, user })
+          const finalUrl = resolveReliableMediaUrl(uploaded)
+          if (finalUrl) {
+            img.setAttribute('src', finalUrl)
+          }
+        } catch {
+          // leave as-is if individual upload fails
         }
-      } catch {
-        // leave as-is if individual upload fails
-      }
-    }
+      }),
+    )
     return doc.body.innerHTML
   } catch {
     return raw
