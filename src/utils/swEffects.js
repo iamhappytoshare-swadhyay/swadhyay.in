@@ -229,11 +229,16 @@ export function parseEffects(attrs = {}) {
     }
   }
   const result = { ...parsed }
-  if (attrs.shimmer !== undefined) result.shimmer = Boolean(attrs.shimmer || result.shimmer)
-  if (attrs.blinkDot !== undefined) result.blinkDot = Boolean(attrs.blinkDot || result.blinkDot)
-  if (attrs.liveBadge !== undefined) result.liveBadge = Boolean(attrs.liveBadge || result.liveBadge)
   for (const def of SW_EFFECT_DEFS) {
-    if (!result[def.styleKey]) result[def.styleKey] = def.defaultStyle
+    if (attrs[def.key] !== undefined) {
+      result[def.key] = Boolean(attrs[def.key] || result[def.key])
+    }
+    if (attrs[def.styleKey]) {
+      result[def.styleKey] = attrs[def.styleKey]
+    }
+    if (!result[def.styleKey]) {
+      result[def.styleKey] = def.defaultStyle
+    }
   }
   return result
 }
@@ -352,4 +357,68 @@ export function ensureCountdownTicker() {
       el.textContent = hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`
     })
   }, 1000)
+}
+
+export function hasMeaningfulHtml(html) {
+  if (!html) return false
+  const s = String(html)
+  if (/data-sw-|data-action-button|data-video-embed|data-jump-break|<(?:img|iframe|video|audio|svg|table|hr)\b/i.test(s)) {
+    return true
+  }
+  return Boolean(s.replace(/<[^>]+>/g, '').trim())
+}
+
+export const SW_BORDER_WIDTHS = [
+  { value: '', label: 'बॉर्डर: सामान्य' },
+  { value: '0', label: 'बॉर्डर: नहीं (0px)' },
+  { value: '1', label: 'बॉर्डर: 1px' },
+  { value: '2', label: 'बॉर्डर: 2px' },
+  { value: '3', label: 'बॉर्डर: 3px' },
+  { value: '4', label: 'बॉर्डर: 4px' },
+]
+
+export const SW_BORDER_DARKNESS = [
+  { value: '', label: 'बॉर्डर रंग: डिफ़ॉल्ट' },
+  { value: 'white', label: 'बॉर्डर: व्हाइट (White)' },
+  { value: '30', label: 'थीम डार्क: 30%' },
+  { value: '60', label: 'थीम डार्क: 60%' },
+  { value: '85', label: 'थीम डार्क: 85%' },
+  { value: '100', label: 'थीम डार्क: 100%' },
+]
+
+export function getButtonBorderProps(borderWidth = '', borderDark = '') {
+  const bw = String(borderWidth ?? '').trim()
+  const bd = String(borderDark ?? '').trim()
+  if (!bw && !bd) return { styleObj: {}, styleCss: '' }
+  if (bw === '0') {
+    return {
+      styleObj: { borderWidth: '0px', borderStyle: 'none' },
+      styleCss: 'border-width: 0px; border-style: none;',
+    }
+  }
+  const resolvedW = ['1', '2', '3', '4'].includes(bw) ? `${bw}px` : bd ? '2px' : ''
+  const colorMap = {
+    white: 'rgba(255, 255, 255, 0.92)',
+    30: 'color-mix(in srgb, var(--sw-card-bdr, #3b82f6) 70%, #000000)',
+    60: 'color-mix(in srgb, var(--sw-card-bdr, #3b82f6) 45%, #000000)',
+    85: 'color-mix(in srgb, var(--sw-card-bdr, #3b82f6) 24%, #000000)',
+    100: 'color-mix(in srgb, var(--sw-card-bdr, #3b82f6) 12%, #000000)',
+  }
+  const resolvedColor = colorMap[bd] || ''
+  const styleObj = {}
+  const cssParts = []
+  if (resolvedW) {
+    styleObj.borderWidth = resolvedW
+    styleObj.borderStyle = 'solid'
+    cssParts.push(`border-width: ${resolvedW}; border-style: solid;`)
+    if (!resolvedColor) {
+      styleObj.borderColor = 'var(--sw-card-bdr, #3b82f6)'
+      cssParts.push('border-color: var(--sw-card-bdr, #3b82f6);')
+    }
+  }
+  if (resolvedColor) {
+    styleObj.borderColor = resolvedColor
+    cssParts.push(`border-color: ${resolvedColor};`)
+  }
+  return { styleObj, styleCss: cssParts.join(' ') }
 }

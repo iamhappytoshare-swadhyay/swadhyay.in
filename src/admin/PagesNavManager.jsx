@@ -59,6 +59,7 @@ import {
   deleteMenuItemWithChildren,
 } from '../services/menuService.js'
 import { slugify, toShortAsciiSlug } from '../utils/slugify.js'
+import { hasMeaningfulHtml } from '../utils/swEffects.js'
 import { navigateToPath } from '../routes.js'
 import RichTextEditor from './components/RichTextEditor.jsx'
 import InteractiveCardBuilder from './components/InteractiveCardBuilder.jsx'
@@ -84,10 +85,6 @@ const PAGE_TEMPLATES = [
     html: `<div data-sw-container-card="true" data-title="अध्ययन सामग्री एवं महत्वपूर्ण बिंदु" data-theme="ocean"><h3>मुख्य बिंदु</h3><ul><li><p>बिंदु 1: महत्वपूर्ण तथ्य यहाँ लिखें</p></li><li><p>बिंदु 2: संक्षिप्त नोट्स यहाँ जोड़ें</p></li></ul><p><a data-action-button="true" data-label="नोट्स PDF देखें" data-tone="primary" data-size="md" href="#">नोट्स PDF देखें</a> <a data-action-button="true" data-label="अभ्यास क्विज" data-tone="amber" data-size="md" href="/quiz">अभ्यास क्विज</a></p></div><p></p>`,
   },
 ]
-
-function getAutosaveKey(key) {
-  return `sw_page_nav_autosave_${key || '__create__'}`
-}
 
 const ICON_OPTIONS = [
   { value: '', label: 'कोई आइकन नहीं (None)' },
@@ -165,6 +162,7 @@ const EMPTY_UNIFIED_FORM = {
   defaultPageMenuId: '',
   defaultPageSubmenuId: '',
   showMainContent: true,
+  showMainContentAbove: true,
   allowComments: 'allow',
   seoTitle: '',
   metaDescription: '',
@@ -226,8 +224,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
   const [form, setForm] = useState(EMPTY_UNIFIED_FORM)
   const [urlTouched, setUrlTouched] = useState(false)
   const [isDirty, setIsDirty] = useState(false)
-  const [autosaveNote, setAutosaveNote] = useState('')
-  const [restorableDraft, setRestorableDraft] = useState(null)
+  const [saveNote, setSaveNote] = useState('')
   const [dragRowIdx, setDragRowIdx] = useState(-1)
   const [copiedLink, setCopiedLink] = useState(false)
   const [ogMediaOpen, setOgMediaOpen] = useState(false)
@@ -393,7 +390,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
         order: m.order ?? 0,
         updatedAt: linkedPage?.updatedAt || m.updatedAt || null,
         isBuiltin: BUILTIN_ROUTES.has(normalizeMenuPath(m.url || '')),
-        hasContent: Boolean(linkedPage?.content && linkedPage.content.replace(/<[^>]+>/g, '').trim()),
+        hasContent: hasMeaningfulHtml(linkedPage?.content),
       })
     }
 
@@ -416,7 +413,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
         order: p.order ?? 999,
         updatedAt: p.updatedAt || p.createdAt || null,
         isBuiltin: false,
-        hasContent: Boolean(p.content && p.content.replace(/<[^>]+>/g, '').trim()),
+        hasContent: hasMeaningfulHtml(p.content),
       })
     }
 
@@ -453,28 +450,10 @@ export default function PagesNavManager({ onEditorOpenChange }) {
     }
   }, [menuItems, pages])
 
-  function checkRestorableDraft(draftKey) {
-    try {
-      const raw = localStorage.getItem(getAutosaveKey(draftKey))
-      if (!raw) {
-        setRestorableDraft(null)
-        return
-      }
-      const parsed = JSON.parse(raw)
-      if (parsed && parsed.form) {
-        setRestorableDraft({ key: draftKey, ...parsed })
-      } else {
-        setRestorableDraft(null)
-      }
-    } catch {
-      setRestorableDraft(null)
-    }
-  }
-
   function populateEditForm(row) {
     skipDirtyRef.current = true
     setIsDirty(false)
-    setAutosaveNote('')
+    setSaveNote('')
     setEditingRow(row)
     setUrlTouched(true)
     editHydrationRef.current = row.key
@@ -501,12 +480,15 @@ export default function PagesNavManager({ onEditorOpenChange }) {
       defaultPageMenuId: p?.defaultPageMenuId || '',
       defaultPageSubmenuId: p?.defaultPageSubmenuId || '',
       showMainContent: p?.showMainContent !== false,
+      showMainContentAbove:
+        p?.showMainContentAbove !== undefined
+          ? p.showMainContentAbove !== false
+          : p?.showMainContent !== false,
       allowComments: p?.allowComments || 'allow',
       seoTitle: p?.seoTitle || '',
       metaDescription: p?.metaDescription || '',
       ogImage: p?.ogImage || '',
     })
-    checkRestorableDraft(row.key)
 
     if (p?.id && p?.pageMenusExternal === 'rtdb' && initialMenus.length === 0) {
       setLoadingPageMenus(true)
@@ -546,7 +528,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
     } else if (urlEditor.mode === 'create' && initializedKey !== '__create__') {
       skipDirtyRef.current = true
       setIsDirty(false)
-      setAutosaveNote('')
+      setSaveNote('')
       setEditingRow(null)
       setUrlTouched(false)
       const maxOrder = menuItems.reduce((max, m) => Math.max(max, m.order || 0), 0)
@@ -555,11 +537,18 @@ export default function PagesNavManager({ onEditorOpenChange }) {
         location: viewFilter === 'footer' ? 'footer' : 'header',
         order: maxOrder + 10,
       })
-      checkRestorableDraft('__create__')
       setInitializedKey('__create__')
       setModalOpen(true)
     }
   }, [loading, urlEditor, allUnifiedRows, initializedKey, menuItems, viewFilter])
+
+  useEffect(() => {
+    try {
+      Object.keys(localStorage).forEach((k) => {
+        if (k.startsWith('sw_page_nav_autosave_')) localStorage.removeItem(k)
+      })
+    } catch {}
+  }, [])
 
   useEffect(() => {
     if (!modalOpen) return undefined
@@ -568,18 +557,8 @@ export default function PagesNavManager({ onEditorOpenChange }) {
       return undefined
     }
     setIsDirty(true)
-    const draftKey = editingRow?.key || '__create__'
-    const timer = window.setTimeout(() => {
-      try {
-        localStorage.setItem(
-          getAutosaveKey(draftKey),
-          JSON.stringify({ form, savedAt: Date.now() }),
-        )
-        setAutosaveNote('लोकल ऑटो-सेव ✓')
-      } catch {}
-    }, 1200)
-    return () => window.clearTimeout(timer)
-  }, [form, modalOpen, editingRow])
+    return undefined
+  }, [form, modalOpen])
 
   useEffect(() => {
     if (!modalOpen || !isDirty) return undefined
@@ -594,7 +573,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
   function openCreateModal() {
     skipDirtyRef.current = true
     setIsDirty(false)
-    setAutosaveNote('')
+    setSaveNote('')
     setEditingRow(null)
     setUrlTouched(false)
     const maxOrder = menuItems.reduce((max, m) => Math.max(max, m.order || 0), 0)
@@ -603,7 +582,6 @@ export default function PagesNavManager({ onEditorOpenChange }) {
       location: viewFilter === 'footer' ? 'footer' : 'header',
       order: maxOrder + 10,
     })
-    checkRestorableDraft('__create__')
     setInitializedKey('__create__')
     setUrlEditor({ mode: 'create', key: null })
     setModalOpen(true)
@@ -612,8 +590,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
   function handleCloneRow(row) {
     skipDirtyRef.current = true
     setIsDirty(false)
-    setAutosaveNote('')
-    setRestorableDraft(null)
+    setSaveNote('')
     setEditingRow(null)
     setUrlTouched(false)
     editHydrationRef.current = '__create__'
@@ -641,6 +618,10 @@ export default function PagesNavManager({ onEditorOpenChange }) {
       defaultPageMenuId: p?.defaultPageMenuId || '',
       defaultPageSubmenuId: p?.defaultPageSubmenuId || '',
       showMainContent: p?.showMainContent !== false,
+      showMainContentAbove:
+        p?.showMainContentAbove !== undefined
+          ? p.showMainContentAbove !== false
+          : p?.showMainContent !== false,
       allowComments: p?.allowComments || 'allow',
       seoTitle: p?.seoTitle || '',
       metaDescription: p?.metaDescription || '',
@@ -670,7 +651,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
   async function handleApplyTemplate(templateId) {
     const tpl = PAGE_TEMPLATES.find((t) => t.id === templateId)
     if (!tpl) return
-    const hasExisting = Boolean(form.content && form.content.replace(/<[^>]+>/g, '').trim())
+    const hasExisting = hasMeaningfulHtml(form.content)
     if (hasExisting && !(await adminConfirm('मौजूदा कंटेंट के अंत में यह टेम्पलेट जोड़ें? (Cancel करने पर कुछ नहीं बदलेगा)'))) {
       return
     }
@@ -775,6 +756,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
           defaultPageMenuId: form.defaultPageMenuId || '',
           defaultPageSubmenuId: form.defaultPageSubmenuId || '',
           showMainContent: form.showMainContent !== false,
+          showMainContentAbove: form.showMainContentAbove !== false,
           seoTitle: form.seoTitle || cleanTitle,
           metaDescription: form.metaDescription || '',
           ogImage: form.ogImage || '',
@@ -916,13 +898,9 @@ export default function PagesNavManager({ onEditorOpenChange }) {
         menuItem: form.location !== 'none' ? nextMenuObj : prev?.menuItem || null,
       }))
       setIsDirty(false)
-      setRestorableDraft(null)
-      setAutosaveNote(targetStatus === 'published' ? 'सेव एवं प्रकाशित ✓' : 'ड्राफ्ट सेव ✓')
+      setSaveNote(targetStatus === 'published' ? 'सेव एवं प्रकाशित ✓' : 'ड्राफ्ट सेव ✓')
       setStatusError(false)
       setStatusMessage('')
-      try {
-        localStorage.removeItem(getAutosaveKey(editingRow?.key || '__create__'))
-      } catch {}
     } catch (err) {
       notify(err?.message || 'सेव करने में त्रुटि हुई।', true)
     } finally {
@@ -1199,8 +1177,8 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                 {editingRow
                   ? `संपादित: ${editingRow.titleHi || editingRow.titleEn}`
                   : 'नया पेज'}
-                {autosaveNote ? (
-                  <div style={{ fontSize: '0.68rem', color: '#16a34a', marginTop: 2 }}>{autosaveNote}</div>
+                {saveNote ? (
+                  <div style={{ fontSize: '0.68rem', color: '#16a34a', marginTop: 2 }}>{saveNote}</div>
                 ) : null}
               </div>
 
@@ -1488,6 +1466,10 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                   defaultSubmenuId={form.defaultPageSubmenuId}
                   showMainContent={form.showMainContent !== false}
                   onToggleMainContent={(val) => setForm((p) => ({ ...p, showMainContent: val }))}
+                  showMainContentAbove={form.showMainContentAbove !== false}
+                  onToggleMainContentAbove={(val) =>
+                    setForm((p) => ({ ...p, showMainContentAbove: val }))
+                  }
                   mainPageSelected={safeMenuIdx === -1}
                   onSelectMainPage={() => setSelectedMenuLoc({ menuIdx: -1, subIdx: -1 })}
                   showLeftSidebarRestore={sidebarsHidden}
@@ -1676,6 +1658,7 @@ export default function PagesNavManager({ onEditorOpenChange }) {
                   options: [
                     { value: 'quiz_action', label: 'क्विज / प्ले कार्ड (3+3 बटन)' },
                     { value: 'chapter_action', label: 'NCERT Template' },
+                    { value: 'quiz_container', label: 'क्विज कंटेनर (NCERT जैसा 3D)' },
                   ],
                   onSelect: (val) => getTargetEditor()?.insertTemplateContainer(val),
                 },

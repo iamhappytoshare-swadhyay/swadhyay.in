@@ -54,12 +54,14 @@ import { idbGet } from '../utils/idbCache.js'
 import { toMillis } from '../utils/slugify.js'
 import { getOrCreateStudentCode, getStoredStudentCode, getStoredStudentName, saveStudentCode, saveStudentName } from '../utils/studentCode.js'
 import { adjustNarrowFloatedImages, extractHeadingsAndInjectIds, formatExplanationText, renderMathInHtml } from '../utils/renderMathHtml.js'
+import { hasMeaningfulHtml } from '../utils/swEffects.js'
 import { clearSwDocParam, getEnclosingContainerTitle, handleTemplateCardClick, restoreSwDocPopupFromUrl } from '../utils/templateActionHandler.js'
 import {
   copyPostShareLinkToClipboard,
   formatPostShareBreadcrumbs,
   getCachedPostContainerTitle,
   getCachedPostShareTitleLine,
+  getPublishedPageContainerEntries,
   warmPostShareContextIndex,
 } from '../utils/postShareContext.js'
 
@@ -490,7 +492,9 @@ function PostCardsGrid({ posts, publishedPages = [], lang = 'hi', onOpenPath }) 
     if (!post) return
     const slugOrId = String(post.slug || post.id || '').trim()
     const id = String(post.id || slugOrId)
-    const shareTitleLine = getCachedPostShareTitleLine(post) || String(post.title || '').trim()
+    const shareTitleLine = post.targetPath
+      ? formatPostShareBreadcrumbs([post.locationLabel, post.title]) || String(post.title || '').trim()
+      : getCachedPostShareTitleLine(post) || String(post.title || '').trim()
     void copyPostShareLinkToClipboard({
       post,
       shareTitleLine,
@@ -523,11 +527,11 @@ function PostCardsGrid({ posts, publishedPages = [], lang = 'hi', onOpenPath }) 
             role="button"
             tabIndex={0}
             className="post-card-rainbow"
-            onClick={() => onOpenPath(`/post/${post.slug}`)}
+            onClick={() => onOpenPath(post.targetPath || `/post/${post.slug}`)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault()
-                onOpenPath(`/post/${post.slug}`)
+                onOpenPath(post.targetPath || `/post/${post.slug}`)
               }
             }}
             style={{
@@ -1346,6 +1350,7 @@ function Home({
   publishedQuizzes = [],
   publishedPracticeSets = [],
   publishedNcertQuizzes = [],
+  publishedCurrentAffairsQuizzes = [],
   siteSettings = null,
   quizResults = [],
   contentLoading = false,
@@ -1360,6 +1365,26 @@ function Home({
   onOpenFile,
 }) {
   const [showAllPosts, setShowAllPosts] = useState(false)
+  const [pageContainerItems, setPageContainerItems] = useState([])
+  const homeLang = t?.locale === 'en' || t?.lang === 'en' || t?.nav?.home === 'Home' ? 'en' : 'hi'
+
+  useEffect(() => {
+    if (!Array.isArray(publishedPages) || publishedPages.length === 0) {
+      setPageContainerItems([])
+      return undefined
+    }
+    let cancelled = false
+    getPublishedPageContainerEntries(publishedPages, homeLang)
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) {
+          setPageContainerItems(list)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [publishedPages, homeLang])
 
   const orderedPosts = useMemo(() => {
     if (!publishedPosts.length) return []
@@ -1374,13 +1399,16 @@ function Home({
   }, [publishedPosts, category])
 
   const sortedLatestPosts = useMemo(() => {
-    if (!orderedPosts.length) return []
-    return [...orderedPosts].sort(
-      (a, b) =>
-        (toMillis(b.publishedAt) || toMillis(b.updatedAt) || toMillis(b.createdAt)) -
-        (toMillis(a.publishedAt) || toMillis(a.updatedAt) || toMillis(a.createdAt)),
-    )
-  }, [orderedPosts])
+    const combined = [...orderedPosts, ...pageContainerItems]
+    if (!combined.length) return []
+    const getItemTs = (item) =>
+      Number(item?.ts) ||
+      toMillis(item?.publishedAt) ||
+      toMillis(item?.updatedAt) ||
+      toMillis(item?.createdAt) ||
+      0
+    return combined.sort((a, b) => getItemTs(b) - getItemTs(a))
+  }, [orderedPosts, pageContainerItems])
 
   const combinedHomeQuizzes = useMemo(() => {
     const merged = new Map()
@@ -1408,6 +1436,7 @@ function Home({
 
   const hasAnyLiveContent =
     orderedPosts.length > 0 ||
+    pageContainerItems.length > 0 ||
     combinedHomeQuizzes.length > 0 ||
     publishedNotes.length > 0
 
@@ -1463,11 +1492,30 @@ function Home({
     const quizEntries = publishedQuizzes.map((q) => mapQuizLikeEntry(q, 'Quiz'))
     const practiceEntries = publishedPracticeSets.map((q) => mapQuizLikeEntry(q, 'Practice'))
     const ncertEntries = publishedNcertQuizzes.map((q) => mapQuizLikeEntry(q, 'NCERT'))
+    const caEntries = publishedCurrentAffairsQuizzes.map((q) => ({
+      id: `ca-${q.id || q.slug || q.title}`,
+      type: 'quiz',
+      kindLabel: 'समसामयिकी',
+      title: q.title || 'समसामयिकी क्विज़',
+      dateStr: formatDateDot(getLatestTs(q)),
+      ts: getLatestTs(q),
+      item: q,
+    }))
+    const containerEntries = pageContainerItems.map((c) => ({
+      id: c.id,
+      type: 'container',
+      kindLabel: c.kindLabel || c.pageTitle || 'Page',
+      title: c.title,
+      dateStr: formatDateDot(c.ts),
+      ts: c.ts,
+      targetPath: c.targetPath,
+      item: c,
+    }))
 
-    return [...postEntries, ...quizEntries, ...practiceEntries, ...ncertEntries]
+    return [...postEntries, ...quizEntries, ...practiceEntries, ...ncertEntries, ...caEntries, ...containerEntries]
       .sort((a, b) => b.ts - a.ts)
-      .slice(0, 10)
-  }, [orderedPosts, publishedQuizzes, publishedPracticeSets, publishedNcertQuizzes])
+      .slice(0, 12)
+  }, [orderedPosts, publishedQuizzes, publishedPracticeSets, publishedNcertQuizzes, publishedCurrentAffairsQuizzes, pageContainerItems])
 
   return (
     <>
@@ -1490,13 +1538,17 @@ function Home({
                     href={
                       upd.type === 'quiz'
                         ? `/${String(upd.item?.itemType || '').toLowerCase() === 'practice' ? 'practice' : String(upd.item?.itemType || '').toLowerCase() === 'ncert' ? 'ncert' : 'quiz'}/${upd.item.slug || upd.item.id}`
-                        : `/post/${upd.item.slug || upd.item.id}`
+                        : upd.type === 'container'
+                          ? upd.targetPath || '/home'
+                          : `/post/${upd.item.slug || upd.item.id}`
                     }
                     className="new-update-link"
                     onClick={(e) => {
                       e.preventDefault()
                       if (upd.type === 'quiz') {
                         onStartQuiz(upd.item)
+                      } else if (upd.type === 'container') {
+                        onOpenPath(upd.targetPath || '/home')
                       } else {
                         onOpenPath(`/post/${upd.item.slug || upd.item.id}`)
                       }
@@ -1637,6 +1689,7 @@ function SectionPage({
   publishedQuizzes = [],
   publishedPracticeSets = [],
   publishedNcertQuizzes = [],
+  publishedCurrentAffairsQuizzes = [],
   siteSettings = null,
   quizResults = [],
   contentLoading = false,
@@ -1802,7 +1855,7 @@ function SectionPage({
 
   const cmsPageHasBody = Boolean(
     cmsPage &&
-      ((cmsPage.content && cmsPage.content.replace(/<[^>]+>/g, '').trim()) ||
+      (hasMeaningfulHtml(cmsPage.content) ||
         cmsPage.interactiveCard?.enabled),
   )
 
@@ -1862,7 +1915,15 @@ function SectionPage({
         )
       : view === 'upessc'
         ? []
-        : publishedQuizzes.filter((q) => q && (matchesQuizCategory(q, view, quizFilterChips) || isSectionSlugMatch(q.category, view)))
+        : view === 'affairs'
+          ? [
+              ...publishedCurrentAffairsQuizzes,
+              ...publishedQuizzes.filter((q) => q && matchesQuizCategory(q, 'affairs', quizFilterChips)),
+            ].filter(
+              (q, idx, arr) =>
+                q && arr.findIndex((x) => x && (x.id || x.slug) === (q.id || q.slug)) === idx,
+            )
+          : publishedQuizzes.filter((q) => q && (matchesQuizCategory(q, view, quizFilterChips) || isSectionSlugMatch(q.category, view)))
 
   const matchingPyq =
     view === 'pyq'
@@ -1906,9 +1967,7 @@ function SectionPage({
   const hasCmsPageMenus = Boolean(
     cmsPage && Array.isArray(cmsPage.pageMenus) && cmsPage.pageMenus.length > 0,
   )
-  const hasCmsPageHtml = Boolean(
-    cmsPage?.content && cmsPage.content.replace(/<[^>]+>/g, '').trim(),
-  )
+  const hasCmsPageHtml = hasMeaningfulHtml(cmsPage?.content)
   const isCmsMainContentEnabled = cmsPage?.showMainContent !== false
   const sectionMainPageNode =
     cmsPage && isCmsMainContentEnabled && hasCmsPageHtml ? (
@@ -2053,6 +2112,7 @@ function SectionPage({
 
       {/* Admin-authored CMS Page Content (shown at the top when no pageMenus exist; when pageMenus exist, rendered inside PageMenuBar above active menu content) */}
       {cmsPage &&
+      isCmsMainContentEnabled &&
       cmsPage.interactiveCard?.enabled &&
       !hasCmsPageMenus ? (
         <Suspense fallback={null}>
@@ -2700,6 +2760,7 @@ function PostDetailView({
         id: `post_link_${post.id}`,
         type: 'pdf',
         title: link.textContent?.trim() || post.title || 'PDF Document',
+        fileName: link.getAttribute('download') || '',
         category: cats[0] || post.category || 'general',
       })
       return
@@ -2908,7 +2969,7 @@ function PageDetailView({
     )
   }
 
-  const hasPageHtml = Boolean(page.content && page.content.replace(/<[^>]+>/g, '').trim())
+  const hasPageHtml = hasMeaningfulHtml(page.content)
   const hasPageMenus = Array.isArray(page.pageMenus) && page.pageMenus.length > 0
   const isMainContentEnabled = page.showMainContent !== false
 
@@ -2962,11 +3023,15 @@ function PageDetailView({
                   e.preventDefault()
                   const pdfUrl = pdfBtn.getAttribute('data-url') || ''
                   if (pdfUrl && pdfUrl !== '#') {
-                    setActiveDocument({
-                      title: pdfBtn.getAttribute('data-title') || 'PDF दस्तावेज़',
-                      url: pdfUrl,
-                      fileUrl: pdfUrl,
-                    })
+                    window.dispatchEvent(
+                      new CustomEvent('swadhyay:open-pdf', {
+                        detail: {
+                          title: pdfBtn.getAttribute('data-title') || 'PDF दस्तावेज़',
+                          url: pdfUrl,
+                          fileName: pdfBtn.getAttribute('data-filename') || '',
+                        },
+                      }),
+                    )
                   }
                   return
                 }
@@ -3048,7 +3113,7 @@ function PageDetailView({
         onOpenPath={onOpenPath}
         mainPageContentNode={hasPageMenus ? mainPageArticleNode : null}
       />
-      {page.interactiveCard?.enabled && !hasPageMenus ? (
+      {isMainContentEnabled && page.interactiveCard?.enabled && !hasPageMenus ? (
         <Suspense fallback={null}>
           <InteractiveInfoCard card={page.interactiveCard} />
         </Suspense>
@@ -4649,6 +4714,7 @@ function renderBody({
   publishedQuizzes,
   publishedPracticeSets = [],
   publishedNcertQuizzes = [],
+  publishedCurrentAffairsQuizzes = [],
   siteSettings = null,
   contentLoading = false,
   pagesLoaded = true,
@@ -4897,6 +4963,7 @@ function renderBody({
         publishedQuizzes={publishedQuizzes}
         publishedPracticeSets={publishedPracticeSets}
         publishedNcertQuizzes={publishedNcertQuizzes}
+        publishedCurrentAffairsQuizzes={publishedCurrentAffairsQuizzes}
         quizResults={quizResults}
         contentLoading={contentLoading}
         onOpenPath={onOpenPath}
@@ -4925,6 +4992,7 @@ function renderBody({
       publishedQuizzes={publishedQuizzes}
       publishedPracticeSets={publishedPracticeSets}
       publishedNcertQuizzes={publishedNcertQuizzes}
+      publishedCurrentAffairsQuizzes={publishedCurrentAffairsQuizzes}
       siteSettings={siteSettings}
       quizResults={quizResults}
       contentLoading={contentLoading}
@@ -5188,6 +5256,42 @@ export default function MainContent(props) {
   const [chapterBookmarkModal, setChapterBookmarkModal] = useState(null)
   const [chapterHtmlPopup, setChapterHtmlPopup] = useState(null)
 
+  const isQuizDeepLinkPath = (pathname = '') =>
+    /^\/(?:quiz|practice|ncert)\/[^/]+/i.test(String(pathname || '').replace(/\/+$/, ''))
+
+  const readQuizReturnPath = (slug = '') => {
+    try {
+      const stateReturn = typeof window !== 'undefined' ? window.history.state?.returnPath : ''
+      if (stateReturn && !isQuizDeepLinkPath(stateReturn.split('?')[0])) {
+        return stateReturn
+      }
+      const raw = sessionStorage.getItem('swadhyay_quiz_return_map')
+      if (raw) {
+        const map = JSON.parse(raw)
+        const key = String(slug || '').trim().toLowerCase()
+        if (key && map[key] && !isQuizDeepLinkPath(map[key].split('?')[0])) {
+          return map[key]
+        }
+        if (map.__last?.returnTo && !isQuizDeepLinkPath(map.__last.returnTo.split('?')[0])) {
+          return map.__last.returnTo
+        }
+      }
+    } catch {}
+    return ''
+  }
+
+  const clearQuizReturnPath = (slug = '') => {
+    try {
+      const raw = sessionStorage.getItem('swadhyay_quiz_return_map')
+      if (!raw) return
+      const map = JSON.parse(raw)
+      const key = String(slug || '').trim().toLowerCase()
+      if (key) delete map[key]
+      delete map.__last
+      sessionStorage.setItem('swadhyay_quiz_return_map', JSON.stringify(map))
+    } catch {}
+  }
+
   const handleStartQuiz = useCallback(
     (quiz, options = {}) => {
       if (!quiz) return
@@ -5198,6 +5302,21 @@ export default function MainContent(props) {
       dismissedQuizRef.current = ''
       setActiveQuizOneLiner(isOneLiner)
       setActiveQuiz(quiz)
+
+      try {
+        if (typeof window !== 'undefined' && !isQuizDeepLinkPath(window.location.pathname)) {
+          const quizRef = String(quiz.slug || quiz.id || '').trim()
+          if (quizRef) {
+            const params = new URLSearchParams(window.location.search || '')
+            params.set('swquiz', quizRef)
+            if (isOneLiner) params.set('swol', '1')
+            else params.delete('swol')
+            const qs = params.toString()
+            const nextUrl = `${window.location.pathname || '/'}${qs ? `?${qs}` : ''}${window.location.hash || ''}`
+            window.history.replaceState(window.history.state, '', nextUrl)
+          }
+        }
+      } catch {}
     },
     [],
   )
@@ -5212,6 +5331,7 @@ export default function MainContent(props) {
         ...(Array.isArray(props.publishedQuizzes) ? props.publishedQuizzes : []),
         ...(Array.isArray(props.publishedPracticeSets) ? props.publishedPracticeSets : []),
         ...(Array.isArray(props.publishedNcertQuizzes) ? props.publishedNcertQuizzes : []),
+        ...(Array.isArray(props.publishedCurrentAffairsQuizzes) ? props.publishedCurrentAffairsQuizzes : []),
       ]
       return (
         pools.find(
@@ -5221,14 +5341,24 @@ export default function MainContent(props) {
         ) || null
       )
     },
-    [props.publishedQuizzes, props.publishedPracticeSets, props.publishedNcertQuizzes],
+    [
+      props.publishedQuizzes,
+      props.publishedPracticeSets,
+      props.publishedNcertQuizzes,
+      props.publishedCurrentAffairsQuizzes,
+    ],
   )
 
   useEffect(() => {
     const onOpenPdf = (ev) => {
-      const { title, url } = ev.detail || {}
+      const { title, url, fileName, name } = ev.detail || {}
       if (!url || url === '#') return
-      setActiveDocument({ title: title || 'PDF दस्तावेज़', url, fileUrl: url })
+      setActiveDocument({
+        title: title || 'PDF दस्तावेज़',
+        url,
+        fileUrl: url,
+        fileName: fileName || name || '',
+      })
     }
     const onOpenHtmlPopup = (ev) => {
       const { title, html } = ev.detail || {}
@@ -5238,16 +5368,51 @@ export default function MainContent(props) {
       if (ev.detail) showToast(String(ev.detail))
     }
     const onOpenQuiz = (ev) => {
-      const { quizId, url, title } = ev.detail || {}
+      const { quizId, url, title, oneLiner } = ev.detail || {}
       const found = findPublishedQuizByRef(quizId, url)
       if (found) {
-        handleStartQuiz(found)
+        handleStartQuiz(found, { oneLiner: Boolean(oneLiner) })
       } else if (quizId) {
-        handleStartQuiz({ id: quizId, title: title || 'Quiz', collectionId: 'quizzes', active: true })
+        handleStartQuiz(
+          { id: quizId, title: title || 'Quiz', collectionId: 'quizzes', active: true },
+          { oneLiner: Boolean(oneLiner) },
+        )
       } else if (url && url !== '#' && props.onOpenPath) {
         props.onOpenPath(url)
       } else {
         showToast('कृपया अन्य सेक्शन से अध्ययन करें। इस टॉपिक से संबंधित अध्ययन सामग्री अपडेट की जा रही है।')
+      }
+    }
+    const onDownloadQuizPdf = async (ev) => {
+      const { quizId, url, title, solved = true } = ev.detail || {}
+      const found =
+        findPublishedQuizByRef(quizId, url) ||
+        (quizId ? { id: quizId, title: title || 'Quiz', collectionId: 'quizzes', active: true } : null)
+      if (!found) {
+        showToast('कृपया अन्य सेक्शन से अध्ययन करें। इस टॉपिक से संबंधित अध्ययन सामग्री अपडेट की जा रही है।')
+        return
+      }
+      showToast('Solved PDF तैयार हो रही है, कृपया प्रतीक्षा करें…')
+      try {
+        let questions =
+          Array.isArray(found.questions) && found.questions.length > 0 ? found.questions : []
+        if (questions.length === 0 && found.id) {
+          questions = await listQuizQuestions(
+            found.id,
+            found.collectionId || found.legacyCollectionName || '',
+            'quizzes',
+          )
+        }
+        const { downloadPracticeQuizPdf } = await import('../utils/practicePdfGenerator.js')
+        await downloadPracticeQuizPdf({
+          quiz: found,
+          questions,
+          solved: Boolean(solved),
+          siteSettings: props.siteSettings,
+        })
+      } catch (err) {
+        console.error('[QuizContainerPDF] Failed:', err)
+        showToast(err?.message || 'PDF डाउनलोड करने में त्रुटि हुई। कृपया पुनः प्रयास करें।')
       }
     }
     const onOpenLeaderboard = (ev) => {
@@ -5285,6 +5450,7 @@ export default function MainContent(props) {
     window.addEventListener('swadhyay:open-html-popup', onOpenHtmlPopup)
     window.addEventListener('swadhyay:toast', onToast)
     window.addEventListener('swadhyay:open-quiz', onOpenQuiz)
+    window.addEventListener('swadhyay:download-quiz-pdf', onDownloadQuizPdf)
     window.addEventListener('swadhyay:open-quiz-leaderboard', onOpenLeaderboard)
     window.addEventListener('swadhyay:open-quiz-bookmarks', onOpenBookmarks)
     return () => {
@@ -5292,10 +5458,11 @@ export default function MainContent(props) {
       window.removeEventListener('swadhyay:open-html-popup', onOpenHtmlPopup)
       window.removeEventListener('swadhyay:toast', onToast)
       window.removeEventListener('swadhyay:open-quiz', onOpenQuiz)
+      window.removeEventListener('swadhyay:download-quiz-pdf', onDownloadQuizPdf)
       window.removeEventListener('swadhyay:open-quiz-leaderboard', onOpenLeaderboard)
       window.removeEventListener('swadhyay:open-quiz-bookmarks', onOpenBookmarks)
     }
-  }, [findPublishedQuizByRef, handleStartQuiz, profile?.bookmarks, props.onOpenPath, showToast, user?.uid])
+  }, [findPublishedQuizByRef, handleStartQuiz, profile?.bookmarks, props.onOpenPath, props.siteSettings, showToast, user?.uid])
 
   useEffect(() => {
     return restoreSwDocPopupFromUrl((item) => {
@@ -5305,33 +5472,77 @@ export default function MainContent(props) {
 
   const handleCloseQuiz = useCallback(() => {
     const closingQuiz = activeQuiz
-    if (closingQuiz) {
-      dismissedQuizRef.current = String(closingQuiz.id || closingQuiz.slug || '').toLowerCase()
+    const closingRef = String(closingQuiz?.id || closingQuiz?.slug || props.routeSlug || '').toLowerCase()
+    if (closingRef) {
+      dismissedQuizRef.current = closingRef
     }
     setActiveQuiz(null)
     setActiveQuizOneLiner(false)
+
+    if (typeof window !== 'undefined') {
+      try {
+        const params = new URLSearchParams(window.location.search || '')
+        if (params.has('swquiz') || params.has('swol')) {
+          params.delete('swquiz')
+          params.delete('swol')
+          const qs = params.toString()
+          const cleanUrl = `${window.location.pathname || '/'}${qs ? `?${qs}` : ''}${window.location.hash || ''}`
+          window.history.replaceState(window.history.state, '', cleanUrl)
+        }
+      } catch {}
+    }
+
     if (props.routeSlug) {
+      const slugKey = String(props.routeSlug || closingQuiz?.slug || closingQuiz?.id || '').trim()
+      const savedReturnPath = readQuizReturnPath(slugKey)
+      if (savedReturnPath) {
+        clearQuizReturnPath(slugKey)
+        if (props.onOpenPath) {
+          props.onOpenPath(savedReturnPath, { replace: true })
+        } else {
+          navigateToPath(savedReturnPath, { replace: true })
+        }
+        return
+      }
       const closingType = String(closingQuiz?.itemType || '').toLowerCase()
       const isPractice = props.view === 'practice' || closingType === 'practice'
       const isNcert = props.view === 'ncert' || closingType === 'ncert'
       const fallbackPath = isPractice ? '/practice' : isNcert ? '/ncert' : '/quiz'
       if (props.onOpenPath) {
-        props.onOpenPath(fallbackPath)
+        props.onOpenPath(fallbackPath, { replace: true })
       } else {
-        navigateToPath(fallbackPath)
+        navigateToPath(fallbackPath, { replace: true })
       }
     }
   }, [activeQuiz, props.routeSlug, props.view, props.onOpenPath])
 
-  // Deep-link auto launcher: if user arrives at /#/quiz/:slug, /#/practice/:slug or /#/ncert/:slug, auto open that set
+  // Deep-link & refresh auto launcher: supports ?swquiz=:ref (on any page such as NCERT)
+  // as well as /quiz/:slug, /practice/:slug, and /ncert/:slug routes.
   useEffect(() => {
-    if ((props.view !== 'quiz' && props.view !== 'practice' && props.view !== 'ncert') || !props.routeSlug) return
+    let queryQuizRef = ''
+    let queryOneLiner = false
+    if (typeof window !== 'undefined') {
+      try {
+        const params = new URLSearchParams(window.location.search || '')
+        queryQuizRef = String(params.get('swquiz') || '').trim()
+        queryOneLiner = params.get('swol') === '1'
+      } catch {}
+    }
+
+    const isDeepRoute =
+      (props.view === 'quiz' || props.view === 'practice' || props.view === 'ncert') &&
+      Boolean(props.routeSlug)
+    if (!queryQuizRef && !isDeepRoute) return
+
     const quizzesList = Array.isArray(props.publishedQuizzes) ? props.publishedQuizzes : []
     const practiceList = Array.isArray(props.publishedPracticeSets) ? props.publishedPracticeSets : []
     const ncertList = Array.isArray(props.publishedNcertQuizzes) ? props.publishedNcertQuizzes : []
-    if (!quizzesList.length && !practiceList.length && !ncertList.length) return
+    const caList = Array.isArray(props.publishedCurrentAffairsQuizzes)
+      ? props.publishedCurrentAffairsQuizzes
+      : []
 
-    const targetSlug = decodeURIComponent(props.routeSlug).trim()
+    const targetSlug = queryQuizRef || decodeURIComponent(props.routeSlug || '').trim()
+    if (!targetSlug) return
     const targetSlugLower = targetSlug.toLowerCase()
 
     // If user explicitly closed/dismissed this quiz, do not auto re-launch it
@@ -5356,39 +5567,52 @@ export default function MainContent(props) {
           : quizzesList
     const secondaryList =
       props.view === 'practice'
-        ? [...quizzesList, ...ncertList]
+        ? [...quizzesList, ...ncertList, ...caList]
         : props.view === 'ncert'
-          ? [...quizzesList, ...practiceList]
-          : [...practiceList, ...ncertList]
+          ? [...quizzesList, ...practiceList, ...caList]
+          : [...practiceList, ...ncertList, ...caList]
     const foundInPrimary = primaryList.find(matchesSlug)
     const foundInSecondary = foundInPrimary ? null : secondaryList.find(matchesSlug)
 
-    // If a practice/ncert set was opened via an old /#/quiz/:id link, switch route to /practice/:id or /ncert/:id
-    if (props.view === 'quiz' && foundInSecondary) {
+    // If a practice/ncert set was opened via an old /quiz/:id link, replace route while preserving returnPath
+    if (!queryQuizRef && props.view === 'quiz' && foundInSecondary) {
       const secType = String(foundInSecondary.itemType || '').toLowerCase()
-      const targetPrefix = secType === 'ncert' ? 'ncert' : 'practice'
-      const targetPath = `/${targetPrefix}/${encodeURIComponent(targetSlug)}`
-      if (props.onOpenPath) {
-        props.onOpenPath(targetPath)
-      } else {
-        navigateToPath(targetPath, { replace: true })
+      if (secType !== 'current_affairs') {
+        const targetPrefix =
+          secType === 'ncert' || secType === 'ncert_books' ? 'ncert' : 'practice'
+        const targetPath = `/${targetPrefix}/${encodeURIComponent(targetSlug)}`
+        navigateToPath(targetPath, { replace: true, state: window.history.state })
+        return
       }
-      return
     }
 
     const foundQuiz = foundInPrimary || foundInSecondary
     if (foundQuiz) {
       if (!activeQuiz || activeQuiz.id !== foundQuiz.id) {
+        setActiveQuizOneLiner(queryOneLiner)
         setActiveQuiz(foundQuiz)
+      }
+      return
+    }
+
+    if (
+      queryQuizRef &&
+      !props.contentLoading &&
+      (quizzesList.length > 0 || ncertList.length > 0 || practiceList.length > 0 || caList.length > 0)
+    ) {
+      if (!activeQuiz || String(activeQuiz.id || '').toLowerCase() !== targetSlugLower) {
+        setActiveQuizOneLiner(queryOneLiner)
+        setActiveQuiz({ id: targetSlug, title: 'Quiz', collectionId: 'quizzes', active: true })
       }
     }
   }, [
     props.view,
     props.routeSlug,
+    props.contentLoading,
     props.publishedQuizzes,
     props.publishedPracticeSets,
     props.publishedNcertQuizzes,
-    props.onOpenPath,
+    props.publishedCurrentAffairsQuizzes,
     activeQuiz,
   ])
 

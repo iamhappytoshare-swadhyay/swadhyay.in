@@ -1,25 +1,98 @@
 import { WORKER_API_URL } from '../config/constants.js'
 import { decodeUtf8B64 } from './swCodec.js'
+import { hasMeaningfulHtml } from './swEffects.js'
 
-function resolveMediaUrl(rawUrl) {
+export function resolveMediaUrl(rawUrl) {
   const s = String(rawUrl || '').trim()
   if (!s || s === '#') return s
   if (WORKER_API_URL && /^https?:\/\/notes\.swadhyay\.in\//i.test(s)) {
     const key = s.replace(/^https?:\/\/notes\.swadhyay\.in\/+/i, '')
-    if (key && !key.toLowerCase().startsWith('ncrt/')) {
+    if (key.toLowerCase().startsWith('ncrt/')) {
+      const ncrtKey = key.slice(5)
+      if (ncrtKey) return `${WORKER_API_URL}/ncrt-media/${ncrtKey}`
+    }
+    if (key) {
       return `${WORKER_API_URL}/media/${key}`
     }
   }
   return s
 }
 
-export function triggerSingleClickDownload(url, fallbackFilename = 'document.pdf', explicitFilename = '') {
-  const cleanUrl = String(url || '').trim()
-  if (!cleanUrl || cleanUrl === '#') return
-  const sanitizeName = (name) => {
-    const cleaned = String(name || 'document.pdf').replace(/[\\/:*?"<>|]+/g, '_').trim()
-    return cleaned.toLowerCase().endsWith('.pdf') ? cleaned : `${cleaned}.pdf`
+function sanitizeDownloadName(name, defaultExt = '.pdf') {
+  const baseOnly = String(name || '').split('/').pop()?.split('\\').pop() || ''
+  const cleaned = baseOnly.replace(/[\\/:*?"<>|\r\n]+/g, '_').trim()
+  if (!cleaned) return `document${defaultExt}`
+  if (/\.[a-z0-9]{2,5}$/i.test(cleaned)) return cleaned
+  return `${cleaned}${defaultExt}`
+}
+
+function extractUrlFilename(rawUrl) {
+  try {
+    const u = new URL(
+      rawUrl,
+      typeof window !== 'undefined' ? window.location.origin : 'https://swadhyay.in',
+    )
+    const rawSeg = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() || '')
+    return rawSeg.replace(/^\d{10,15}-[0-9a-f]{8}-/i, '')
+  } catch {
+    return ''
   }
+}
+
+export function triggerSingleClickDownload(
+  url,
+  fallbackFilename = 'document.pdf',
+  explicitFilename = '',
+  defaultExt = '.pdf',
+) {
+  const cleanUrl = resolveMediaUrl(url)
+  if (!cleanUrl || cleanUrl === '#') return
+
+  const urlBasename = extractUrlFilename(cleanUrl)
+  const localDownloadName = sanitizeDownloadName(
+    explicitFilename || urlBasename || fallbackFilename,
+    defaultExt,
+  )
+
+  if (typeof window !== 'undefined') {
+    const isBlobOrData = /^(blob:|data:)/i.test(cleanUrl)
+    const isLocalhost = /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname || '')
+
+    if (isBlobOrData) {
+      const a = document.createElement('a')
+      a.href = cleanUrl
+      a.download = localDownloadName
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      return
+    }
+
+    // Route through same-origin Cloudflare Worker /__/download in production so
+    // both mobile (Android/iOS) and PC download in a single click with original filename.
+    if (!isLocalhost) {
+      let absoluteUrl
+      try {
+        absoluteUrl = new URL(cleanUrl, window.location.origin).href
+      } catch {
+        absoluteUrl = cleanUrl
+      }
+      if (/^https?:\/\//i.test(absoluteUrl)) {
+        const params = new URLSearchParams()
+        params.set('url', absoluteUrl)
+        if (explicitFilename) params.set('name', explicitFilename)
+        if (fallbackFilename) params.set('fallback', fallbackFilename)
+        const a = document.createElement('a')
+        a.href = `/__/download?${params.toString()}`
+        a.download = localDownloadName
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+        return
+      }
+    }
+  }
+
   fetch(cleanUrl)
     .then(async (res) => {
       if (!res.ok) throw new Error('fetch failed')
@@ -31,7 +104,10 @@ export function triggerSingleClickDownload(url, fallbackFilename = 'document.pdf
         headerName = ''
       }
       const blob = await res.blob()
-      const finalName = sanitizeName(explicitFilename || headerName || fallbackFilename)
+      const finalName = sanitizeDownloadName(
+        headerName || explicitFilename || urlBasename || fallbackFilename,
+        defaultExt,
+      )
       const blobUrl = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = blobUrl
@@ -44,7 +120,7 @@ export function triggerSingleClickDownload(url, fallbackFilename = 'document.pdf
     .catch(() => {
       const a = document.createElement('a')
       a.href = cleanUrl
-      a.download = sanitizeName(explicitFilename || fallbackFilename)
+      a.download = localDownloadName
       a.target = '_blank'
       a.rel = 'noopener noreferrer'
       document.body.appendChild(a)
@@ -60,11 +136,11 @@ export function getEnclosingContainerTitle(targetEl) {
   const attrEl = targetEl.closest('[data-container-title]')
   const attrTitle = attrEl?.getAttribute('data-container-title')
   if (attrTitle && attrTitle.trim()) return attrTitle.trim()
-  const card = targetEl.closest('.sw-tpl-card, .sw-container-card')
+  const card = targetEl.closest('.sw-tpl-card, .sw-container-card, .sw-keyinfo-card, .sw-alert-box, .sw-pdf-card, .sw-faq-group')
   if (!card) return ''
   const titleEl = card.classList.contains('sw-tpl-card')
     ? card.querySelector('.sw-tpl-title')
-    : card.querySelector('.sw-container-card-title')
+    : card.querySelector('.sw-container-card-title, .sw-keyinfo-head span, .sw-alert-head span, .sw-pdf-card-title, .sw-faq-head span')
   return titleEl?.textContent?.trim() || ''
 }
 
@@ -148,8 +224,12 @@ export function handleTemplateCardClick(e, { onOpenHtmlPopup, shareContext } = {
         parts.push(clean)
       }
     }
-    const fullTitleLine = parts.join(' › ')
-    const textToCopy = fullTitleLine ? `${fullTitleLine}\n${shareUrl}` : shareUrl
+    const fullTitleLine =
+      parts.join(' › ') ||
+      containerTitle ||
+      (typeof document !== 'undefined' ? document.title.replace(/^[^·]+·\s*/, '').trim() : '') ||
+      'Swadhyay'
+    const textToCopy = `${fullTitleLine}\n${shareUrl}`
     void copyTextToClipboard(textToCopy).then((copied) => {
       if (!copied) return
       containerShareBtn.classList.add('is-copied')
@@ -162,7 +242,7 @@ export function handleTemplateCardClick(e, { onOpenHtmlPopup, shareContext } = {
         containerShareBtn.innerHTML = SHARE_ICON_SVG
       }, 1800)
       if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('swadhyay:toast', { detail: 'Link copied' }))
+        window.dispatchEvent(new CustomEvent('swadhyay:toast', { detail: 'टाइटल व लिंक कॉपी हो गया ✓' }))
       }
     })
     return true
@@ -208,7 +288,10 @@ export function handleTemplateCardClick(e, { onOpenHtmlPopup, shareContext } = {
 
     if (action === 'pdf_read') {
       if (url && url !== '#') {
-        window.dispatchEvent(new CustomEvent('swadhyay:open-pdf', { detail: { title, url } }))
+        const fileName = actionBtn.getAttribute('data-filename') || ''
+        window.dispatchEvent(
+          new CustomEvent('swadhyay:open-pdf', { detail: { title, url, fileName } }),
+        )
       } else {
         window.dispatchEvent(
           new CustomEvent('swadhyay:toast', { detail: BLANK_BTN_MSG }),
@@ -231,8 +314,7 @@ export function handleTemplateCardClick(e, { onOpenHtmlPopup, shareContext } = {
 
     if (action === 'doc_popup') {
       const html = decodeUtf8B64(actionBtn.getAttribute('data-raw-html-b64')) || ''
-      const hasContent = Boolean(html && String(html).replace(/<[^>]+>/g, '').trim())
-      if (!hasContent) {
+      if (!hasMeaningfulHtml(html)) {
         window.dispatchEvent(new CustomEvent('swadhyay:toast', { detail: BLANK_BTN_MSG }))
         return true
       }
@@ -266,6 +348,46 @@ export function handleTemplateCardClick(e, { onOpenHtmlPopup, shareContext } = {
       return true
     }
 
+    if (action === 'quiz_oneliner') {
+      window.dispatchEvent(
+        new CustomEvent('swadhyay:open-quiz', { detail: { quizId, url, title, oneLiner: true } }),
+      )
+      return true
+    }
+
+    if (action === 'quiz_solved_pdf') {
+      window.dispatchEvent(
+        new CustomEvent('swadhyay:download-quiz-pdf', {
+          detail: { quizId, url, title, solved: true },
+        }),
+      )
+      return true
+    }
+
+    if (action === 'quiz_share') {
+      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://swadhyay.in'
+      const shareUrl =
+        rawUrl && rawUrl !== '#'
+          ? new URL(rawUrl, origin).href
+          : quizId
+            ? `${origin}/quiz/${encodeURIComponent(quizId)}`
+            : typeof window !== 'undefined'
+              ? window.location.href
+              : origin
+      const containerTitle = getEnclosingContainerTitle(actionBtn) || title || 'Swadhyay Quiz'
+      const sharePayload = containerTitle ? `${containerTitle}\n${shareUrl}` : shareUrl
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        navigator.share({ title: containerTitle, url: shareUrl }).catch(() => {})
+      } else {
+        void copyTextToClipboard(sharePayload).then((copied) => {
+          if (copied && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('swadhyay:toast', { detail: 'लिंक कॉपी हो गया ✓' }))
+          }
+        })
+      }
+      return true
+    }
+
     if (action === 'quiz_bookmarks') {
       window.dispatchEvent(
         new CustomEvent('swadhyay:open-quiz-bookmarks', { detail: { quizId, title } }),
@@ -279,6 +401,30 @@ export function handleTemplateCardClick(e, { onOpenHtmlPopup, shareContext } = {
       )
       return true
     }
+  }
+
+  const pdfPreviewBtn = e.target.closest('[data-sw-pdf-preview]')
+  if (pdfPreviewBtn) {
+    e.preventDefault()
+    const rawPdfUrl = pdfPreviewBtn.getAttribute('data-url') || ''
+    const pdfUrl = resolveMediaUrl(rawPdfUrl)
+    const pdfTitle =
+      pdfPreviewBtn.getAttribute('data-title') ||
+      pdfPreviewBtn.closest('.sw-pdf-card')?.querySelector('.sw-pdf-card-title')?.textContent?.trim() ||
+      'PDF दस्तावेज़'
+    const fileName = pdfPreviewBtn.getAttribute('data-filename') || ''
+    if (pdfUrl && pdfUrl !== '#') {
+      window.dispatchEvent(
+        new CustomEvent('swadhyay:open-pdf', {
+          detail: { title: pdfTitle, url: pdfUrl, fileName },
+        }),
+      )
+    } else {
+      window.dispatchEvent(
+        new CustomEvent('swadhyay:toast', { detail: BLANK_BTN_MSG }),
+      )
+    }
+    return true
   }
 
   return false
@@ -321,7 +467,7 @@ export function restoreSwDocPopupFromUrl(onOpen) {
     const actionBtn = btns[btnIdx] || btns[0]
     if (!actionBtn) return false
     const html = decodeUtf8B64(actionBtn.getAttribute('data-raw-html-b64')) || ''
-    if (!html || !String(html).replace(/<[^>]+>/g, '').trim()) return false
+    if (!hasMeaningfulHtml(html)) return false
     const title = actionBtn.getAttribute('data-title') || actionBtn.textContent?.trim() || ''
     const popupTitle = getEnclosingContainerTitle(actionBtn) || title
     onOpen({ title: popupTitle, html })

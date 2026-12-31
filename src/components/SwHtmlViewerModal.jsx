@@ -6,6 +6,7 @@ import { adjustNarrowFloatedImages, renderMathInHtml } from '../utils/renderMath
 import { hasDevanagari, translatePostToEnglish } from '../utils/translateHtml.js'
 import { useArticleReader } from '../utils/useArticleReader.jsx'
 import { lockBodyScroll, unlockBodyScroll } from '../utils/scrollLock.js'
+import { handleTemplateCardClick } from '../utils/templateActionHandler.js'
 import '../styles/modernQuizPlayer.css'
 
 export default function SwHtmlViewerModal({
@@ -529,7 +530,10 @@ export default function SwHtmlViewerModal({
         ) : (
           <div
             ref={contentWrapRef}
-            onClick={onContentClick}
+            onClick={(e) => {
+              if (handleTemplateCardClick(e)) return
+              onContentClick?.(e)
+            }}
             style={{
               zoom: effectiveZoom,
               touchAction: 'pan-y',

@@ -68,6 +68,7 @@ import {
   VideoEmbed,
   resolveVideoEmbed,
 } from './tiptapExtensions.js'
+import { SW_BORDER_DARKNESS, SW_BORDER_WIDTHS } from '../../utils/swEffects.js'
 import { SwEffectCheckboxes } from './SwBlockNodeViews.jsx'
 import { SwImageNodeView } from './SwRichBlockNodeViews.jsx'
 
@@ -376,6 +377,8 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
   const [btnTone, setBtnTone] = useState('primary')
   const [btnSize, setBtnSize] = useState('md')
   const [btnIcon, setBtnIcon] = useState('download')
+  const [btnBorderWidth, setBtnBorderWidth] = useState('')
+  const [btnBorderDark, setBtnBorderDark] = useState('')
   const [btnModalPos, setBtnModalPos] = useState(null)
   const [btnEffects, setBtnEffects] = useState({ effectsJson: '{}', shimmer: false, blinkDot: false, liveBadge: false })
   const [pasteTableRaw, setPasteTableRaw] = useState('')
@@ -809,7 +812,7 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
         insertAtSavedSelection([
           {
             type: 'swContainerCard',
-            attrs: { title: '', theme: 'royal' },
+            attrs: { title: '', theme: 'royal', savedAt: String(Date.now()) },
             content: [{ type: 'paragraph' }],
           },
           {
@@ -880,6 +883,7 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
         if (!editor) return
         setMode('visual')
         const isChapter = variant === 'chapter_action'
+        const isQuizContainer = variant === 'quiz_container'
         insertAtSavedSelection({
           type: 'swTemplateContainer',
           attrs: isChapter
@@ -901,7 +905,29 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
                   { id: 'r2_3', label: 'लीडरबोर्ड', url: '#', action: 'quiz_leaderboard', quizId: '', quizTitle: '' },
                 ]),
                 row3Json: '[]',
+                savedAt: String(Date.now()),
               }
+            : isQuizContainer
+              ? {
+                  variant: 'quiz_container',
+                  title: 'क्विज़ शीर्षक',
+                  theme: 'red',
+                  playLabel: 'Start',
+                  playUrl: '#',
+                  summaryHtml: '',
+                  row1Json: JSON.stringify([
+                    { id: 'r1_1', label: 'कुल प्रश्न : 0', url: '#', action: 'quiz_count', quizId: '', quizTitle: '' },
+                    { id: 'r1_2', label: '1 लाइनर', url: '#', action: 'quiz_oneliner', quizId: '', quizTitle: '' },
+                    { id: 'r1_3', label: 'शेयर', url: '#', action: 'quiz_share', quizId: '', quizTitle: '' },
+                  ]),
+                  row2Json: JSON.stringify([
+                    { id: 'r2_1', label: 'बुकमार्क्ड प्रश्नों की क्विज', url: '#', action: 'quiz_bookmarks', quizId: '', quizTitle: '' },
+                    { id: 'r2_2', label: 'डाउनलोड PDF', url: '#', action: 'quiz_solved_pdf', quizId: '', quizTitle: '' },
+                    { id: 'r2_3', label: 'लीडरबोर्ड', url: '#', action: 'quiz_leaderboard', quizId: '', quizTitle: '' },
+                  ]),
+                  row3Json: '[]',
+                  savedAt: String(Date.now()),
+                }
             : {
                 variant: variant || 'quiz_action',
                 title: 'शीर्षक',
@@ -919,6 +945,7 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
                   { id: 'r2_3', label: 'लीडरबोर्ड', url: '#' },
                 ]),
                 row3Json: '[]',
+                savedAt: String(Date.now()),
               },
         })
       },
@@ -2074,6 +2101,8 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
                 tone: btnTone || 'primary',
                 size: btnSize || 'md',
                 icon: btnIcon || 'none',
+                borderWidth: btnBorderWidth || '',
+                borderDark: btnBorderDark || '',
                 ...btnEffects,
               },
             })
@@ -2123,6 +2152,20 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
             <option value="sparkles">✨ नया / स्टार</option>
             <option value="link">🔗 URL</option>
             <option value="none">कोई आइकन नहीं</option>
+          </select>
+          <select value={btnBorderWidth} onChange={(e) => setBtnBorderWidth(e.target.value)} aria-label="बॉर्डर मोटाई" title="बॉर्डर की मोटाई">
+            {SW_BORDER_WIDTHS.map((opt) => (
+              <option key={opt.value || 'def'} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <select value={btnBorderDark} onChange={(e) => setBtnBorderDark(e.target.value)} aria-label="बॉर्डर डार्कनेस" title="बॉर्डर कितना डार्क हो">
+            {SW_BORDER_DARKNESS.map((opt) => (
+              <option key={opt.value || 'def'} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
           </select>
           <SwEffectCheckboxes
             effects={btnEffects}

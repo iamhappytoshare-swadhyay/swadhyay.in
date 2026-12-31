@@ -18,6 +18,7 @@ export const PERMISSION_MODULES = [
   { id: 'notes', label: 'Notes' },
   { id: 'quizzes', label: 'Quizzes' },
   { id: 'practice', label: 'Practice' },
+  { id: 'current_affairs', label: 'समसामयिकी (Current Affairs)' },
   { id: 'exam_dates', label: 'Exam Dates & Timer' },
   { id: 'navigation', label: 'Navigation Menu' },
   { id: 'users', label: 'Users' },

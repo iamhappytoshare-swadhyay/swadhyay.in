@@ -18,6 +18,7 @@ import {
   Menu,
   MessageSquare,
   Moon,
+  Newspaper,
   NotebookPen,
   PanelLeftClose,
   PanelLeftOpen,
@@ -73,6 +74,7 @@ const ICON_MAP = {
   MessageSquare,
   BookOpen,
   ClipboardList,
+  Newspaper,
   NotebookPen,
   HelpCircle,
   Clock,
@@ -531,6 +533,8 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
           <QuizManager key="quizzes" mode="quizzes" />
         ) : currentSection.id === 'practice' ? (
           <QuizManager key="practice" mode="practice" />
+        ) : currentSection.id === 'current_affairs' ? (
+          <QuizManager key="current_affairs" mode="current_affairs" hideCategory />
         ) : currentSection.id === 'exam_dates' ? (
           <ExamDatesManager />
         ) : currentSection.id === 'reports' ? (

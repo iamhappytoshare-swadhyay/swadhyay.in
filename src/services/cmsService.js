@@ -852,6 +852,10 @@ export async function savePage({ id, existingPage, data, user, status = 'draft' 
     defaultPageMenuId: String(data.defaultPageMenuId || '').trim(),
     defaultPageSubmenuId: String(data.defaultPageSubmenuId || '').trim(),
     showMainContent: data.showMainContent !== false,
+    showMainContentAbove:
+      data.showMainContentAbove !== undefined
+        ? data.showMainContentAbove !== false
+        : data.showMainContent !== false,
     seoTitle: (data.seoTitle || '').trim(),
     metaDescription: (data.metaDescription || '').trim(),
     ogImage: (data.ogImage || '').trim(),

@@ -56,6 +56,7 @@ const PATH_TO_VIEW = {
   '/page/exam-updates': 'timer',
   '/practice': 'practice',
   '/page/practice': 'practice',
+  '/ncert': 'ncert',
 }
 
 for (const item of [...NAV_ITEMS, ...STUDENT_ITEMS]) {
@@ -115,7 +116,9 @@ export function resolveInternalPath(rawHref) {
       if (parsed.hash && parsed.hash.startsWith('#/')) {
         return stripOriginIfInternal(parsed.hash.slice(1))
       }
-      return stripOriginIfInternal(`${parsed.pathname || '/'}${parsed.search || ''}`)
+      return stripOriginIfInternal(
+        `${parsed.pathname || '/'}${parsed.search || ''}${parsed.hash && !parsed.hash.startsWith('#/') ? parsed.hash : ''}`,
+      )
     }
   } catch {
     /* not a valid URL */
@@ -127,13 +130,54 @@ export function isInternalHref(rawHref) {
   return Boolean(resolveInternalPath(rawHref))
 }
 
+function stripQuizParams(rawUrl) {
+  try {
+    const [p, q] = String(rawUrl || '').split('?')
+    if (!q) return p || '/home'
+    const params = new URLSearchParams(q)
+    params.delete('swquiz')
+    params.delete('swol')
+    const qs = params.toString()
+    return `${p || '/'}${qs ? `?${qs}` : ''}`
+  } catch {
+    return rawUrl
+  }
+}
+
+function isQuizDeepLink(pathOnly = '') {
+  return /^\/(?:quiz|practice|ncert)\/[^/]+$/i.test(String(pathOnly || '').replace(/\/+$/, ''))
+}
+
 export function navigateToPath(nextPath, { replace = false, state = null } = {}) {
   if (typeof window === 'undefined') return
   const normalized = normalizeRoutePath(nextPath)
   const [pathOnly, queryPart] = normalized.split('?')
   const targetUrl = queryPart !== undefined ? `${pathOnly}?${queryPart}` : pathOnly
-  const currentUrl = `${window.location.pathname || '/'}${window.location.search || ''}`
-  const nextState = state && typeof state === 'object' ? state : null
+  const currentPathOnly = window.location.pathname || '/'
+  const currentUrl = `${currentPathOnly}${window.location.search || ''}`
+
+  let mergedState = state && typeof state === 'object' ? { ...state } : null
+  if (isQuizDeepLink(pathOnly)) {
+    const slugKey = decodeURIComponent(pathOnly.split('/').filter(Boolean)[1] || '').trim().toLowerCase()
+    const existingReturn =
+      mergedState?.returnPath ||
+      (isQuizDeepLink(currentPathOnly) ? window.history.state?.returnPath : '') ||
+      (!isQuizDeepLink(currentPathOnly) ? stripQuizParams(currentUrl) : '')
+    if (existingReturn && !isQuizDeepLink(existingReturn.split('?')[0])) {
+      mergedState = { ...(mergedState || {}), returnPath: existingReturn }
+      try {
+        const rawMap = sessionStorage.getItem('swadhyay_quiz_return_map')
+        const map = rawMap ? JSON.parse(rawMap) : {}
+        if (slugKey) map[slugKey] = existingReturn
+        map.__last = { path: pathOnly, returnTo: existingReturn }
+        sessionStorage.setItem('swadhyay_quiz_return_map', JSON.stringify(map))
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }
+
+  const nextState = mergedState
   if (currentUrl !== targetUrl || window.location.hash || nextState) {
     try {
       if (replace) {
@@ -258,6 +302,8 @@ export function readHash() {
     return 'practice'
   }
   if (lowerPath.startsWith('/practice/') && path.length > 10) return 'practice'
+  if (lowerPath === '/ncert' || lowerPath === '/ncert/') return 'ncert'
+  if (lowerPath.startsWith('/ncert/') && path.length > 7) return 'ncert'
   if (lowerPath.startsWith('/post/')) return 'post'
   if (lowerPath.startsWith('/page/')) return 'page'
   if (lowerPath.startsWith('/category/')) return 'category'
@@ -270,7 +316,7 @@ export function readHash() {
 
 export function readDynamicSlug() {
   const path = extractHashPath()
-  for (const prefix of ['/post/', '/page/', '/category/', '/quiz/', '/practice/']) {
+  for (const prefix of ['/post/', '/page/', '/category/', '/quiz/', '/practice/', '/ncert/']) {
     if (path.startsWith(prefix)) {
       return path.slice(prefix.length).split('/')[0] || ''
     }

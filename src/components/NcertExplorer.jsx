@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import Icon from './Icon.jsx'
 import { WORKER_API_URL } from '../config/constants.js'
+import { triggerSingleClickDownload } from '../utils/templateActionHandler.js'
 
 function formatBytes(bytes) {
   if (!bytes || bytes <= 0) return '0 B'
@@ -303,10 +304,9 @@ export default function NcertExplorer({ onOpenFile, onTrackDownload }) {
                       <a
                         href={directProxyUrl}
                         download={file.name}
-                        target="_blank"
-                        rel="noopener noreferrer"
                         className="ncert-btn-download"
-                        onClick={() => {
+                        onClick={(e) => {
+                          e.preventDefault()
                           onTrackDownload?.({
                             id: `r2_${file.key}`,
                             type: 'ncert',
@@ -314,6 +314,7 @@ export default function NcertExplorer({ onOpenFile, onTrackDownload }) {
                             category: 'ncert',
                             url: directProxyUrl,
                           })
+                          triggerSingleClickDownload(directProxyUrl, file.name, file.name)
                         }}
                       >
                         डाउनलोड

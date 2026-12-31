@@ -6,16 +6,14 @@ import { adjustNarrowFloatedImages, renderMathInHtml } from '../utils/renderMath
 import { slugify } from '../utils/slugify.js'
 import { hasDevanagari, translatePostToEnglish, translateTextsToEnglish } from '../utils/translateHtml.js'
 import { decodeUtf8B64 } from '../utils/swCodec.js'
+import { hasMeaningfulHtml } from '../utils/swEffects.js'
 import { clearSwDocParam, getEnclosingContainerTitle, handleTemplateCardClick } from '../utils/templateActionHandler.js'
 import { formatPostShareBreadcrumbs } from '../utils/postShareContext.js'
 import InteractiveInfoCard from './InteractiveInfoCard.jsx'
 import SwHtmlViewerModal from './SwHtmlViewerModal.jsx'
 
 function hasTextContent(html) {
-  if (!html) return false
-  const s = String(html)
-  if (/data-sw-|<(?:img|iframe|video|audio|svg|table|hr)\b/i.test(s)) return true
-  return Boolean(s.replace(/<[^>]+>/g, '').trim())
+  return hasMeaningfulHtml(html)
 }
 
 function hasItemContent(item) {
@@ -124,8 +122,12 @@ function syncUrlMenuParams(page, menuObj, subObj, { replace = false } = {}) {
     params.delete('menu')
     params.delete('sub')
     const qs = params.toString()
-    const nextUrl = `${nextPath}${qs ? `?${qs}` : ''}`
-    const currentUrl = `${window.location.pathname || '/'}${window.location.search || ''}`
+    const preservedHash =
+      replace && window.location.hash && !window.location.hash.startsWith('#/')
+        ? window.location.hash
+        : ''
+    const nextUrl = `${nextPath}${qs ? `?${qs}` : ''}${preservedHash}`
+    const currentUrl = `${window.location.pathname || '/'}${window.location.search || ''}${preservedHash ? window.location.hash : ''}`
     if (nextUrl !== currentUrl) {
       if (replace) window.history.replaceState(null, '', nextUrl)
       else window.history.pushState(null, '', nextUrl)
@@ -135,6 +137,15 @@ function syncUrlMenuParams(page, menuObj, subObj, { replace = false } = {}) {
 
 export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCard = true, mainPageContentNode = null }) {
   const menus = useMemo(() => sortByOrder(page?.pageMenus), [page?.pageMenus])
+  const canShowMainContent = page?.showMainContent !== false
+  const showMainAbove =
+    canShowMainContent &&
+    (page?.showMainContentAbove !== undefined
+      ? page.showMainContentAbove !== false
+      : true)
+  const hasMainBody =
+    hasMeaningfulHtml(page?.content) || Boolean(page?.interactiveCard?.enabled)
+  const showMainAsMenuTab = canShowMainContent && !showMainAbove && hasMainBody
   const [activeMenuId, setActiveMenuId] = useState('')
   const [activeSubmenuId, setActiveSubmenuId] = useState('')
 
@@ -142,6 +153,14 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
     if (!isUrlOwnedByPage(page)) return
     const { menuParam, subParam } = readUrlMenuParams(page)
     if (menuParam) {
+      if (
+        showMainAsMenuTab &&
+        (menuParam.toLowerCase() === 'main-menu' || menuParam === '__main__')
+      ) {
+        setActiveMenuId('__main__')
+        setActiveSubmenuId('')
+        return
+      }
       const matchedMenu = menus.find((m) => matchesItemParam(m, menuParam))
       if (matchedMenu) {
         setActiveMenuId(matchedMenu.id)
@@ -156,16 +175,11 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
 
     const defMenuId = String(page?.defaultPageMenuId || '').trim()
     const defSubId = String(page?.defaultPageSubmenuId || '').trim()
-    const hasMainPageBody = Boolean(
-      page?.showMainContent !== false &&
-        page?.content &&
-        String(page.content).replace(/<[^>]+>/g, '').trim(),
-    )
+    const firstOpenableMenu =
+      menus.find((m) => sortByOrder(m.submenus).length > 0 || hasItemContent(m)) || null
     const targetMenu = defMenuId
-      ? menus.find((m) => m.id === defMenuId) || (hasMainPageBody ? null : menus[0] || null)
-      : hasMainPageBody
-        ? null
-        : menus[0] || null
+      ? menus.find((m) => m.id === defMenuId) || firstOpenableMenu
+      : firstOpenableMenu
     if (targetMenu) {
       setActiveMenuId(targetMenu.id)
       const subs = sortByOrder(targetMenu.submenus)
@@ -176,7 +190,7 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
       setActiveMenuId('')
       setActiveSubmenuId('')
     }
-  }, [page, menus])
+  }, [page, menus, showMainAsMenuTab])
 
   useEffect(() => {
     syncFromUrlOrDefault()
@@ -306,6 +320,18 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
     }
   }
 
+  function handleMainMenuTabClick() {
+    if (activeMenuId === '__main__') {
+      setActiveMenuId('')
+      setActiveSubmenuId('')
+      syncUrlMenuParams(page, null, null)
+      return
+    }
+    setActiveMenuId('__main__')
+    setActiveSubmenuId('')
+    syncUrlMenuParams(page, { id: '__main__', labelEn: 'main-menu' }, null)
+  }
+
   function handleMenuClick(menu) {
     const subs = sortByOrder(menu.submenus)
     const menuHasBody = hasItemContent(menu)
@@ -351,6 +377,16 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
       <div className="page-menus-strip">
         {/* Top Bar Menu */}
         <nav className="page-top-menu-bar" aria-label="Page Menu">
+        {showMainAsMenuTab ? (
+          <button
+            type="button"
+            className={`page-top-menu-btn${activeMenuId === '__main__' ? ' is-active' : ''}`}
+            aria-pressed={activeMenuId === '__main__'}
+            onClick={handleMainMenuTabClick}
+          >
+            <span>{lang === 'hi' ? 'मुख्य मेन्यू' : 'Main Menu'}</span>
+          </button>
+        ) : null}
         {menus.map((menu) => {
           const subs = sortByOrder(menu.submenus)
           const isActive = activeMenuId === menu.id
@@ -393,16 +429,18 @@ export default function PageMenuBar({ page, lang = 'hi', onOpenPath, showPageCar
       ) : null}
       </div>
 
-      {/* Page's own Interactive Card (right below Menu/Submenu bar, before selected Menu/Submenu data) */}
+      {/* Page's own Interactive Card & Main Menu content (pinned above if चालू, or when मुख्य मेन्यू tab is active) */}
       {(() => {
         const isUpessc = ['upessc', 'upessc-desk'].includes(String(page?.slug || '').trim().toLowerCase())
+        const shouldRenderMainContent =
+          canShowMainContent && (showMainAbove || (showMainAsMenuTab && activeMenuId === '__main__'))
         return (
           <>
-            {!isUpessc && showPageCard && page?.interactiveCard?.enabled ? (
+            {shouldRenderMainContent && !isUpessc && showPageCard && page?.interactiveCard?.enabled ? (
               <InteractiveInfoCard card={page.interactiveCard} />
             ) : null}
 
-            {mainPageContentNode}
+            {shouldRenderMainContent ? mainPageContentNode : null}
 
             {/* Selected Menu / Submenu Content */}
             {activeContentItem ? (

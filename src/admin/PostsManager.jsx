@@ -1278,6 +1278,7 @@ export default function PostsManager({ onEditorOpenChange }) {
                   options: [
                     { value: 'quiz_action', label: 'क्विज / प्ले कार्ड (3+3 बटन)' },
                     { value: 'chapter_action', label: 'NCERT Template' },
+                    { value: 'quiz_container', label: 'क्विज कंटेनर (NCERT जैसा 3D)' },
                   ],
                   onSelect: (val) => getTargetEditor()?.insertTemplateContainer(val),
                 },

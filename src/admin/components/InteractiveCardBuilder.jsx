@@ -398,6 +398,7 @@ const InteractiveCardBuilder = forwardRef(function InteractiveCardBuilder(
         addedButtons.push({
           label: String(data.name || file.name || 'PDF File').replace(/\.pdf$/i, ''),
           url: data.url,
+          fileName: data.name || file.name || '',
           description: `PDF (${Math.max(1, Math.round((data.size || file.size || 0) / 1024))} KB • D1)`,
           icon: 'download',
           tone: 'indigo',

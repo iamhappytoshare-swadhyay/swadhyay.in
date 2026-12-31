@@ -1038,6 +1038,8 @@ export default function QuizRunnerModal({
     return `swadhyay_quiz_timer_${quiz?.id || 'quiz'}_${user?.uid || 'guest'}`
   }, [quiz?.id, user?.uid])
 
+  const progressStorageKey = `${timerStorageKey}_progress`
+
   // Dynamic bilingual translation state
   const [translationsMap, setTranslationsMap] = useState({})
   const [isTranslating, setIsTranslating] = useState(false)
@@ -1646,7 +1648,7 @@ export default function QuizRunnerModal({
         const totalSecs = Math.max(60, durationMins * 60)
         setTotalDurationSeconds(totalSecs)
 
-        // Check if student was already playing this quiz (in-progress timer in localStorage)
+        // Check if student was already playing this quiz (in-progress timer & answers in localStorage)
         try {
           const savedTimer = localStorage.getItem(timerStorageKey)
           if (savedTimer) {
@@ -1654,10 +1656,27 @@ export default function QuizRunnerModal({
             const remaining = Math.floor((parsed.endTime - Date.now()) / 1000)
             if (remaining > 0) {
               setRemainingSeconds(remaining)
+              try {
+                const savedProgress = localStorage.getItem(`${timerStorageKey}_progress`)
+                if (savedProgress) {
+                  const prog = JSON.parse(savedProgress)
+                  if (prog?.answers && typeof prog.answers === 'object') setAnswers(prog.answers)
+                  if (prog?.markedForReview && typeof prog.markedForReview === 'object') {
+                    setMarkedForReview(prog.markedForReview)
+                  }
+                  if (prog?.visitedQuestions && typeof prog.visitedQuestions === 'object') {
+                    setVisitedQuestions(prog.visitedQuestions)
+                  }
+                  if (Number.isInteger(prog?.currentIndex) && prog.currentIndex >= 0) {
+                    setCurrentIndex(Math.min(prog.currentIndex, Math.max(0, sanitized.length - 1)))
+                  }
+                }
+              } catch {}
               setScreen('PLAY')
               setTimerActive(true)
             } else {
               localStorage.removeItem(timerStorageKey)
+              localStorage.removeItem(`${timerStorageKey}_progress`)
             }
           }
         } catch {
@@ -1702,6 +1721,24 @@ export default function QuizRunnerModal({
       active = false
     }
   }, [quiz, timerStorageKey, siteLang])
+
+  useEffect(() => {
+    if (screen !== 'PLAY') return
+    try {
+      localStorage.setItem(
+        progressStorageKey,
+        JSON.stringify({
+          answers,
+          currentIndex,
+          markedForReview,
+          visitedQuestions,
+          updatedAt: Date.now(),
+        }),
+      )
+    } catch {
+      // ignore storage error
+    }
+  }, [screen, answers, currentIndex, markedForReview, visitedQuestions, progressStorageKey])
 
   // --------------------------------------------------------------------------
   // 2. Live Leaderboard & AIR Loader (RTDB-first)
@@ -1961,9 +1998,10 @@ export default function QuizRunnerModal({
         loadBoard(studentName, marksObtained, timeTakenSeconds)
       }
 
-      // Clear localStorage timer
+      // Clear localStorage timer & progress
       try {
         localStorage.removeItem(timerStorageKey)
+        localStorage.removeItem(progressStorageKey)
       } catch {
         // ignore
       }
@@ -2651,6 +2689,7 @@ export default function QuizRunnerModal({
     setActiveBanner(null)
     try {
       localStorage.removeItem(timerStorageKey)
+      localStorage.removeItem(progressStorageKey)
     } catch {
       // ignore
     }
@@ -2670,6 +2709,7 @@ export default function QuizRunnerModal({
     } catch {}
     try {
       localStorage.removeItem(timerStorageKey)
+      localStorage.removeItem(progressStorageKey)
     } catch {
       // ignore
     }

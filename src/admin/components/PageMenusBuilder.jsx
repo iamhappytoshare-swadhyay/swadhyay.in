@@ -81,6 +81,8 @@ export default function PageMenusBuilder({
   onSelectTarget,
   showMainContent = true,
   onToggleMainContent,
+  showMainContentAbove = true,
+  onToggleMainContentAbove,
   mainPageSelected = false,
   onSelectMainPage,
   showLeftSidebarRestore = false,
@@ -315,7 +317,7 @@ export default function PageMenusBuilder({
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 6,
-                padding: '4px 7px 4px 10px',
+                padding: '4px 7px 4px 8px',
                 borderRadius: 7,
                 border: mainPageSelected
                   ? '1.5px solid #2563eb'
@@ -324,16 +326,41 @@ export default function PageMenusBuilder({
                   ? 'rgba(59, 130, 246, 0.14)'
                   : 'var(--input-bg, #ffffff)',
                 color: 'var(--text, #0f172a)',
-                opacity: showMainContent ? 1 : 0.7,
+                opacity: showMainContent ? 1 : 0.72,
               }}
             >
+              {onToggleMainContent ? (
+                <input
+                  type="checkbox"
+                  checked={Boolean(showMainContent)}
+                  onChange={(e) => {
+                    e.stopPropagation()
+                    onToggleMainContent(e.target.checked)
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  title={
+                    showMainContent
+                      ? 'मुख्य मेन्यू इनेबल है — इसका कंटेंट छिपाने के लिए अनचेक करें'
+                      : 'मुख्य मेन्यू डिसेबल है — इसका कंटेंट दिखाने के लिए चेक करें'
+                  }
+                  aria-label="मुख्य मेन्यू का कंटेंट दिखाएँ या छिपाएँ"
+                  style={{
+                    width: 15,
+                    height: 15,
+                    margin: 0,
+                    cursor: 'pointer',
+                    accentColor: '#16a34a',
+                    flexShrink: 0,
+                  }}
+                />
+              ) : null}
               <button
                 type="button"
                 onClick={() => {
                   setExpanded(false)
                   onSelectMainPage()
                 }}
-                title="जब कोई मेन्यू सलेक्ट न हो तब दिखने वाला मुख्य पेज विवरण लिखें"
+                title="मुख्य मेन्यू का विवरण व एलिमेंट एडिट करें"
                 style={{
                   background: 'transparent',
                   border: 'none',
@@ -348,19 +375,19 @@ export default function PageMenusBuilder({
                 }}
               >
                 <FileText size={13} />
-                <span>मुख्य पेज</span>
+                <span>मुख्य मेन्यू</span>
               </button>
-              {onToggleMainContent ? (
+              {onToggleMainContentAbove ? (
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation()
-                    onToggleMainContent(!showMainContent)
+                    onToggleMainContentAbove(!showMainContentAbove)
                   }}
                   title={
-                    showMainContent
-                      ? 'मुख्य पेज विवरण चालू है — बंद करने के लिए क्लिक करें'
-                      : 'मुख्य पेज विवरण बंद है — चालू करने के लिए क्लिक करें'
+                    showMainContentAbove
+                      ? 'अन्य मेन्यू के ऊपर मुख्य मेन्यू का विवरण दिख रहा है — बंद करने के लिए क्लिक करें'
+                      : 'अन्य मेन्यू के ऊपर मुख्य मेन्यू का विवरण बंद है — ऊपर दिखाने के लिए क्लिक करें'
                   }
                   style={{
                     padding: '2px 7px',
@@ -369,11 +396,12 @@ export default function PageMenusBuilder({
                     fontSize: '0.7rem',
                     fontWeight: 700,
                     cursor: 'pointer',
-                    background: showMainContent ? '#16a34a' : '#64748b',
+                    background: showMainContentAbove ? '#16a34a' : '#64748b',
                     color: '#ffffff',
+                    opacity: showMainContent ? 1 : 0.65,
                   }}
                 >
-                  {showMainContent ? 'चालू' : 'बंद'}
+                  {showMainContentAbove ? 'चालू' : 'बंद'}
                 </button>
               ) : null}
             </div>
@@ -636,7 +664,7 @@ export default function PageMenusBuilder({
                     fontSize: '0.84rem',
                   }}
                 >
-                  <option value="">कोई नहीं (सिर्फ मुख्य पेज दिखे)</option>
+                  <option value="">स्वतः पहला मेन्यू (बाई डिफॉल्ट)</option>
                   {menus.map((m, idx) => (
                     <option key={m.id || idx} value={m.id}>
                       {m.labelHi || m.labelEn || `मेन्यू #${idx + 1}`}
@@ -679,7 +707,7 @@ export default function PageMenusBuilder({
                           ? 'पहले डिफॉल्ट मेन्यू चुनें'
                           : defSubs.length === 0
                             ? 'इस मेन्यू में कोई सबमेन्यू नहीं'
-                            : 'कोई नहीं (सिर्फ मेन्यू दिखे)'}
+                            : 'स्वतः पहला सबमेन्यू (यदि हो)'}
                       </option>
                       {defSubs.map((s, sIdx) => (
                         <option key={s.id || sIdx} value={s.id}>

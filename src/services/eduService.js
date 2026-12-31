@@ -449,7 +449,13 @@ function matchesQuizItemType(q, itemType) {
   if (itemType === 'practice') return q?.itemType === 'practice'
   if (itemType === 'ncert') return q?.itemType === 'ncert'
   if (itemType === 'ncert_books') return q?.itemType === 'ncert_books'
-  return q?.itemType !== 'practice' && q?.itemType !== 'ncert' && q?.itemType !== 'ncert_books'
+  if (itemType === 'current_affairs') return q?.itemType === 'current_affairs'
+  return (
+    q?.itemType !== 'practice' &&
+    q?.itemType !== 'ncert' &&
+    q?.itemType !== 'ncert_books' &&
+    q?.itemType !== 'current_affairs'
+  )
 }
 
 export async function listQuizzes(collectionName = 'quizzes', itemType = null) {
@@ -727,7 +733,9 @@ export async function saveQuiz({
           ? 'ncert'
           : data.itemType === 'ncert_books'
             ? 'ncert_books'
-            : 'quiz',
+            : data.itemType === 'current_affairs'
+              ? 'current_affairs'
+              : 'quiz',
     active,
     showOneLiner: data.showOneLiner !== false,
     status: active ? 'published' : data.status === 'published' ? 'published' : 'draft',

@@ -282,6 +282,9 @@ export default function App() {
   const [publishedNcertQuizzes, setPublishedNcertQuizzes] = useState(() =>
     readCachedList('swadhyay_cached_ncert_quizzes'),
   )
+  const [publishedCurrentAffairsQuizzes, setPublishedCurrentAffairsQuizzes] = useState(() =>
+    readCachedList('swadhyay_cached_ca_quizzes'),
+  )
   const [contentLoading, setContentLoading] = useState(() => {
     try {
       const hasPosts = Boolean(localStorage.getItem('swadhyay_cached_posts'))
@@ -435,13 +438,14 @@ export default function App() {
         listPublishedQuizzes('quizzes', 'quiz'),
         listPublishedQuizzes('quizzes', 'practice'),
         listPublishedQuizzes('quizzes', 'ncert'),
+        listPublishedQuizzes('quizzes', 'current_affairs'),
         listMenuItems(),
         getWebsiteSettings(),
         getGlobalSeoSettings(),
         listPublishedExamDates(),
         listExamCountdownRows(),
       ])
-      const [postsRes, pagesRes, catsRes, ncertRes, pyqRes, notesRes, quizRes, practiceRes, ncertQuizRes, menuRes, settingsRes, seoRes] = results
+      const [postsRes, pagesRes, catsRes, ncertRes, pyqRes, notesRes, quizRes, practiceRes, ncertQuizRes, caQuizRes, menuRes, settingsRes, seoRes] = results
       if (postsRes.status === 'fulfilled') updateCachedPosts(postsRes.value)
       if (pagesRes.status === 'fulfilled') updateCachedPages(pagesRes.value)
       if (catsRes.status === 'fulfilled') {
@@ -466,6 +470,10 @@ export default function App() {
       if (ncertQuizRes.status === 'fulfilled') {
         setPublishedNcertQuizzes(ncertQuizRes.value)
         safeSetCachedList('swadhyay_cached_ncert_quizzes', ncertQuizRes.value || [])
+      }
+      if (caQuizRes?.status === 'fulfilled') {
+        setPublishedCurrentAffairsQuizzes(caQuizRes.value)
+        safeSetCachedList('swadhyay_cached_ca_quizzes', caQuizRes.value || [])
       }
       if (menuRes.status === 'fulfilled') updateCachedMenus(menuRes.value)
       if (settingsRes.status === 'fulfilled' && settingsRes.value) {
@@ -551,6 +559,13 @@ export default function App() {
               if (!active) return
               startTransition(() => setPublishedNcertQuizzes(list))
               safeSetCachedList('swadhyay_cached_ncert_quizzes', list || [])
+            })
+            .catch(() => {}),
+          listPublishedQuizzes('quizzes', 'current_affairs')
+            .then((list) => {
+              if (!active) return
+              startTransition(() => setPublishedCurrentAffairsQuizzes(list))
+              safeSetCachedList('swadhyay_cached_ca_quizzes', list || [])
             })
             .catch(() => {}),
         )
@@ -1370,14 +1385,18 @@ export default function App() {
           observer.disconnect()
           observer = null
         }
-      }, 6000)
+      }, 10000)
     }
 
     scrollToHashAnchor()
     window.addEventListener('hashchange', scrollToHashAnchor)
+    window.addEventListener('popstate', scrollToHashAnchor)
+    window.addEventListener('swadhyay_route_change', scrollToHashAnchor)
     return () => {
       active = false
       window.removeEventListener('hashchange', scrollToHashAnchor)
+      window.removeEventListener('popstate', scrollToHashAnchor)
+      window.removeEventListener('swadhyay_route_change', scrollToHashAnchor)
       if (observer) observer.disconnect()
       if (fallbackTimer) clearTimeout(fallbackTimer)
       if (highlightTimer) clearTimeout(highlightTimer)
@@ -1687,6 +1706,7 @@ export default function App() {
           publishedQuizzes={publishedQuizzes}
           publishedPracticeSets={publishedPracticeSets}
           publishedNcertQuizzes={publishedNcertQuizzes}
+          publishedCurrentAffairsQuizzes={publishedCurrentAffairsQuizzes}
           siteSettings={siteSettings}
           contentLoading={contentLoading}
           pagesLoaded={pagesLoaded}

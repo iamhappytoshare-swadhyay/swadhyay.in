@@ -399,6 +399,7 @@ export function SwPdfCardView({ node, updateAttributes, deleteNode }) {
                 const sizeMb = item.size ? `${(item.size / (1024 * 1024)).toFixed(2)} MB` : ''
                 updateAttributes({
                   url: item.url || '',
+                  fileName: item.name || '',
                   title: title || item.name || 'PDF दस्तावेज़',
                   sizeLabel: sizeLabel || sizeMb,
                 })
@@ -1219,7 +1220,9 @@ const DEFAULT_TPL_ROW2 = [
 ]
 
 /* 7. Template Container (Quiz / Chapter Action Card) */
-export function SwTemplateContainerView({ node, updateAttributes, deleteNode, editor }) {
+export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttributes, deleteNode, editor }) {
+  const updateAttributes = (patch) =>
+    rawUpdateAttributes({ ...patch, savedAt: String(Date.now()) })
   const {
     variant = 'quiz_action',
     title = 'शीर्षक',
@@ -1245,6 +1248,8 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
   const [loadingQuizzes, setLoadingQuizzes] = useState(false)
   const [quizSearch, setQuizSearch] = useState('')
   const isChapter = variant === 'chapter_action'
+  const isQuizContainer = variant === 'quiz_container'
+  const isStyled3dCard = isChapter || isQuizContainer
   const cardEf = parseEffects({ effectsJson })
   const cardEfCls = getEffectContainerClasses(cardEf)
   const playEf = parseEffects({ effectsJson: playEffectsJson })
@@ -1297,28 +1302,56 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
           (btn.rawHtml && String(btn.rawHtml).replace(/<[^>]+>/g, '').trim()),
       )
     }
-    if (act === 'quiz_play' || act === 'quiz_bookmarks' || act === 'quiz_leaderboard') {
+    if (
+      act === 'quiz_play' ||
+      act === 'quiz_bookmarks' ||
+      act === 'quiz_leaderboard' ||
+      act === 'quiz_count' ||
+      act === 'quiz_oneliner' ||
+      act === 'quiz_share' ||
+      act === 'quiz_solved_pdf'
+    ) {
       return Boolean(btn.quizId)
     }
     return false
   }
 
   const editableRows = [
-    { key: 'row1Json', prefix: 'r1', heading: isChapter ? 'मिड बार के बटन' : 'पहली लाइन के बटन', list: row1 },
-    { key: 'row2Json', prefix: 'r2', heading: isChapter ? 'बॉटम बार के बटन' : 'दूसरी लाइन के बटन', list: row2 },
+    { key: 'row1Json', prefix: 'r1', heading: isStyled3dCard ? 'मिड बार के बटन' : 'पहली लाइन के बटन', list: row1 },
+    { key: 'row2Json', prefix: 'r2', heading: isStyled3dCard ? 'बॉटम बार के बटन' : 'दूसरी लाइन के बटन', list: row2 },
     ...(row3.length > 0
       ? [{ key: 'row3Json', prefix: 'r3', heading: 'तीसरी लाइन के बटन', list: row3 }]
       : []),
   ]
 
   const isSummaryModal = activeBtnModal?.rowKey === 'summary'
-  const modalRowList = activeBtnModal && !isSummaryModal ? getRowList(activeBtnModal.rowKey) : []
+  const isQuizHeaderModal = activeBtnModal?.rowKey === 'quiz_header'
+  const headerLinkedQuizBtn =
+    row1.find((b) => b?.quizId) || row2.find((b) => b?.quizId) || row3.find((b) => b?.quizId) || null
+  const modalRowList =
+    activeBtnModal && !isSummaryModal && !isQuizHeaderModal ? getRowList(activeBtnModal.rowKey) : []
   const modalBtn = isSummaryModal
     ? { label: playLabel || 'सारांश', url: playUrl || '#', rawHtml: summaryHtml || '', action: 'doc_popup' }
-    : activeBtnModal
-      ? modalRowList[activeBtnModal.idx] || null
-      : null
-  const modalAction = modalBtn ? inferChapterBtnAction(modalBtn) : ''
+    : isQuizHeaderModal
+      ? {
+          label: playLabel || 'Start',
+          url: playUrl || '#',
+          action: 'quiz_play',
+          quizId: headerLinkedQuizBtn?.quizId || '',
+          quizTitle: headerLinkedQuizBtn?.quizTitle || title || '',
+        }
+      : activeBtnModal
+        ? modalRowList[activeBtnModal.idx] || null
+        : null
+  const rawModalAction = modalBtn ? inferChapterBtnAction(modalBtn) : ''
+  const modalAction =
+    isQuizContainer &&
+    (rawModalAction === 'quiz_oneliner' ||
+      rawModalAction === 'quiz_solved_pdf' ||
+      rawModalAction === 'quiz_count' ||
+      rawModalAction === 'quiz_share')
+      ? 'quiz_play'
+      : rawModalAction
 
   useEffect(() => {
     if (!activeBtnModal || modalAction !== 'doc_popup') return undefined
@@ -1391,32 +1424,71 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
     const savedUrl = savedId
       ? String(quizInfo?.url || `/quiz/${savedId}`).trim()
       : '#'
+    const qCountRaw = quizInfo?.questionCount
+    const qCount =
+      qCountRaw !== undefined && qCountRaw !== null && Number.isFinite(Number(qCountRaw))
+        ? Number(qCountRaw)
+        : null
     const syncRow = (list, isTargetRow) =>
       list.map((b, i) => {
-        if (isTargetRow && i === activeBtnModal.idx) {
-          return { ...b, quizId: savedId, quizTitle: savedTitle, url: savedUrl }
+        if (isTargetRow && i === activeBtnModal.idx && !isQuizHeaderModal) {
+          const act = inferChapterBtnAction(b)
+          return {
+            ...b,
+            quizId: savedId,
+            quizTitle: savedTitle,
+            url: savedUrl,
+            ...(act === 'quiz_count' && qCount !== null
+              ? { label: savedId ? `कुल प्रश्न : ${qCount}` : 'कुल प्रश्न : 0' }
+              : {}),
+          }
         }
         const act = inferChapterBtnAction(b)
-        if (act === 'quiz_bookmarks' || act === 'quiz_leaderboard') {
-          return { ...b, quizId: savedId, quizTitle: savedTitle }
+        if (
+          act === 'quiz_bookmarks' ||
+          act === 'quiz_leaderboard' ||
+          (isQuizContainer &&
+            (act === 'quiz_play' ||
+              act === 'quiz_count' ||
+              act === 'quiz_oneliner' ||
+              act === 'quiz_share' ||
+              act === 'quiz_solved_pdf'))
+        ) {
+          return {
+            ...b,
+            quizId: savedId,
+            quizTitle: savedTitle,
+            ...(act === 'quiz_bookmarks' || act === 'quiz_leaderboard' ? {} : { url: savedUrl }),
+            ...(act === 'quiz_count' && qCount !== null
+              ? { label: savedId ? `कुल प्रश्न : ${qCount}` : 'कुल प्रश्न : 0' }
+              : {}),
+          }
         }
         return b
       })
-    updateAttributes({
+    const patch = {
       row1Json: JSON.stringify(syncRow(row1, activeBtnModal.rowKey === 'row1Json')),
       row2Json: JSON.stringify(syncRow(row2, activeBtnModal.rowKey === 'row2Json')),
       ...(row3.length > 0
         ? { row3Json: JSON.stringify(syncRow(row3, activeBtnModal.rowKey === 'row3Json')) }
         : {}),
-    })
+    }
+    if (isQuizContainer) {
+      patch.playUrl = savedUrl
+      if (savedId && savedTitle && (!title || title === 'शीर्षक' || title === 'क्विज़ शीर्षक')) {
+        patch.title = savedTitle
+      }
+    }
+    updateAttributes(patch)
     if (shouldClose) setActiveBtnModal(null)
   }
 
   function renderActionIcon(action) {
-    if (action === 'pdf_read') return <BookOpen size={15} style={{ flexShrink: 0 }} />
-    if (action === 'pdf_download') return <Download size={15} style={{ flexShrink: 0 }} />
+    if (action === 'pdf_read' || action === 'quiz_oneliner') return <BookOpen size={15} style={{ flexShrink: 0 }} />
+    if (action === 'pdf_download' || action === 'quiz_solved_pdf') return <Download size={15} style={{ flexShrink: 0 }} />
     if (action === 'doc_popup') return <FileText size={15} style={{ flexShrink: 0 }} />
     if (action === 'quiz_play') return <HelpCircle size={15} style={{ flexShrink: 0 }} />
+    if (action === 'quiz_share') return <Share2 size={15} style={{ flexShrink: 0 }} />
     if (action === 'quiz_bookmarks') return <Bookmark size={15} style={{ flexShrink: 0 }} />
     if (action === 'quiz_leaderboard') return <Trophy size={15} style={{ flexShrink: 0 }} />
     return null
@@ -1424,7 +1496,7 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
 
   return (
     <NodeViewWrapper as="div" contentEditable={false} style={{ margin: '10px 0' }}>
-      <section className={`sw-tpl-card sw-tpl-theme-${theme || 'red'}${isChapter ? ' sw-tpl-card-3d' : ''}${cardEfCls ? ` ${cardEfCls}` : ''}`}>
+      <section className={`sw-tpl-card sw-tpl-theme-${theme || 'red'}${isStyled3dCard ? ' sw-tpl-card-3d' : ''}${isQuizContainer ? ' sw-tpl-quiz-3d' : ''}${cardEfCls ? ` ${cardEfCls}` : ''}`}>
         {/* Top Row: Title on Left + Action/Share Button + Color Dropdown + Edit on Right */}
         <div className="sw-tpl-head">
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -1526,6 +1598,40 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
                 <FileText size={14} />
                 <SwEffectInner
                   label={`${playLabel || 'सारांश'}${(playUrl && playUrl !== '#') || (summaryHtml && String(summaryHtml).replace(/<[^>]+>/g, '').trim()) ? ' ✓' : ''}`}
+                  effects={playEf}
+                />
+                <span
+                  aria-hidden="true"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: 22,
+                    height: 22,
+                    padding: 0,
+                    borderRadius: 5,
+                    border: '1px solid rgba(255,255,255,0.65)',
+                    background: 'rgba(255,255,255,0.16)',
+                    color: '#ffffff',
+                  }}
+                >
+                  <Pencil size={11} />
+                </span>
+              </button>
+            ) : isQuizContainer ? (
+              <button
+                type="button"
+                className={`sw-tpl-play-btn sw-tpl-share-btn${playEfCls ? ` ${playEfCls}` : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setActiveBtnModal({ rowKey: 'quiz_header', idx: 0 })
+                }}
+                title="क्विज़ चुनें / जोड़ें"
+                aria-label="क्विज़ चुनें / जोड़ें"
+                style={{ cursor: 'pointer', gap: 6, padding: '5px 8px 5px 12px' }}
+              >
+                <SwEffectInner
+                  label={`▶ ${playLabel || 'Start'}${headerLinkedQuizBtn?.quizId ? ' ✓' : ''}`}
                   effects={playEf}
                 />
                 <span
@@ -1884,7 +1990,7 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
                     type="text"
                     value={modalBtn.label || ''}
                     onChange={(e) => {
-                      if (isSummaryModal) {
+                      if (isSummaryModal || isQuizHeaderModal) {
                         updateAttributes({ playLabel: e.target.value })
                         return
                       }
@@ -2035,7 +2141,41 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
                           <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#059669' }}>
                             ✓ लिंक्ड: <code>{currentLinkUrl}</code> — क्लिक करने पर बिना पेज रीलोड हुए तुरंत खुलेगा (नीचे का पॉपअप एडिटर वैकल्पिक है)।
                           </div>
-                        ) : (
+                        ) : isQuizContainer ? (
+              <button
+                type="button"
+                className={`sw-tpl-play-btn sw-tpl-share-btn${playEfCls ? ` ${playEfCls}` : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setActiveBtnModal({ rowKey: 'quiz_header', idx: 0 })
+                }}
+                title="क्विज़ चुनें / जोड़ें"
+                aria-label="क्विज़ चुनें / जोड़ें"
+                style={{ cursor: 'pointer', gap: 6, padding: '5px 8px 5px 12px' }}
+              >
+                <SwEffectInner
+                  label={`▶ ${playLabel || 'Start'}${headerLinkedQuizBtn?.quizId ? ' ✓' : ''}`}
+                  effects={playEf}
+                />
+                <span
+                  aria-hidden="true"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: 22,
+                    height: 22,
+                    padding: 0,
+                    borderRadius: 5,
+                    border: '1px solid rgba(255,255,255,0.65)',
+                    background: 'rgba(255,255,255,0.16)',
+                    color: '#ffffff',
+                  }}
+                >
+                  <Pencil size={11} />
+                </span>
+              </button>
+            ) : (
                           <div style={{ fontSize: '0.75rem', opacity: 0.78 }}>
                             यदि आप पोस्ट लिंक चुनते हैं, तो क्लिक पर वही पोस्ट खुलेगी। यदि लिंक खाली रखते हैं, तो नीचे लिखा पॉपअप टेक्स्ट दिखेगा।
                           </div>
@@ -2160,11 +2300,15 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
                                   : itemType === 'ncert' || itemType === 'ncert_books'
                                     ? 'ncert'
                                     : 'quiz'
+                              const qCount = Array.isArray(chosen.questions)
+                                ? chosen.questions.length
+                                : chosen.questionCount ?? null
                               applyQuizLinkToContainer(
                                 {
                                   id: chosen.id,
                                   title: chosen.title || 'Quiz',
                                   url: `/${routePrefix}/${chosen.id}`,
+                                  questionCount: qCount,
                                 },
                                 false,
                               )
@@ -2199,7 +2343,41 @@ export function SwTemplateContainerView({ node, updateAttributes, deleteNode, ed
                           <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#059669' }}>
                             ✓ लिंक्ड क्विज़: {modalBtn.quizTitle || currentQuizId} (<code>{currentQuizId}</code>) — बुकमार्क व लीडरबोर्ड भी अपने-आप लिंक हो गए हैं।
                           </div>
-                        ) : (
+                        ) : isQuizContainer ? (
+              <button
+                type="button"
+                className={`sw-tpl-play-btn sw-tpl-share-btn${playEfCls ? ` ${playEfCls}` : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setActiveBtnModal({ rowKey: 'quiz_header', idx: 0 })
+                }}
+                title="क्विज़ चुनें / जोड़ें"
+                aria-label="क्विज़ चुनें / जोड़ें"
+                style={{ cursor: 'pointer', gap: 6, padding: '5px 8px 5px 12px' }}
+              >
+                <SwEffectInner
+                  label={`▶ ${playLabel || 'Start'}${headerLinkedQuizBtn?.quizId ? ' ✓' : ''}`}
+                  effects={playEf}
+                />
+                <span
+                  aria-hidden="true"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    width: 22,
+                    height: 22,
+                    padding: 0,
+                    borderRadius: 5,
+                    border: '1px solid rgba(255,255,255,0.65)',
+                    background: 'rgba(255,255,255,0.16)',
+                    color: '#ffffff',
+                  }}
+                >
+                  <Pencil size={11} />
+                </span>
+              </button>
+            ) : (
                           <div style={{ fontSize: '0.75rem', opacity: 0.78 }}>
                             यदि आप ऊपर से पहले से बना क्विज़ चुनते हैं, तो क्लिक पर वही क्विज़ खुलेगी। नया क्विज़ बनाने के लिए नीचे का एडिटर इस्तेमाल करें।
                           </div>

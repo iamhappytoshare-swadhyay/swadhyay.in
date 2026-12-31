@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { NodeViewContent, NodeViewWrapper } from '@tiptap/react'
 import { BookOpen, Calendar, Check, Code2, Download, ExternalLink, FileText, GripVertical, Link2, Pencil, Sparkles, Trash2, X } from 'lucide-react'
 import {
+  SW_BORDER_DARKNESS,
+  SW_BORDER_WIDTHS,
   SW_EFFECT_DEFS,
   ensureCountdownTicker,
+  getButtonBorderProps,
   getCountdownMeta,
   getEffectContainerClasses,
   getFloatGlyph,
@@ -27,6 +30,7 @@ export const SW_BLOCK_THEMES = [
 ]
 
 export const SW_GRADIENT_DEPTHS = [
+  { value: '0', label: 'डार्क: 0%' },
   { value: '20', label: 'डार्क: 20%' },
   { value: '40', label: 'डार्क: 40%' },
   { value: '60', label: 'डार्क: 60%' },
@@ -45,6 +49,47 @@ function getThemeMeta(val) {
   return SW_BLOCK_THEMES.find((t) => t.value === val) || SW_BLOCK_THEMES[0]
 }
 
+function SwBorderControls({ borderWidth = '', borderDark = '', onChange, fontSize = '0.76rem' }) {
+  const selectStyle = {
+    padding: '4px 6px',
+    borderRadius: 6,
+    border: '1px solid var(--border, #cbd5e1)',
+    background: 'var(--input-bg, #ffffff)',
+    color: 'var(--text, #0f172a)',
+    fontSize,
+  }
+  return (
+    <>
+      <select
+        value={borderWidth || ''}
+        onChange={(e) => onChange({ borderWidth: e.target.value })}
+        aria-label="बॉर्डर मोटाई"
+        title="बॉर्डर की मोटाई"
+        style={selectStyle}
+      >
+        {SW_BORDER_WIDTHS.map((opt) => (
+          <option key={opt.value || 'def'} value={opt.value}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
+      <select
+        value={borderDark || ''}
+        onChange={(e) => onChange({ borderDark: e.target.value })}
+        aria-label="बॉर्डर डार्कनेस"
+        title="बॉर्डर कितना डार्क हो"
+        style={selectStyle}
+      >
+        {SW_BORDER_DARKNESS.map((opt) => (
+          <option key={opt.value || 'def'} value={opt.value}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
+    </>
+  )
+}
+
 export function SwActionButtonView({ node, updateAttributes, deleteNode }) {
   const {
     label = 'बटन',
@@ -53,6 +98,8 @@ export function SwActionButtonView({ node, updateAttributes, deleteNode }) {
     tone = 'primary',
     size = 'md',
     icon = 'none',
+    borderWidth = '',
+    borderDark = '',
     shimmer = false,
     blinkDot = false,
     liveBadge = false,
@@ -61,6 +108,7 @@ export function SwActionButtonView({ node, updateAttributes, deleteNode }) {
   const [editing, setEditing] = useState(false)
   const ef = parseEffects({ effectsJson, shimmer, blinkDot, liveBadge })
   const efCls = getEffectContainerClasses(ef)
+  const { styleObj: borderStyleObj } = getButtonBorderProps(borderWidth, borderDark)
 
   useEffect(() => {
     const onFlush = () => setEditing(false)
@@ -96,7 +144,7 @@ export function SwActionButtonView({ node, updateAttributes, deleteNode }) {
       >
         <span
           className={`sw-inline-btn sw-inline-btn--${tone || 'primary'} sw-chip-size-${size || 'md'}${description ? ' sw-inline-btn--has-desc' : ''}${efCls ? ` ${efCls}` : ''}`}
-          style={{ margin: 0, cursor: 'default' }}
+          style={{ margin: 0, cursor: 'default', ...borderStyleObj }}
           title={url || '#'}
         >
           {description ? (
@@ -275,6 +323,11 @@ export function SwActionButtonView({ node, updateAttributes, deleteNode }) {
         <option value="link">🔗 URL</option>
         <option value="none">कोई आइकन नहीं</option>
       </select>
+      <SwBorderControls
+        borderWidth={borderWidth}
+        borderDark={borderDark}
+        onChange={(patch) => updateAttributes(patch)}
+      />
       <button
         type="button"
         onClick={() => setEditing(false)}
@@ -547,19 +600,22 @@ export function SwEffectCheckboxes({ effects, shimmer = false, blinkDot = false,
 }
 
 export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
-  const { title = '', theme = 'royal', size = 'md', gradientDepth = '80', rawHtml = '', shimmer = false, blinkDot = false, liveBadge = false, effectsJson = '{}' } = node.attrs || {}
+  const { title = '', theme = 'royal', size = 'md', gradientDepth = '0', borderWidth = '', borderDark = '', rawHtml = '', shimmer = false, blinkDot = false, liveBadge = false, effectsJson = '{}' } = node.attrs || {}
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState(() => !title && !rawHtml)
   const meta = getThemeMeta(theme)
   const ef = parseEffects({ effectsJson, shimmer, blinkDot, liveBadge })
   const efCls = getEffectContainerClasses(ef)
+  const { styleObj: borderStyleObj } = getButtonBorderProps(borderWidth, borderDark)
 
   function handleSaveRow() {
     updateAttributes({
       title: title || '',
       theme: theme || 'royal',
       size: size || 'md',
-      gradientDepth: gradientDepth || '80',
+      gradientDepth: gradientDepth !== undefined && gradientDepth !== '' ? String(gradientDepth) : '0',
+      borderWidth: borderWidth || '',
+      borderDark: borderDark || '',
       rawHtml: rawHtml || '',
       ...serializeEffects(ef),
     })
@@ -573,7 +629,9 @@ export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
         title: title || '',
         theme: theme || 'royal',
         size: size || 'md',
-        gradientDepth: gradientDepth || '80',
+        gradientDepth: gradientDepth !== undefined && gradientDepth !== '' ? String(gradientDepth) : '0',
+        borderWidth: borderWidth || '',
+        borderDark: borderDark || '',
         rawHtml: rawHtml || '',
         ...serializeEffects(ef),
       })
@@ -581,7 +639,7 @@ export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
     }
     window.addEventListener('sw-editor-flush-blocks', onFlush)
     return () => window.removeEventListener('sw-editor-flush-blocks', onFlush)
-  }, [editing, title, theme, size, gradientDepth, rawHtml, ef, updateAttributes])
+  }, [editing, title, theme, size, gradientDepth, borderWidth, borderDark, rawHtml, ef, updateAttributes])
 
   if (!editing) {
     return (
@@ -597,8 +655,8 @@ export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
         }}
       >
         <span
-          className={`sw-html-trigger-btn sw-card-theme-${theme || 'royal'} sw-grad-${gradientDepth || '80'} sw-chip-size-${size || 'md'}${efCls ? ` ${efCls}` : ''}`}
-          style={{ cursor: 'default' }}
+          className={`sw-html-trigger-btn sw-card-theme-${theme || 'royal'} sw-grad-${gradientDepth !== undefined && gradientDepth !== '' ? gradientDepth : '0'} sw-chip-size-${size || 'md'}${efCls ? ` ${efCls}` : ''}`}
+          style={{ cursor: 'default', ...borderStyleObj }}
           title={title || 'HTML'}
         >
           <SwEffectInner label={title || 'HTML'} effects={ef} />
@@ -719,7 +777,7 @@ export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
       </select>
 
       <select
-        value={gradientDepth || '80'}
+        value={gradientDepth !== undefined && gradientDepth !== '' ? gradientDepth : '0'}
         onChange={(e) => updateAttributes({ gradientDepth: e.target.value })}
         aria-label="ग्रेडिएंट डार्कनेस"
         title="थीम ग्रेडिएंट कितना डार्क हो"
@@ -738,6 +796,13 @@ export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
           </option>
         ))}
       </select>
+
+      <SwBorderControls
+        borderWidth={borderWidth}
+        borderDark={borderDark}
+        onChange={(patch) => updateAttributes(patch)}
+        fontSize="0.8rem"
+      />
 
       <button
         type="button"
@@ -820,6 +885,8 @@ export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
 }
 
 export function SwContainerCardView({ node, updateAttributes, deleteNode }) {
+  const patchAttributes = (patch) =>
+    updateAttributes({ ...patch, savedAt: String(Date.now()) })
   const { title = '', subtitle = '', theme = 'royal', cols = '1', effectsJson = '{}' } = node.attrs || {}
   const meta = getThemeMeta(theme)
   const [localTitle, setLocalTitle] = useState(title)
@@ -889,12 +956,12 @@ export function SwContainerCardView({ node, updateAttributes, deleteNode }) {
           }}
           onBlur={() => {
             titleFocusedRef.current = false
-            if (localTitle !== title) updateAttributes({ title: localTitle })
+            if (localTitle !== title) patchAttributes({ title: localTitle })
           }}
           onChange={(e) => {
             const val = e.target.value
             setLocalTitle(val)
-            updateAttributes({ title: val })
+            patchAttributes({ title: val })
           }}
           placeholder="कंटेनर टाइटल..."
           style={{

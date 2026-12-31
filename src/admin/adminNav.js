@@ -12,7 +12,7 @@ export const ADMIN_NAV_GROUPS = [
     label: 'Blogger CMS',
     items: [
       { id: 'posts', label: 'Posts', icon: 'FileText', description: 'Create, schedule, edit, and publish articles with Blogger-style rich text.' },
-      { id: 'pages', label: 'Main Menu & Pages', icon: 'Compass', description: 'Manage website title-bar main menu items and their page content in one place.' },
+      { id: 'pages', label: 'Pages', icon: 'Compass', description: 'Manage website title-bar main menu items and their page content in one place.' },
       { id: 'categories', label: 'Study Categories', icon: 'FolderTree', description: 'Manage study categories, sidebar display order, icons, and tags.' },
       { id: 'media', label: 'Media Library', icon: 'Image', description: 'Manage PDFs, images, and documents stored on Cloudflare R2.' },
       { id: 'comments', label: 'Comments', icon: 'MessageSquare', description: 'Approve, reject, reply to, or flag reader comments.' },
@@ -28,6 +28,7 @@ export const ADMIN_NAV_GROUPS = [
       { id: 'notes', label: 'Notes & Study Materials', icon: 'NotebookPen', description: 'Publish subject notes, thumbnails, and downloadable study packs.' },
       { id: 'quizzes', label: 'Quizzes', icon: 'HelpCircle', description: 'Manage quizzes, question banks, negative marking, and results.' },
       { id: 'practice', label: 'Practice', icon: 'HelpCircle', description: 'Manage practice sets, question banks, negative marking, and results.' },
+      { id: 'current_affairs', label: 'समसामयिकी', icon: 'Newspaper', description: 'Manage current affairs quizzes, 1-liners, and PDFs without categories.' },
       { id: 'exam_dates', label: 'Exam Dates & Timer', icon: 'Clock', description: 'Manage exam apply dates, last dates, exam dates, and live countdown cards.' },
       { id: 'reports', label: 'Question Reports', icon: 'AlertTriangle', description: 'Review reported question errors, student descriptions, and attachments.' },
     ],

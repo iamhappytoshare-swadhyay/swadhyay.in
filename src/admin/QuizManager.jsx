@@ -149,6 +149,7 @@ export default function QuizManager({
   const isPracticeMode = effectiveMode === 'practice'
   const isNcertMode = effectiveMode === 'ncert'
   const isNcertBooksMode = effectiveMode === 'ncert_books'
+  const isCurrentAffairsMode = effectiveMode === 'current_affairs'
   const chipMode = isNcertBooksMode ? 'ncert_books' : isNcertMode ? 'ncert' : 'quiz'
   const defaultFilterChips = isNcertBooksMode
     ? DEFAULT_NCERT_BOOKS_FILTER_CHIPS
@@ -164,7 +165,9 @@ export default function QuizManager({
       ? 'ncert_books'
       : isNcertMode
         ? 'ncert'
-        : 'quiz'
+        : isCurrentAffairsMode
+          ? 'current_affairs'
+          : 'quiz'
   const targetFilterChipsDoc = isPracticeMode
     ? 'practice_filter_chips'
     : isNcertBooksMode
@@ -427,6 +430,9 @@ export default function QuizManager({
   }, [targetFilterChipsDoc])
 
   const activeFormItemType = quizForm.itemType || targetItemType
+  const effectiveHideCategory = Boolean(
+    hideCategory || isCurrentAffairsMode || activeFormItemType === 'current_affairs',
+  )
   const activeFormChipMode =
     activeFormItemType === 'ncert_books'
       ? 'ncert_books'
@@ -543,10 +549,11 @@ export default function QuizManager({
   }, [quizzes, activeSubChips, filterChips, chipMode])
 
   const filteredQuizzes = useMemo(() => {
+    if (isCurrentAffairsMode) return quizzes
     const target =
       selectedSubCategoryFilter !== 'all' ? selectedSubCategoryFilter : selectedCategoryFilter
     return quizzes.filter((q) => matchesQuizCategory(q, target, filterChips, chipMode))
-  }, [quizzes, selectedCategoryFilter, selectedSubCategoryFilter, filterChips, chipMode])
+  }, [quizzes, isCurrentAffairsMode, selectedCategoryFilter, selectedSubCategoryFilter, filterChips, chipMode])
 
   function handleStartAddChip() {
     setEditingChip({ isNew: true })
@@ -991,7 +998,7 @@ export default function QuizManager({
       return
     }
 
-    if (!hideCategory && (!quizForm.category || !quizForm.category.trim())) {
+    if (!effectiveHideCategory && (!quizForm.category || !quizForm.category.trim())) {
       setSaveFeedback({
         type: 'error',
         text: 'कृपया क्विज़ की श्रेणी (Category) चुनें। श्रेणी चुनना अनिवार्य है।',
@@ -1043,8 +1050,14 @@ export default function QuizManager({
 
     setSaving(true)
     try {
-      const selectedCat = (quizForm.category || (hideCategory ? 'ncert' : '')).trim()
-      const selectedSubCat = String(quizForm.subCategory || '').trim()
+      const selectedCat =
+        activeFormItemType === 'current_affairs' || isCurrentAffairsMode
+          ? ''
+          : (quizForm.category || (effectiveHideCategory ? 'ncert' : '')).trim()
+      const selectedSubCat =
+        activeFormItemType === 'current_affairs' || isCurrentAffairsMode
+          ? ''
+          : String(quizForm.subCategory || '').trim()
       const cleanTitle = quizForm.title.trim()
       const minOrder = quizzes.reduce(
         (min, q) =>
@@ -1153,7 +1166,7 @@ export default function QuizManager({
       resetForm()
       setSaveFeedback({
         type: 'success',
-        text: `${isPracticeMode ? 'Practice Set' : isNcertMode ? 'NCERT Set' : 'Quiz'} "${savedTitle}" with ${savedCount} question(s) saved & published to Firestore & App.${colIdRenamedMsg}${scoreAdjMsg}`,
+        text: `${isPracticeMode ? 'Practice Set' : isNcertMode ? 'NCERT Set' : isCurrentAffairsMode ? 'समसामयिकी क्विज़' : 'Quiz'} "${savedTitle}" with ${savedCount} question(s) saved & published to Firestore & App.${colIdRenamedMsg}${scoreAdjMsg}`,
       })
     } catch (err) {
       setSaveFeedback({
@@ -1764,10 +1777,11 @@ export default function QuizManager({
                 <option value="practice">Practice (प्रैक्टिस सेट)</option>
                 <option value="ncert">NCERT (एनसीईआरटी)</option>
                 <option value="ncert_books">NCERT Books (एनसीईआरटी बुक्स)</option>
+                <option value="current_affairs">समसामयिकी (Current Affairs)</option>
               </select>
             </div>
 
-            {!hideCategory ? (
+            {!effectiveHideCategory ? (
             <div className="cms-field">
               <label htmlFor="quiz-category">Category (Subject) * (अनिवार्य)</label>
               <select
@@ -1810,7 +1824,7 @@ export default function QuizManager({
             </div>
             ) : null}
 
-            {!hideCategory && quizForm.category ? (() => {
+            {!effectiveHideCategory && quizForm.category ? (() => {
               const formSubChips = getQuizSubChips(
                 quizForm.category,
                 formFilterChips,
@@ -2232,12 +2246,14 @@ export default function QuizManager({
       <section className="qz-card" style={{ marginTop: 18 }}>
         <div className="qz-card-head" style={{ flexWrap: 'wrap', gap: 12 }}>
           <h2>
-            Published Quizzes ({filteredQuizzes.length}
-            {selectedCategoryFilter !== 'all' ? ` / ${quizzes.length}` : ''})
+            {isCurrentAffairsMode
+              ? `समसामयिकी क्विज़ सूची (${filteredQuizzes.length})`
+              : `Published Quizzes (${filteredQuizzes.length}${selectedCategoryFilter !== 'all' ? ` / ${quizzes.length}` : ''})`}
           </h2>
         </div>
 
-        {/* Web-style Quiz Chips Filter in Admin */}
+        {/* Web-style Quiz Chips Filter in Admin (not used for समसामयिकी) */}
+        {!isCurrentAffairsMode ? (
         <div className="quiz-chips-bar" style={{ margin: '14px 0 16px' }}>
           {filterChips.map((chip) => {
             const active = selectedCategoryFilter === chip.id
@@ -2279,6 +2295,7 @@ export default function QuizManager({
             <span>⚙️ Edit Chips Filter</span>
           </button>
         </div>
+        ) : null}
 
         {(activeSubChips.length > 0 || (selectedCategoryFilter !== 'all' && isNcertBooksMode)) ? (
           <div
@@ -2409,7 +2426,7 @@ export default function QuizManager({
                   <th style={{ width: 82 }}>Order</th>
                   <th>Title</th>
                   <th>Col. ID</th>
-                  <th>Cat.</th>
+                  {!isCurrentAffairsMode ? <th>Cat.</th> : null}
                   <th>Ques</th>
                   <th>Time</th>
                   <th>Status</th>
@@ -2473,6 +2490,7 @@ export default function QuizManager({
                     <td>
                       <code>{quiz.collectionId || quiz.legacyCollectionName || '—'}</code>
                     </td>
+                    {!isCurrentAffairsMode ? (
                     <td>
                       {(() => {
                         const raw = quiz.category || quiz.subject
@@ -2494,6 +2512,7 @@ export default function QuizManager({
                         return raw
                       })()}
                     </td>
+                    ) : null}
                     <td>
                       {Array.isArray(quiz.questions)
                         ? quiz.questions.length

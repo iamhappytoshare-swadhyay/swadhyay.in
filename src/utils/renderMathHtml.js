@@ -19,6 +19,7 @@ function hashTitleToAsciiId(text) {
 import {
   buildEffectInnerHtml,
   ensureCountdownTicker,
+  getButtonBorderProps,
   getEffectContainerClasses,
   parseEffects,
 } from './swEffects.js'
@@ -244,6 +245,14 @@ function hydrateSwBlocksInHtml(html) {
       if (efCls) {
         efCls.split(/\s+/).filter(Boolean).forEach((cls) => el.classList.add(cls))
       }
+      const { styleCss: btnBorderCss } = getButtonBorderProps(
+        el.getAttribute('data-border-width') || '',
+        el.getAttribute('data-border-dark') || '',
+      )
+      if (btnBorderCss) {
+        const existingStyle = el.getAttribute('style') || ''
+        el.setAttribute('style', existingStyle ? `${existingStyle}; ${btnBorderCss}` : btnBorderCss)
+      }
       if (isInternalHref(el.getAttribute('href'))) {
         el.removeAttribute('target')
         el.removeAttribute('rel')
@@ -261,7 +270,7 @@ function hydrateSwBlocksInHtml(html) {
       const title = el.getAttribute('data-title') || ''
       const theme = (el.getAttribute('data-theme') || 'royal').replace(/[^a-z0-9_-]/gi, '') || 'royal'
       const size = (el.getAttribute('data-size') || 'md').replace(/[^a-z0-9_-]/gi, '') || 'md'
-      const depth = (el.getAttribute('data-gradient-depth') || '80').replace(/[^0-9]/g, '') || '80'
+      const depth = (el.getAttribute('data-gradient-depth') || '0').replace(/[^0-9]/g, '') || '0'
       const rawB64 = el.getAttribute('data-raw-html-b64') || ''
       const rawHtml = rawB64 ? decodeUtf8B64(rawB64) : (el.getAttribute('data-raw-html') || '')
       const ef = parseEffects({
@@ -276,6 +285,13 @@ function hydrateSwBlocksInHtml(html) {
       const btn = doc.createElement('button')
       btn.type = 'button'
       btn.className = `sw-html-trigger-btn sw-card-theme-${theme} sw-grad-${depth} sw-chip-size-${size}${efCls ? ` ${efCls}` : ''}`
+      const { styleCss: htmlBorderCss } = getButtonBorderProps(
+        el.getAttribute('data-border-width') || '',
+        el.getAttribute('data-border-dark') || '',
+      )
+      if (htmlBorderCss) {
+        btn.setAttribute('style', htmlBorderCss)
+      }
       btn.setAttribute('data-sw-html-toggle', 'true')
       btn.setAttribute('data-title', title || 'HTML')
       btn.setAttribute('data-raw-html-b64', rawB64 || encodeUtf8B64(rawHtml))
@@ -308,12 +324,18 @@ function hydrateSwBlocksInHtml(html) {
     doc.querySelectorAll('div[data-sw-pdf-card]').forEach((el) => {
       const title = el.getAttribute('data-title') || 'PDF दस्तावेज़'
       const url = el.getAttribute('data-url') || '#'
+      const fileName = el.getAttribute('data-filename') || ''
       const sizeLabel = el.getAttribute('data-size-label') || ''
       const note = el.getAttribute('data-note') || ''
       const theme = (el.getAttribute('data-theme') || 'royal').replace(/[^a-z0-9_-]/gi, '') || 'royal'
       const card = doc.createElement('div')
+      const containerId = assignContainerId(el.getAttribute('id'), title, 'pdf')
       card.className = `sw-pdf-card sw-card-theme-${theme}`
-      card.innerHTML = `<div class="sw-pdf-card-info"><div class="sw-pdf-card-icon">📄</div><div style="min-width:0;flex:1"><div class="sw-pdf-card-title">${escHtml(title)}</div><div class="sw-pdf-card-meta">${sizeLabel ? `<span class="sw-pdf-size-pill">${escHtml(sizeLabel)}</span>` : ''}${note ? `<span>${escHtml(note)}</span>` : ''}</div></div></div><div class="sw-pdf-card-actions"><button type="button" class="sw-inline-btn sw-inline-btn--primary sw-chip-size-sm" data-sw-pdf-preview="true" data-title="${escHtml(title)}" data-url="${escHtml(url)}">👁️ देखें</button><a class="sw-inline-btn sw-inline-btn--emerald sw-chip-size-sm" href="${escHtml(url)}" target="_blank" rel="noopener noreferrer" download>⬇️ डाउनलोड</a></div>`
+      card.setAttribute('id', containerId)
+      card.setAttribute('data-container-title', title)
+      const fnAttr = fileName ? ` data-filename="${escHtml(fileName)}"` : ''
+      const shareBtnHtml = buildContainerShareBtnHtml(containerId, title)
+      card.innerHTML = `<div class="sw-pdf-card-info"><div class="sw-pdf-card-icon">📄</div><div style="min-width:0;flex:1"><div class="sw-pdf-card-title">${escHtml(title)}</div><div class="sw-pdf-card-meta">${sizeLabel ? `<span class="sw-pdf-size-pill">${escHtml(sizeLabel)}</span>` : ''}${note ? `<span>${escHtml(note)}</span>` : ''}</div></div></div><div class="sw-pdf-card-actions"><button type="button" class="sw-inline-btn sw-inline-btn--primary sw-chip-size-sm" data-sw-pdf-preview="true" data-title="${escHtml(title)}" data-url="${escHtml(url)}"${fnAttr}>👁️ देखें</button><a class="sw-inline-btn sw-inline-btn--emerald sw-chip-size-sm" href="${escHtml(url)}" data-sw-tpl-action="pdf_download" data-title="${escHtml(title)}" data-url="${escHtml(url)}"${fnAttr} target="_blank" rel="noopener noreferrer" download>⬇️ डाउनलोड</a>${shareBtnHtml}</div>`
       el.replaceWith(card)
     })
 
@@ -323,8 +345,13 @@ function hydrateSwBlocksInHtml(html) {
       const title = el.getAttribute('data-title') || ''
       const body = decodeUtf8B64(el.getAttribute('data-body-b64')) || el.getAttribute('data-body') || ''
       const box = doc.createElement('div')
+      const containerId = assignContainerId(el.getAttribute('id'), title || 'alert', 'alert')
+      const resolvedTitle = title || 'महत्वपूर्ण सूचना'
       box.className = `sw-alert-box sw-card-theme-${theme} sw-alert-${variant}`
-      box.innerHTML = `${title ? `<div class="sw-alert-head"><span>${escHtml(title)}</span></div>` : ''}${body ? `<div class="sw-alert-body">${escHtml(body)}</div>` : ''}`
+      box.setAttribute('id', containerId)
+      box.setAttribute('data-container-title', resolvedTitle)
+      const shareBtnHtml = buildContainerShareBtnHtml(containerId, resolvedTitle)
+      box.innerHTML = `<div class="sw-alert-head">${title ? `<span>${escHtml(title)}</span>` : '<span></span>'}${shareBtnHtml}</div>${body ? `<div class="sw-alert-body">${escHtml(body)}</div>` : ''}`
       el.replaceWith(box)
     })
 
@@ -338,13 +365,19 @@ function hydrateSwBlocksInHtml(html) {
         items = []
       }
       const group = doc.createElement('div')
+      const containerId = assignContainerId(el.getAttribute('id'), items?.[0]?.q || 'faq', 'faq')
+      const faqTitle = 'FAQ / प्रश्नोत्तर'
       group.className = `sw-faq-group sw-card-theme-${theme}`
-      group.innerHTML = items
+      group.setAttribute('id', containerId)
+      group.setAttribute('data-container-title', faqTitle)
+      const shareBtnHtml = buildContainerShareBtnHtml(containerId, faqTitle)
+      const itemsHtml = items
         .map(
           (it, idx) =>
             `<details class="sw-faq-item"${it?.defaultOpen ? ' open' : ''}><summary class="sw-faq-q">${escHtml(it?.q || `प्रश्न #${idx + 1}`)}</summary><div class="sw-faq-a">${escHtml(it?.a || '')}</div></details>`,
         )
         .join('')
+      group.innerHTML = `<div class="sw-faq-head"><span>${escHtml(faqTitle)}</span>${shareBtnHtml}</div>${itemsHtml}`
       el.replaceWith(group)
     })
 
@@ -360,8 +393,13 @@ function hydrateSwBlocksInHtml(html) {
         items = []
       }
       const sec = doc.createElement('section')
+      const containerId = assignContainerId(el.getAttribute('id'), title || 'keyinfo', 'ki')
+      const resolvedTitle = title || 'महत्वपूर्ण जानकारी'
       sec.className = `sw-keyinfo-card sw-card-theme-${theme}`
-      const head = title ? `<div class="sw-keyinfo-head"><span>${escHtml(title)}</span></div>` : ''
+      sec.setAttribute('id', containerId)
+      sec.setAttribute('data-container-title', resolvedTitle)
+      const shareBtnHtml = buildContainerShareBtnHtml(containerId, resolvedTitle, 'is-on-dark')
+      const head = `<div class="sw-keyinfo-head"><span>${escHtml(title)}</span>${shareBtnHtml}</div>`
       const grid = items
         .map(
           (it) =>
@@ -396,10 +434,11 @@ function hydrateSwBlocksInHtml(html) {
       const row3 = parseRow('data-row3-b64')
       const getActionIconSvg = (action) => {
         const base = 'width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0" aria-hidden="true"'
-        if (action === 'pdf_read') return `<svg ${base}><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`
-        if (action === 'pdf_download') return `<svg ${base}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`
+        if (action === 'pdf_read' || action === 'quiz_oneliner') return `<svg ${base}><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`
+        if (action === 'pdf_download' || action === 'quiz_solved_pdf') return `<svg ${base}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`
         if (action === 'doc_popup') return `<svg ${base}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`
         if (action === 'quiz_play') return `<svg ${base}><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`
+        if (action === 'quiz_share') return `<svg ${base}><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`
         if (action === 'quiz_bookmarks') return `<svg ${base}><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg>`
         if (action === 'quiz_leaderboard') return `<svg ${base}><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>`
         return ''
@@ -435,27 +474,38 @@ function hydrateSwBlocksInHtml(html) {
                 if (action === 'doc_popup' && url && url !== '#') {
                   return `<a class="sw-tpl-rect-btn${bEfCls ? ` ${bEfCls}` : ''}" href="${escHtml(url)}"${linkTargetAttrs(url)}>${getActionIconSvg('doc_popup')}<span>${labelHtml}</span></a>`
                 }
+                if (action === 'quiz_count') {
+                  return `<div class="sw-tpl-rect-btn sw-tpl-stat-pill${bEfCls ? ` ${bEfCls}` : ''}"><span>${labelHtml}</span></div>`
+                }
                 if (action) {
                   const quizId = b?.quizId || ''
                   const fileName = b?.fileName || ''
                   const rawB64 = b?.rawHtml ? encodeUtf8B64(b.rawHtml) : ''
                   const hideIcon = variant === 'chapter_action' && action === 'pdf_read'
-                  return `<button type="button" class="sw-tpl-rect-btn${bEfCls ? ` ${bEfCls}` : ''}" data-sw-tpl-action="${escHtml(action)}" data-title="${escHtml(label)}" data-url="${escHtml(url)}" data-quiz-id="${escHtml(quizId)}"${fileName ? ` data-filename="${escHtml(fileName)}"` : ''}${rawB64 ? ` data-raw-html-b64="${rawB64}"` : ''}>${hideIcon ? '' : getActionIconSvg(action)}<span>${labelHtml}</span></button>`
+                  return `<button type="button" class="sw-tpl-rect-btn${bEfCls ? ` ${bEfCls}` : ''}" data-sw-tpl-action="${escHtml(action)}" data-title="${escHtml(b?.quizTitle || label)}" data-url="${escHtml(url)}" data-quiz-id="${escHtml(quizId)}"${fileName ? ` data-filename="${escHtml(fileName)}"` : ''}${rawB64 ? ` data-raw-html-b64="${rawB64}"` : ''}>${hideIcon ? '' : getActionIconSvg(action)}<span>${labelHtml}</span></button>`
                 }
                 return `<a class="sw-tpl-rect-btn${bEfCls ? ` ${bEfCls}` : ''}" href="${escHtml(url)}"${linkTargetAttrs(url)}>${labelHtml}</a>`
               })
               .join('')}</div>`
           : ''
       const summaryB64 = summaryHtml ? encodeUtf8B64(summaryHtml) : ''
+      const linkedQuizId =
+        row1.find((b) => b?.quizId)?.quizId ||
+        row2.find((b) => b?.quizId)?.quizId ||
+        row3.find((b) => b?.quizId)?.quizId ||
+        ''
+      const isStyled3dCard = variant === 'chapter_action' || variant === 'quiz_container'
       const topActionHtml =
         variant === 'chapter_action'
           ? playUrl && playUrl !== '#'
             ? `<a class="sw-tpl-play-btn sw-tpl-share-btn${playEfCls ? ` ${playEfCls}` : ''}" href="${escHtml(playUrl)}"${linkTargetAttrs(playUrl)}>${getActionIconSvg('doc_popup')}<span>${buildEffectInnerHtml(playLabel, playEf)}</span></a>`
             : `<button type="button" class="sw-tpl-play-btn sw-tpl-share-btn${playEfCls ? ` ${playEfCls}` : ''}" data-sw-tpl-action="doc_popup" data-title="${escHtml(playLabel)}"${summaryB64 ? ` data-raw-html-b64="${summaryB64}"` : ''}>${getActionIconSvg('doc_popup')}<span>${buildEffectInnerHtml(playLabel, playEf)}</span></button>`
-          : `<a class="sw-tpl-play-btn${playEfCls ? ` ${playEfCls}` : ''}" href="${escHtml(playUrl)}"${linkTargetAttrs(playUrl)}>${buildEffectInnerHtml(`▶ ${playLabel}`, playEf)}</a>`
+          : variant === 'quiz_container'
+            ? `<button type="button" class="sw-tpl-play-btn sw-tpl-share-btn${playEfCls ? ` ${playEfCls}` : ''}" data-sw-tpl-action="quiz_play" data-title="${escHtml(title || playLabel)}" data-url="${escHtml(playUrl)}" data-quiz-id="${escHtml(linkedQuizId)}">${buildEffectInnerHtml(`▶ ${playLabel}`, playEf)}</button>`
+            : `<a class="sw-tpl-play-btn${playEfCls ? ` ${playEfCls}` : ''}" href="${escHtml(playUrl)}"${linkTargetAttrs(playUrl)}>${buildEffectInnerHtml(`▶ ${playLabel}`, playEf)}</a>`
       const sec = doc.createElement('section')
       const containerId = assignContainerId(el.getAttribute('id'), title, 'tpl')
-      sec.className = `sw-tpl-card sw-tpl-theme-${theme}${variant === 'chapter_action' ? ' sw-tpl-card-3d' : ''}${cardEfCls ? ` ${cardEfCls}` : ''}`
+      sec.className = `sw-tpl-card sw-tpl-theme-${theme}${isStyled3dCard ? ' sw-tpl-card-3d' : ''}${variant === 'quiz_container' ? ' sw-tpl-quiz-3d' : ''}${cardEfCls ? ` ${cardEfCls}` : ''}`
       sec.setAttribute('id', containerId)
       if (title) sec.setAttribute('data-container-title', title)
       const shareBtnHtml = buildContainerShareBtnHtml(containerId, title)
@@ -489,7 +539,7 @@ function hydrateSwBlocksInHtml(html) {
         const headHtml =
           title || subtitle
             ? `<div class="sw-container-card-head"><div class="sw-container-card-head-main">${title ? `<span class="sw-container-card-title">${buildEffectInnerHtml(title, cardEf)}</span>` : ''}${subtitle ? `<span class="sw-container-card-subtitle">${escHtml(subtitle)}</span>` : ''}</div>${cardShareBtnHtml}</div>`
-            : ''
+            : `<div class="sw-container-card-head is-minimal"><div class="sw-container-card-head-main" />${cardShareBtnHtml}</div>`
 
         if (el.children && el.children.length > 0) {
           sec.innerHTML = `${headHtml}<div class="sw-container-card-body sw-container-cols-${cols}">${el.innerHTML}</div>`
@@ -525,12 +575,13 @@ function hydrateSwBlocksInHtml(html) {
           }
           if (item.kind === 'html') {
             const iTheme = (item.theme || theme || 'royal').replace(/[^a-z0-9_-]/gi, '') || 'royal'
-            const iDepth = String(item.gradientDepth || '80').replace(/[^0-9]/g, '') || '80'
+            const iDepth = String(item.gradientDepth ?? '0').replace(/[^0-9]/g, '') || '0'
             const iTitle = item.title || 'HTML'
             const itemEf = parseEffects(item)
             const itemEfCls = getEffectContainerClasses(itemEf)
             const inner = buildEffectInnerHtml(iTitle, itemEf)
-            return `<button type="button" class="sw-html-trigger-btn sw-card-theme-${iTheme} sw-grad-${iDepth}${itemEfCls ? ` ${itemEfCls}` : ''}" data-sw-html-toggle="true" data-title="${escHtml(iTitle)}" data-raw-html-b64="${encodeUtf8B64(item.rawHtml || '')}">${inner}</button>`
+            const { styleCss: itemBorderCss } = getButtonBorderProps(item.borderWidth || '', item.borderDark || '')
+            return `<button type="button" class="sw-html-trigger-btn sw-card-theme-${iTheme} sw-grad-${iDepth}${itemEfCls ? ` ${itemEfCls}` : ''}"${itemBorderCss ? ` style="${escHtml(itemBorderCss)}"` : ''} data-sw-html-toggle="true" data-title="${escHtml(iTitle)}" data-raw-html-b64="${encodeUtf8B64(item.rawHtml || '')}">${inner}</button>`
           }
           if (item.kind === 'text') {
             return `<div class="sw-container-note">${escHtml(item.text || '')}</div>`
