@@ -963,7 +963,7 @@ export default function QuizRunnerModal({
   // Intercept back button and warn on browser/mobile back navigation
   useEffect(() => {
     try {
-      window.history.pushState({ swadhyayModal: 'quiz-runner' }, '')
+      window.history.pushState({ ...(window.history.state || {}), swadhyayModal: 'quiz-runner' }, '')
     } catch {}
 
     const handlePopState = () => {
@@ -975,7 +975,7 @@ export default function QuizRunnerModal({
         }
         setShowOneLiner(false)
         try {
-          window.history.pushState({ swadhyayModal: 'quiz-runner' }, '')
+          window.history.pushState({ ...(window.history.state || {}), swadhyayModal: 'quiz-runner' }, '')
         } catch {}
         return
       }
@@ -983,7 +983,7 @@ export default function QuizRunnerModal({
       if (currentScreen === 'SOLUTIONS') {
         setScreen('RESULT')
         try {
-          window.history.pushState({ swadhyayModal: 'quiz-runner' }, '')
+          window.history.pushState({ ...(window.history.state || {}), swadhyayModal: 'quiz-runner' }, '')
         } catch {}
       } else if (currentScreen === 'PLAY') {
         if (showExitConfirmRef.current) {
@@ -992,12 +992,12 @@ export default function QuizRunnerModal({
         } else if (showSubmitConfirmRef.current) {
           setShowSubmitConfirm(false)
           try {
-            window.history.pushState({ swadhyayModal: 'quiz-runner' }, '')
+            window.history.pushState({ ...(window.history.state || {}), swadhyayModal: 'quiz-runner' }, '')
           } catch {}
         } else {
           setShowExitConfirm(true)
           try {
-            window.history.pushState({ swadhyayModal: 'quiz-runner' }, '')
+            window.history.pushState({ ...(window.history.state || {}), swadhyayModal: 'quiz-runner' }, '')
           } catch {}
         }
       } else {
@@ -5056,7 +5056,7 @@ export default function QuizRunnerModal({
                 onClick={() => {
                   setShowExitConfirm(false)
                   try {
-                    window.history.pushState({ swadhyayModal: 'quiz-runner' }, '')
+                    window.history.pushState({ ...(window.history.state || {}), swadhyayModal: 'quiz-runner' }, '')
                   } catch {}
                 }}
               >

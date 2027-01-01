@@ -457,9 +457,10 @@ function getPostExcerpt(post) {
 
 const LIST_PAGE_SIZE = 18
 
-function PostCardsGrid({ posts, publishedPages = [], lang = 'hi', onOpenPath }) {
+function PostCardsGrid({ posts, publishedPages = [], lang = 'hi', onOpenPath, onOpenQuizItem }) {
   const [visibleLimit, setVisibleLimit] = useState(LIST_PAGE_SIZE)
   const [copiedPostId, setCopiedPostId] = useState('')
+  const [nowMs] = useState(() => Date.now())
   const copiedTimerRef = useRef(null)
   const firstPostId = posts?.[0]?.id || ''
   useEffect(() => {
@@ -485,6 +486,48 @@ function PostCardsGrid({ posts, publishedPages = [], lang = 'hi', onOpenPath }) 
       if (timerId) clearTimeout(timerId)
     }
   }, [publishedPages, lang])
+
+  const openPostCard = (post) => {
+    if (!post) return
+    if (post.popupHtml) {
+      window.dispatchEvent(
+        new CustomEvent('swadhyay:open-html-popup', {
+          detail: {
+            id: post.id,
+            title: post.popupTitle || post.title,
+            html: post.popupHtml,
+            isOneLiner: post.contentKind === 'oneliner',
+            sharePath: post.targetPath || '',
+            shareTitleLine:
+              formatPostShareBreadcrumbs([post.locationLabel, post.title]) ||
+              String(post.title || '').trim(),
+          },
+        }),
+      )
+      return
+    }
+    if (post.pdfUrl) {
+      window.dispatchEvent(
+        new CustomEvent('swadhyay:open-pdf', {
+          detail: {
+            title: post.title,
+            url: post.pdfUrl,
+            fileName: post.fileName || '',
+          },
+        }),
+      )
+      return
+    }
+    if (post.contentKind === 'quiz' && typeof onOpenQuizItem === 'function') {
+      onOpenQuizItem(post)
+      return
+    }
+    if (post.isExternalUrl && post.targetPath) {
+      window.open(post.targetPath, '_blank', 'noopener,noreferrer')
+      return
+    }
+    onOpenPath(post.targetPath || `/post/${post.slug}`)
+  }
 
   const handleCopyPostLink = (e, post) => {
     e.stopPropagation()
@@ -516,22 +559,32 @@ function PostCardsGrid({ posts, publishedPages = [], lang = 'hi', onOpenPath }) 
         {shownPosts.map((post, idx) => {
         const theme = POST_RAINBOW_THEMES[idx % POST_RAINBOW_THEMES.length]
         const primaryCat = Array.isArray(post.categories) ? post.categories[0] : post.category
-        const iconName = categoryIcon[primaryCat] || post.icon || 'file'
+        const iconName = post.icon || categoryIcon[primaryCat] || 'file'
         const description = getPostExcerpt(post)
         const postKey = String(post.id || post.slug || idx)
         const isCopied = copiedPostId === postKey
+        const itemTs =
+          Number(post.ts) ||
+          toMillis(post.publishedAt) ||
+          toMillis(post.updatedAt) ||
+          toMillis(post.createdAt) ||
+          0
+        const isFresh = itemTs > 0 && nowMs - itemTs < 48 * 3600 * 1000
+        const kindBadge =
+          post.kindLabel ||
+          (post.isPageContainer ? '' : lang === 'en' ? 'Article' : 'लेख')
 
         return (
           <div
-            key={post.id}
+            key={post.id || postKey}
             role="button"
             tabIndex={0}
             className="post-card-rainbow"
-            onClick={() => onOpenPath(post.targetPath || `/post/${post.slug}`)}
+            onClick={() => openPostCard(post)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault()
-                onOpenPath(post.targetPath || `/post/${post.slug}`)
+                openPostCard(post)
               }
             }}
             style={{
@@ -591,19 +644,53 @@ function PostCardsGrid({ posts, publishedPages = [], lang = 'hi', onOpenPath }) 
               {description}
             </span>
 
-            {/* Footer row: Date only (Category label and 'पढ़ें' button removed) */}
-            {post.showDate !== false && (post.publishedAt || post.updatedAt) ? (
+            {/* Footer row: Kind Badge, Location & Date */}
+            {(kindBadge || post.locationLabel || (post.showDate !== false && (post.publishedAt || post.updatedAt))) ? (
               <div
                 className="post-card-rainbow-footer"
                 style={{ borderTopColor: theme.divider }}
               >
                 <div className="post-card-rainbow-meta">
-                  <span
-                    className="post-card-rainbow-date"
-                    style={{ color: theme.desc }}
-                  >
-                    {formatDate(post.publishedAt || post.updatedAt)}
-                  </span>
+                  {kindBadge ? (
+                    <span
+                      className="post-card-rainbow-badge"
+                      style={{
+                        background: theme.badgeBg,
+                        borderColor: theme.badgeBorder,
+                        color: theme.text,
+                      }}
+                    >
+                      {kindBadge}
+                    </span>
+                  ) : null}
+                  {isFresh ? (
+                    <span
+                      className="post-card-rainbow-new-pill"
+                      style={{
+                        background: theme.btnBg,
+                        color: theme.btnText,
+                      }}
+                    >
+                      {lang === 'en' ? 'NEW' : 'नया'}
+                    </span>
+                  ) : null}
+                  {post.showDate !== false && (post.publishedAt || post.updatedAt) ? (
+                    <span
+                      className="post-card-rainbow-date"
+                      style={{ color: theme.desc }}
+                    >
+                      {formatDate(post.publishedAt || post.updatedAt)}
+                    </span>
+                  ) : null}
+                  {post.locationLabel ? (
+                    <span
+                      className="post-card-rainbow-loc"
+                      style={{ color: theme.desc }}
+                      title={post.locationLabel}
+                    >
+                      · {post.locationLabel}
+                    </span>
+                  ) : null}
                 </div>
               </div>
             ) : null}
@@ -1088,15 +1175,40 @@ function SearchResults({
   publishedPosts,
   publishedPages,
   publishedQuizzes = [],
+  publishedPracticeSets = [],
+  publishedNcertQuizzes = [],
+  publishedCurrentAffairsQuizzes = [],
   publishedNotes = [],
   publishedNcert = [],
   publishedPyq = [],
   onOpenPath,
-  showQuizOneLiner = true,
   onStartQuiz,
   onTrackDownload,
   onOpenFile,
 }) {
+  const searchLang = t?.locale === 'en' || t?.lang === 'en' || t?.nav?.home === 'Home' ? 'en' : 'hi'
+  const [containerItems, setContainerItems] = useState([])
+
+  useEffect(() => {
+    const hasPages = Array.isArray(publishedPages) && publishedPages.length > 0
+    const hasPosts = Array.isArray(publishedPosts) && publishedPosts.length > 0
+    if (!hasPages && !hasPosts) {
+      setContainerItems([])
+      return undefined
+    }
+    let cancelled = false
+    getPublishedPageContainerEntries(publishedPages, searchLang, publishedPosts)
+      .then((list) => {
+        if (!cancelled && Array.isArray(list)) {
+          setContainerItems(list)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [publishedPages, publishedPosts, searchLang])
+
   const needle = query.trim().toLowerCase()
 
   const postMatches = publishedPosts.filter((post) => {
@@ -1110,10 +1222,107 @@ function SearchResults({
     return hay.includes(needle)
   })
 
-  const quizMatches = publishedQuizzes.filter((quiz) => {
+  const allQuizzes = useMemo(() => {
+    const seen = new Set()
+    const merged = []
+    ;[
+      ...(Array.isArray(publishedQuizzes) ? publishedQuizzes : []),
+      ...(Array.isArray(publishedPracticeSets) ? publishedPracticeSets : []),
+      ...(Array.isArray(publishedNcertQuizzes) ? publishedNcertQuizzes : []),
+      ...(Array.isArray(publishedCurrentAffairsQuizzes) ? publishedCurrentAffairsQuizzes : []),
+    ].forEach((q) => {
+      if (!q) return
+      const key = String(q.id || q.slug || q.title || '').toLowerCase()
+      if (!key || seen.has(key)) return
+      seen.add(key)
+      merged.push(q)
+    })
+    return merged
+  }, [publishedQuizzes, publishedPracticeSets, publishedNcertQuizzes, publishedCurrentAffairsQuizzes])
+
+  const quizMatches = allQuizzes.filter((quiz) => {
     const hay = `${quiz.title || ''} ${quiz.description || ''} ${quiz.category || ''} ${quiz.subject || ''}`.toLowerCase()
     return hay.includes(needle)
   })
+
+  const matchedPostSlugs = new Set(
+    postMatches.flatMap((p) => [String(p.slug || '').toLowerCase(), String(p.id || '').toLowerCase()]).filter(Boolean),
+  )
+  const matchedQuizIds = new Set(
+    quizMatches.flatMap((q) => [String(q.id || '').toLowerCase(), String(q.slug || '').toLowerCase()]).filter(Boolean),
+  )
+
+  const containerMatches = containerItems.filter((item) => {
+    if (!item) return false
+    if (item.linkedPostSlug && matchedPostSlugs.has(item.linkedPostSlug.toLowerCase())) return false
+    if (item.quizId && matchedQuizIds.has(String(item.quizId).toLowerCase())) return false
+    const hay = `${item.title || ''} ${item.shortDescription || ''} ${item.locationLabel || ''} ${item.pageTitle || ''} ${item.kindLabel || ''} ${item.quizTitle || ''} ${item.searchText || ''}`.toLowerCase()
+    return hay.includes(needle)
+  })
+
+  const handleOpenContainerMatch = (item) => {
+    if (!item) return
+    if (item.popupHtml) {
+      window.dispatchEvent(
+        new CustomEvent('swadhyay:open-html-popup', {
+          detail: {
+            id: item.id,
+            title: item.popupTitle || item.title,
+            html: item.popupHtml,
+            isOneLiner: item.contentKind === 'oneliner',
+            sharePath: item.targetPath || '',
+            shareTitleLine:
+              formatPostShareBreadcrumbs([item.locationLabel, item.title]) ||
+              String(item.title || '').trim(),
+          },
+        }),
+      )
+      return
+    }
+    if (item.pdfUrl) {
+      window.dispatchEvent(
+        new CustomEvent('swadhyay:open-pdf', {
+          detail: {
+            title: item.title,
+            url: item.pdfUrl,
+            fileName: item.fileName || '',
+          },
+        }),
+      )
+      return
+    }
+    if (item.contentKind === 'quiz') {
+      const qNeedle = String(item.quizId || '').trim().toLowerCase()
+      const matched = qNeedle
+        ? allQuizzes.find(
+            (q) =>
+              String(q.id || '').toLowerCase() === qNeedle ||
+              String(q.slug || '').toLowerCase() === qNeedle,
+          )
+        : null
+      if (matched) {
+        onStartQuiz(matched, { oneLiner: Boolean(item.openOneLiner) })
+        return
+      }
+      if (item.quizId) {
+        onStartQuiz(
+          {
+            id: item.quizId,
+            title: item.quizTitle || item.title || 'Quiz',
+            collectionId: 'quizzes',
+            active: true,
+          },
+          { oneLiner: Boolean(item.openOneLiner) },
+        )
+        return
+      }
+    }
+    if (item.isExternalUrl && item.targetPath) {
+      window.open(item.targetPath, '_blank', 'noopener,noreferrer')
+      return
+    }
+    onOpenPath(item.targetPath || '/home')
+  }
 
   const noteMatches = publishedNotes.filter((note) => {
     const hay = `${note.title || ''} ${note.description || ''} ${note.subject || ''} ${note.examName || ''}`.toLowerCase()
@@ -1132,6 +1341,7 @@ function SearchResults({
 
   const totalCount =
     postMatches.length +
+    containerMatches.length +
     pageMatches.length +
     quizMatches.length +
     noteMatches.length +
@@ -1150,6 +1360,39 @@ function SearchResults({
         <p className="empty">{t.noResults}</p>
       ) : (
         <div className="list">
+          {containerMatches.map((item) => (
+            <button
+              key={`cnt-${item.id}`}
+              type="button"
+              className="row"
+              onClick={() => handleOpenContainerMatch(item)}
+            >
+              <span
+                className={`tone ${
+                  item.contentKind === 'quiz'
+                    ? 'tone-amber'
+                    : item.contentKind === 'pdf'
+                      ? 'tone-teal'
+                      : item.contentKind === 'oneliner'
+                        ? 'tone-navy'
+                        : 'tone-red'
+                }`}
+              >
+                <Icon name={item.icon || 'file'} size={18} />
+              </span>
+              <span className="row-copy">
+                <span className="row-title">{item.title}</span>
+                {item.shortDescription ? (
+                  <span className="row-text">{item.shortDescription}</span>
+                ) : null}
+                <span className="row-meta">
+                  {item.kindLabel || (searchLang === 'en' ? 'Study Item' : 'अध्ययन सामग्री')}
+                  {item.locationLabel ? ` · ${item.locationLabel}` : ''}
+                  {item.ts ? ` · ${formatDate(item.ts)}` : ''}
+                </span>
+              </span>
+            </button>
+          ))}
           {postMatches.map((post) => (
             <button
               key={`post-${post.id}`}
@@ -1365,16 +1608,20 @@ function Home({
   onOpenFile,
 }) {
   const [showAllPosts, setShowAllPosts] = useState(false)
+  const [latestFilter, setLatestFilter] = useState('all')
+  const [latestSectionFilter, setLatestSectionFilter] = useState('all')
   const [pageContainerItems, setPageContainerItems] = useState([])
   const homeLang = t?.locale === 'en' || t?.lang === 'en' || t?.nav?.home === 'Home' ? 'en' : 'hi'
 
   useEffect(() => {
-    if (!Array.isArray(publishedPages) || publishedPages.length === 0) {
+    const hasPages = Array.isArray(publishedPages) && publishedPages.length > 0
+    const hasPosts = Array.isArray(publishedPosts) && publishedPosts.length > 0
+    if (!hasPages && !hasPosts) {
       setPageContainerItems([])
       return undefined
     }
     let cancelled = false
-    getPublishedPageContainerEntries(publishedPages, homeLang)
+    getPublishedPageContainerEntries(publishedPages, homeLang, publishedPosts)
       .then((list) => {
         if (!cancelled && Array.isArray(list)) {
           setPageContainerItems(list)
@@ -1384,12 +1631,25 @@ function Home({
     return () => {
       cancelled = true
     }
-  }, [publishedPages, homeLang])
+  }, [publishedPages, publishedPosts, homeLang])
 
   const orderedPosts = useMemo(() => {
     if (!publishedPosts.length) return []
+    const isToolCategoryPost = (p) => {
+      const cats = [
+        ...(Array.isArray(p?.categories) ? p.categories : []),
+        p?.category,
+      ]
+        .map((c) => String(c || '').trim().toLowerCase())
+        .filter(Boolean)
+      return cats.some((c) => c === 'tools' || c === 'tool' || c === 'टूल्स')
+    }
     const visiblePosts = publishedPosts.filter(
-      (p) => !p.hideFromDashboard && p.visibility !== 'hidden' && p.visibility !== 'unlisted',
+      (p) =>
+        !p.hideFromDashboard &&
+        p.visibility !== 'hidden' &&
+        p.visibility !== 'unlisted' &&
+        !isToolCategoryPost(p),
     )
     return [...visiblePosts].sort((a, b) => {
       const aMatch = postMatchesCategory(a, category) ? 0 : 1
@@ -1398,17 +1658,301 @@ function Home({
     })
   }, [publishedPosts, category])
 
+  const quizLookupMap = useMemo(() => {
+    const map = new Map()
+    ;[
+      ...(Array.isArray(publishedQuizzes) ? publishedQuizzes : []),
+      ...(Array.isArray(publishedPracticeSets) ? publishedPracticeSets : []),
+      ...(Array.isArray(publishedNcertQuizzes) ? publishedNcertQuizzes : []),
+      ...(Array.isArray(publishedCurrentAffairsQuizzes) ? publishedCurrentAffairsQuizzes : []),
+    ].forEach((q) => {
+      if (!q) return
+      if (q.id) map.set(String(q.id).trim().toLowerCase(), q)
+      if (q.slug) map.set(String(q.slug).trim().toLowerCase(), q)
+    })
+    return map
+  }, [publishedQuizzes, publishedPracticeSets, publishedNcertQuizzes, publishedCurrentAffairsQuizzes])
+
+  const enrichedContainerItems = useMemo(() => {
+    if (!Array.isArray(pageContainerItems) || pageContainerItems.length === 0) return []
+    const visibleSlugSet = new Set()
+    orderedPosts.forEach((p) => {
+      if (p?.slug) visibleSlugSet.add(String(p.slug).trim().toLowerCase())
+      if (p?.id) visibleSlugSet.add(String(p.id).trim().toLowerCase())
+    })
+    const getQuizTs = (q) =>
+      toMillis(q?.publishedAt) ||
+      toMillis(q?.createdAt) ||
+      Number(q?.createdAtMs || 0) ||
+      toMillis(q?.updatedAt) ||
+      Number(q?.updatedAtMs || 0) ||
+      0
+
+    return pageContainerItems
+      .filter((item) => {
+        if (!item) return false
+        if (item.contentKind === 'tool') return false
+        if (item.linkedPostSlug && visibleSlugSet.has(item.linkedPostSlug.toLowerCase())) {
+          return false
+        }
+        return true
+      })
+      .map((item) => {
+        if (!item.quizId) return item
+        const matchedQuiz = quizLookupMap.get(String(item.quizId).trim().toLowerCase()) || null
+        if (!matchedQuiz) return item
+        const quizTs = getQuizTs(matchedQuiz)
+        const nextTs = Number(item.ts || 0) || quizTs
+        const qCount =
+          matchedQuiz.totalQuestions ||
+          matchedQuiz.questionsCount ||
+          matchedQuiz.questionCount ||
+          (Array.isArray(matchedQuiz.questions) ? matchedQuiz.questions.length : 0)
+        const desc =
+          qCount > 0 && item.shortDescription && !String(item.shortDescription).includes('प्रश्न')
+            ? `${item.shortDescription} · ${qCount} प्रश्न`
+            : item.shortDescription
+        return {
+          ...item,
+          resolvedQuiz: matchedQuiz,
+          shortDescription: desc,
+          ts: nextTs,
+          publishedAt: nextTs || item.publishedAt,
+          updatedAt: nextTs || item.updatedAt,
+          showDate: nextTs > 0,
+        }
+      })
+  }, [pageContainerItems, orderedPosts, quizLookupMap])
+
+  const homeToolItems = useMemo(() => {
+    const getItemTs = (item) =>
+      Number(item?.ts) ||
+      toMillis(item?.publishedAt) ||
+      toMillis(item?.createdAt) ||
+      toMillis(item?.updatedAt) ||
+      0
+    const containerTools = (Array.isArray(pageContainerItems) ? pageContainerItems : []).filter(
+      (item) => item && item.contentKind === 'tool',
+    )
+    const postTools = (Array.isArray(publishedPosts) ? publishedPosts : [])
+      .filter((p) => {
+        if (!p || p.hideFromDashboard || p.visibility === 'hidden' || p.visibility === 'unlisted') {
+          return false
+        }
+        const cats = [
+          ...(Array.isArray(p.categories) ? p.categories : []),
+          p.category,
+        ]
+          .map((c) => String(c || '').trim().toLowerCase())
+          .filter(Boolean)
+        return cats.some((c) => c === 'tools' || c === 'tool' || c === 'टूल्स')
+      })
+      .map((p) => ({
+        ...p,
+        contentKind: 'tool',
+        kindLabel: homeLang === 'en' ? 'Tool' : 'टूल',
+      }))
+    return [...containerTools, ...postTools].sort((a, b) => getItemTs(b) - getItemTs(a))
+  }, [pageContainerItems, publishedPosts, homeLang])
+
   const sortedLatestPosts = useMemo(() => {
-    const combined = [...orderedPosts, ...pageContainerItems]
+    const combined = [...orderedPosts, ...enrichedContainerItems]
     if (!combined.length) return []
     const getItemTs = (item) =>
       Number(item?.ts) ||
       toMillis(item?.publishedAt) ||
-      toMillis(item?.updatedAt) ||
       toMillis(item?.createdAt) ||
+      toMillis(item?.updatedAt) ||
       0
     return combined.sort((a, b) => getItemTs(b) - getItemTs(a))
-  }, [orderedPosts, pageContainerItems])
+  }, [orderedPosts, enrichedContainerItems])
+
+  const pageTitleBySlug = useMemo(() => {
+    const map = new Map()
+    ;(Array.isArray(publishedPages) ? publishedPages : []).forEach((p) => {
+      if (!p || p.status !== 'published') return
+      const s = String(p.slug || '').trim().toLowerCase()
+      const ttl = String(p.title || '').trim()
+      if (s && ttl) map.set(s, ttl)
+    })
+    return map
+  }, [publishedPages])
+
+  const getItemSectionMeta = useCallback(
+    (item) => {
+      const normalizeSectionToken = (rawToken, fallbackLabel = '') => {
+        const raw = String(rawToken || '').trim()
+        const low = raw.toLowerCase()
+        if (!low) return null
+        if (low === 'ncert' || low === 'ncert-books' || low === 'ncert_books' || low === 'एनसीईआरटी') {
+          return { key: 'ncert', label: 'NCERT' }
+        }
+        if (low === 'upessc' || low === 'upessc-desk' || low === 'यूपीईएसएससी') {
+          return { key: 'upessc', label: 'UPESSC' }
+        }
+        if (
+          low === 'kvs' ||
+          low === 'nvs' ||
+          low === 'kvs-nvs' ||
+          low === 'kvs_nvs' ||
+          low === 'kvs/nvs' ||
+          low === 'kvs & nvs' ||
+          low === 'केवीएस' ||
+          low === 'एनवीएस' ||
+          low === 'केवीएस-एनवीएस'
+        ) {
+          return { key: 'kvs-nvs', label: 'KVS - NVS' }
+        }
+        if (low === 'emrs' || low === 'emrs-portal' || low === 'emrs_portal' || low === 'ईएमआरएस') {
+          return { key: 'emrs', label: 'EMRS' }
+        }
+        if (
+          low === 'affairs' ||
+          low === 'current-affairs' ||
+          low === 'current_affairs' ||
+          low === 'current affairs' ||
+          low === 'समसामयिकी'
+        ) {
+          return { key: 'affairs', label: homeLang === 'en' ? 'Current Affairs' : 'समसामयिकी' }
+        }
+        if (low === 'practice' || low === 'प्रैक्टिस') {
+          return { key: 'practice', label: homeLang === 'en' ? 'Practice' : 'प्रैक्टिस' }
+        }
+        if (low === 'pyq') {
+          return { key: 'pyq', label: 'PYQ' }
+        }
+        if (low === 'notes' || low === 'नोट्स') {
+          return { key: 'notes', label: homeLang === 'en' ? 'Notes' : 'नोट्स' }
+        }
+        if (low === 'home' || low === 'tools' || low === 'tool' || low === 'टूल्स') return null
+        const cleanSlug = low.replace(/[\s_]+/g, '-')
+        const pageLabel = pageTitleBySlug.get(low) || pageTitleBySlug.get(cleanSlug)
+        const label = fallbackLabel || pageLabel || formatCategoryLabel(raw) || raw
+        return { key: cleanSlug, label }
+      }
+
+      const tagsMap = new Map()
+      const addToken = (tok, lbl = '') => {
+        const meta = normalizeSectionToken(tok, lbl)
+        if (meta && !tagsMap.has(meta.key)) tagsMap.set(meta.key, meta)
+      }
+
+      if (item?.isPageContainer) {
+        const firstCat = Array.isArray(item.categories) ? item.categories[0] : ''
+        if (firstCat) addToken(firstCat, item.pageTitle || '')
+        if (item.pageTitle) addToken(item.pageTitle, item.pageTitle)
+      }
+      const rawCats = [
+        ...(Array.isArray(item?.categories) ? item.categories : []),
+        item?.category,
+      ].filter(Boolean)
+      rawCats.forEach((c) => addToken(c))
+
+      return Array.from(tagsMap.values())
+    },
+    [homeLang, pageTitleBySlug],
+  )
+
+  const sectionTaggedPosts = useMemo(
+    () =>
+      sortedLatestPosts.map((item) => ({
+        item,
+        sections: getItemSectionMeta(item),
+      })),
+    [sortedLatestPosts, getItemSectionMeta],
+  )
+
+  const sectionFilterOptions = useMemo(() => {
+    const bucket = new Map()
+    sectionTaggedPosts.forEach(({ item, sections }) => {
+      if (latestFilter !== 'all' && (item?.contentKind || 'post') !== latestFilter) return
+      sections.forEach((sec) => {
+        const prev = bucket.get(sec.key)
+        if (prev) prev.count += 1
+        else bucket.set(sec.key, { key: sec.key, label: sec.label, count: 1 })
+      })
+    })
+    const PRIORITY = ['ncert', 'upessc', 'kvs-nvs', 'emrs', 'affairs', 'practice', 'pyq', 'notes']
+    return Array.from(bucket.values()).sort((a, b) => {
+      const ia = PRIORITY.indexOf(a.key)
+      const ib = PRIORITY.indexOf(b.key)
+      if (ia !== -1 && ib !== -1) return ia - ib
+      if (ia !== -1) return -1
+      if (ib !== -1) return 1
+      return b.count - a.count
+    })
+  }, [sectionTaggedPosts, latestFilter])
+
+  const latestFilterStats = useMemo(() => {
+    const counts = { all: 0, post: 0, oneliner: 0, summary: 0, notes: 0, quiz: 0, pdf: 0, tool: homeToolItems.length }
+    sectionTaggedPosts.forEach(({ item, sections }) => {
+      if (latestSectionFilter !== 'all' && !sections.some((s) => s.key === latestSectionFilter)) {
+        return
+      }
+      counts.all += 1
+      const k = item?.contentKind || 'post'
+      if (k === 'oneliner') counts.oneliner += 1
+      else if (k === 'summary') counts.summary += 1
+      else if (k === 'notes') counts.notes += 1
+      else if (k === 'quiz') counts.quiz += 1
+      else if (k === 'pdf') counts.pdf += 1
+      else counts.post += 1
+    })
+    const activeKinds = ['oneliner', 'summary', 'notes', 'quiz', 'pdf', 'post', 'tool'].filter((k) => counts[k] > 0)
+    return { counts, showFilters: activeKinds.length >= 2 || homeToolItems.length > 0 }
+  }, [sectionTaggedPosts, latestSectionFilter, homeToolItems.length])
+
+  const filteredLatestPosts = useMemo(() => {
+    if (latestFilter === 'tool') return homeToolItems
+    return sectionTaggedPosts
+      .filter(({ item, sections }) => {
+        if (latestFilter !== 'all' && (item?.contentKind || 'post') !== latestFilter) return false
+        if (latestSectionFilter !== 'all' && !sections.some((s) => s.key === latestSectionFilter)) return false
+        return true
+      })
+      .map(({ item }) => item)
+  }, [sectionTaggedPosts, latestFilter, latestSectionFilter, homeToolItems])
+
+  useEffect(() => {
+    if (
+      latestSectionFilter !== 'all' &&
+      !sectionTaggedPosts.some(({ sections }) => sections.some((s) => s.key === latestSectionFilter))
+    ) {
+      setLatestSectionFilter('all')
+    }
+  }, [latestSectionFilter, sectionTaggedPosts])
+
+  useEffect(() => {
+    if (latestFilter !== 'all' && latestFilterStats.counts[latestFilter] === 0) {
+      setLatestFilter('all')
+    }
+  }, [latestFilter, latestFilterStats.counts])
+
+  const handleOpenContainerQuiz = useCallback(
+    (item) => {
+      if (!item) return
+      if (item.resolvedQuiz) {
+        onStartQuiz(item.resolvedQuiz, { oneLiner: Boolean(item.openOneLiner) })
+        return
+      }
+      if (item.quizId) {
+        onStartQuiz(
+          {
+            id: item.quizId,
+            title: item.quizTitle || item.title || 'Quiz',
+            collectionId: 'quizzes',
+            active: true,
+          },
+          { oneLiner: Boolean(item.openOneLiner) },
+        )
+        return
+      }
+      if (item.targetPath) {
+        onOpenPath(item.targetPath)
+      }
+    },
+    [onStartQuiz, onOpenPath],
+  )
 
   const combinedHomeQuizzes = useMemo(() => {
     const merged = new Map()
@@ -1418,13 +1962,12 @@ function Home({
       if (key && !merged.has(key)) merged.set(key, q)
     })
     const getQuizTs = (q) =>
-      Math.max(
-        toMillis(q?.publishedAt),
-        toMillis(q?.updatedAt),
-        toMillis(q?.createdAt),
-        Number(q?.updatedAtMs || 0),
-        Number(q?.createdAtMs || 0),
-      )
+      toMillis(q?.publishedAt) ||
+      toMillis(q?.createdAt) ||
+      Number(q?.createdAtMs || 0) ||
+      toMillis(q?.updatedAt) ||
+      Number(q?.updatedAtMs || 0) ||
+      0
     return Array.from(merged.values()).sort((a, b) => {
       const tsDiff = getQuizTs(b) - getQuizTs(a)
       if (tsDiff !== 0) return tsDiff
@@ -1436,7 +1979,8 @@ function Home({
 
   const hasAnyLiveContent =
     orderedPosts.length > 0 ||
-    pageContainerItems.length > 0 ||
+    enrichedContainerItems.length > 0 ||
+    homeToolItems.length > 0 ||
     combinedHomeQuizzes.length > 0 ||
     publishedNotes.length > 0
 
@@ -1452,20 +1996,19 @@ function Home({
     }
 
     const getLatestTs = (item) =>
-      Math.max(
-        toMillis(item?.publishedAt),
-        toMillis(item?.createdAt),
-        toMillis(item?.updatedAt),
-        Number(item?.createdAtMs || 0),
-        Number(item?.updatedAtMs || 0),
-      )
+      toMillis(item?.publishedAt) ||
+      toMillis(item?.createdAt) ||
+      Number(item?.createdAtMs || 0) ||
+      toMillis(item?.updatedAt) ||
+      Number(item?.updatedAtMs || 0) ||
+      0
 
     const postEntries = orderedPosts.map((p) => {
       const ts = getLatestTs(p)
       return {
         id: `post-${p.id || p.slug || p.title}`,
         type: 'post',
-        kindLabel: 'Post',
+        kindLabel: homeLang === 'en' ? 'Article' : 'लेख',
         title: p.title || 'Latest Post',
         dateStr: formatDateDot(ts),
         ts,
@@ -1480,8 +2023,9 @@ function Home({
       const isNcert = itemType === 'ncert' || defaultKind === 'NCERT'
       return {
         id: `${isPractice ? 'practice' : isNcert ? 'ncert' : 'quiz'}-${q.id || q.slug || q.title}`,
+        quizRefId: String(q.id || q.slug || '').trim().toLowerCase(),
         type: 'quiz',
-        kindLabel: isPractice ? 'Practice' : isNcert ? 'NCERT' : 'Quiz',
+        kindLabel: isPractice ? 'Practice' : isNcert ? 'NCERT' : homeLang === 'en' ? 'Quiz' : 'क्विज़',
         title: q.title || (isPractice ? 'Practice Set' : isNcert ? 'NCERT Quiz' : 'Practice Quiz'),
         dateStr: formatDateDot(ts),
         ts,
@@ -1494,6 +2038,7 @@ function Home({
     const ncertEntries = publishedNcertQuizzes.map((q) => mapQuizLikeEntry(q, 'NCERT'))
     const caEntries = publishedCurrentAffairsQuizzes.map((q) => ({
       id: `ca-${q.id || q.slug || q.title}`,
+      quizRefId: String(q.id || q.slug || '').trim().toLowerCase(),
       type: 'quiz',
       kindLabel: 'समसामयिकी',
       title: q.title || 'समसामयिकी क्विज़',
@@ -1501,21 +2046,125 @@ function Home({
       ts: getLatestTs(q),
       item: q,
     }))
-    const containerEntries = pageContainerItems.map((c) => ({
-      id: c.id,
-      type: 'container',
-      kindLabel: c.kindLabel || c.pageTitle || 'Page',
-      title: c.title,
-      dateStr: formatDateDot(c.ts),
-      ts: c.ts,
-      targetPath: c.targetPath,
-      item: c,
-    }))
+
+    const seenQuizIdsInDirect = new Set(
+      [...quizEntries, ...practiceEntries, ...ncertEntries, ...caEntries]
+        .map((e) => e.quizRefId)
+        .filter(Boolean),
+    )
+
+    const containerEntries = enrichedContainerItems
+      .filter((c) => {
+        if (c.contentKind === 'quiz' && c.quizId && seenQuizIdsInDirect.has(String(c.quizId).trim().toLowerCase())) {
+          return false
+        }
+        return true
+      })
+      .map((c) => ({
+        id: c.id,
+        type: 'container',
+        kindLabel: c.kindLabel || c.pageTitle || (homeLang === 'en' ? 'Study' : 'अध्ययन'),
+        title: c.title,
+        dateStr: formatDateDot(c.ts),
+        ts: c.ts,
+        targetPath: c.targetPath,
+        item: c,
+      }))
 
     return [...postEntries, ...quizEntries, ...practiceEntries, ...ncertEntries, ...caEntries, ...containerEntries]
       .sort((a, b) => b.ts - a.ts)
-      .slice(0, 12)
-  }, [orderedPosts, publishedQuizzes, publishedPracticeSets, publishedNcertQuizzes, publishedCurrentAffairsQuizzes, pageContainerItems])
+      .slice(0, 14)
+  }, [orderedPosts, publishedQuizzes, publishedPracticeSets, publishedNcertQuizzes, publishedCurrentAffairsQuizzes, enrichedContainerItems, homeLang])
+
+  const tickerDurationSec = useMemo(() => {
+    const totalChars = recentUpdates.reduce(
+      (sum, upd) => sum + String(upd.kindLabel || '').length + String(upd.title || '').length + 14,
+      0,
+    )
+    return Math.max(22, Math.min(82, Math.round(totalChars * 0.16)))
+  }, [recentUpdates])
+
+  const handleTickerItemClick = useCallback(
+    (e, upd) => {
+      e.preventDefault()
+      if (upd.type === 'quiz') {
+        onStartQuiz(upd.item)
+        return
+      }
+      if (upd.type === 'container') {
+        const c = upd.item
+        if (c?.popupHtml) {
+          window.dispatchEvent(
+            new CustomEvent('swadhyay:open-html-popup', {
+              detail: {
+                id: c.id,
+                title: c.popupTitle || c.title,
+                html: c.popupHtml,
+                isOneLiner: c.contentKind === 'oneliner',
+                sharePath: c.targetPath || '',
+                shareTitleLine:
+                  formatPostShareBreadcrumbs([c.locationLabel, c.title]) ||
+                  String(c.title || '').trim(),
+              },
+            }),
+          )
+          return
+        }
+        if (c?.pdfUrl) {
+          window.dispatchEvent(
+            new CustomEvent('swadhyay:open-pdf', {
+              detail: {
+                title: c.title,
+                url: c.pdfUrl,
+                fileName: c.fileName || '',
+              },
+            }),
+          )
+          return
+        }
+        if (c?.contentKind === 'quiz') {
+          handleOpenContainerQuiz(c)
+          return
+        }
+        if (c?.isExternalUrl && c?.targetPath) {
+          window.open(c.targetPath, '_blank', 'noopener,noreferrer')
+          return
+        }
+        onOpenPath(upd.targetPath || '/home')
+        return
+      }
+      onOpenPath(`/post/${upd.item.slug || upd.item.id}`)
+    },
+    [onStartQuiz, handleOpenContainerQuiz, onOpenPath],
+  )
+
+  const renderTickerStrip = (isClone = false) => (
+    <span className="new-update-inline-wrap" aria-hidden={isClone ? 'true' : undefined}>
+      {recentUpdates.map((upd, idx) => (
+        <span key={`${isClone ? 'c' : 'm'}-${upd.id}`} className="new-update-item-group">
+          {idx > 0 ? <span className="new-update-sep" aria-hidden="true">•</span> : null}
+          <a
+            href={
+              upd.type === 'quiz'
+                ? `/${String(upd.item?.itemType || '').toLowerCase() === 'practice' ? 'practice' : String(upd.item?.itemType || '').toLowerCase() === 'ncert' ? 'ncert' : 'quiz'}/${upd.item.slug || upd.item.id}`
+                : upd.type === 'container'
+                  ? upd.targetPath || '/home'
+                  : `/post/${upd.item.slug || upd.item.id}`
+            }
+            tabIndex={isClone ? -1 : undefined}
+            className="new-update-link"
+            onClick={(e) => handleTickerItemClick(e, upd)}
+          >
+            <span className="new-update-kind">{upd.kindLabel}</span>
+            <span className="new-update-title">{upd.title}</span>
+            {upd.dateStr ? (
+              <span className="new-update-date">({upd.dateStr})</span>
+            ) : null}
+          </a>
+        </span>
+      ))}
+    </span>
+  )
 
   return (
     <>
@@ -1527,56 +2176,121 @@ function Home({
       </section>
 
       {recentUpdates.length > 0 ? (
-        <div className="new-update-ticker" role="region" aria-label="Recent Updates">
-          <div className="new-update-track">
-            <span className="new-update-inline-wrap">
-              <span className="new-update-label">Recent Update :</span>
-              {recentUpdates.map((upd, idx) => (
-                <span key={upd.id} className="new-update-item-group">
-                  {idx > 0 ? <span className="new-update-sep" aria-hidden="true">•</span> : null}
-                  <a
-                    href={
-                      upd.type === 'quiz'
-                        ? `/${String(upd.item?.itemType || '').toLowerCase() === 'practice' ? 'practice' : String(upd.item?.itemType || '').toLowerCase() === 'ncert' ? 'ncert' : 'quiz'}/${upd.item.slug || upd.item.id}`
-                        : upd.type === 'container'
-                          ? upd.targetPath || '/home'
-                          : `/post/${upd.item.slug || upd.item.id}`
-                    }
-                    className="new-update-link"
-                    onClick={(e) => {
-                      e.preventDefault()
-                      if (upd.type === 'quiz') {
-                        onStartQuiz(upd.item)
-                      } else if (upd.type === 'container') {
-                        onOpenPath(upd.targetPath || '/home')
-                      } else {
-                        onOpenPath(`/post/${upd.item.slug || upd.item.id}`)
-                      }
-                    }}
-                  >
-                    <span className="new-update-kind">{upd.kindLabel} -</span>
-                    <span className="new-update-title">{upd.title}</span>
-                    {upd.dateStr ? (
-                      <span className="new-update-date">({upd.dateStr})</span>
-                    ) : null}
-                  </a>
-                </span>
-              ))}
-            </span>
+        <div
+          className="new-update-ticker"
+          role="region"
+          aria-label={homeLang === 'en' ? 'Recent Updates' : 'ताज़ा अपडेट'}
+          style={{ '--ticker-duration': `${tickerDurationSec}s` }}
+        >
+          <span className="new-update-badge" aria-hidden="true">
+            <span className="new-update-live-dot" />
+          </span>
+          <div className="new-update-viewport">
+            <div className="new-update-track">
+              {renderTickerStrip(false)}
+              {renderTickerStrip(true)}
+            </div>
           </div>
         </div>
       ) : null}
 
-      {sortedLatestPosts.length > 0 ? (
-        <section className="panel" aria-labelledby="latest-articles-heading">
-          <h2 id="latest-articles-heading">{t.latestArticlesTitle}</h2>
-          <PostCardsGrid
-            posts={showAllPosts ? sortedLatestPosts : sortedLatestPosts.slice(0, 5)}
-            publishedPages={publishedPages}
-            lang={t?.locale === 'en' || t?.lang === 'en' || t?.nav?.home === 'Home' ? 'en' : 'hi'}
-            onOpenPath={onOpenPath}
-          />
-          {sortedLatestPosts.length > 5 ? (
+      {sortedLatestPosts.length > 0 || homeToolItems.length > 0 ? (
+        <section className="panel latest-articles-panel" aria-labelledby="latest-articles-heading">
+          <div className="latest-articles-head">
+            <h2 id="latest-articles-heading">
+              {t.latestArticlesTitle}
+              <span className="latest-articles-count-pill">{filteredLatestPosts.length}</span>
+            </h2>
+            {latestFilterStats.showFilters ? (
+              <div className="latest-articles-filters" role="tablist" aria-label={homeLang === 'en' ? 'Filter study items' : 'सामग्री फ़िल्टर'}>
+                {[
+                  { key: 'all', label: homeLang === 'en' ? 'All' : 'सभी', count: latestFilterStats.counts.all },
+                  { key: 'oneliner', label: homeLang === 'en' ? 'One-Liner' : 'वन लाइनर', count: latestFilterStats.counts.oneliner },
+                  { key: 'summary', label: homeLang === 'en' ? 'Summary' : 'सारांश', count: latestFilterStats.counts.summary },
+                  { key: 'notes', label: homeLang === 'en' ? 'Notes' : 'अध्ययन नोट्स', count: latestFilterStats.counts.notes },
+                  { key: 'quiz', label: homeLang === 'en' ? 'Quiz' : 'क्विज़', count: latestFilterStats.counts.quiz },
+                  { key: 'pdf', label: 'PDF', count: latestFilterStats.counts.pdf },
+                  { key: 'post', label: homeLang === 'en' ? 'Articles' : 'लेख', count: latestFilterStats.counts.post },
+                  { key: 'tool', label: homeLang === 'en' ? 'Tools' : 'टूल्स', count: latestFilterStats.counts.tool, isTool: true },
+                ]
+                  .filter((f) => f.count > 0)
+                  .map((f) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={latestFilter === f.key}
+                      className={`latest-filter-pill${f.isTool ? ' is-tool-pill' : ''}${latestFilter === f.key ? ' is-active' : ''}`}
+                      onClick={() => {
+                        setLatestFilter(f.key)
+                        setShowAllPosts(false)
+                      }}
+                    >
+                      <span>{f.label}</span>
+                      <span className="latest-filter-count">{f.count}</span>
+                    </button>
+                  ))}
+              </div>
+            ) : null}
+            {latestFilter !== 'tool' && sectionFilterOptions.length >= 2 ? (
+              <div className="latest-articles-filters is-section-row" role="tablist" aria-label={homeLang === 'en' ? 'Filter by section' : 'सेक्शन के अनुसार फ़िल्टर'}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={latestSectionFilter === 'all'}
+                  className={`latest-filter-pill is-section-pill${latestSectionFilter === 'all' ? ' is-active' : ''}`}
+                  onClick={() => {
+                    setLatestSectionFilter('all')
+                    setShowAllPosts(false)
+                  }}
+                >
+                  <span>{homeLang === 'en' ? 'All Sections' : 'सभी सेक्शन'}</span>
+                </button>
+                {sectionFilterOptions.map((sec) => (
+                  <button
+                    key={sec.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={latestSectionFilter === sec.key}
+                    className={`latest-filter-pill is-section-pill${latestSectionFilter === sec.key ? ' is-active' : ''}`}
+                    onClick={() => {
+                      setLatestSectionFilter((prev) => (prev === sec.key ? 'all' : sec.key))
+                      setShowAllPosts(false)
+                    }}
+                  >
+                    <span>{sec.label}</span>
+                    <span className="latest-filter-count">{sec.count}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          {filteredLatestPosts.length === 0 ? (
+            <div style={{ padding: '18px 12px', textAlign: 'center', color: 'var(--text-muted, #64748b)' }}>
+              <p style={{ margin: '0 0 10px', fontSize: '0.9rem' }}>
+                {homeLang === 'en' ? 'No items match the selected filters.' : 'चुने गए फ़िल्टर के अनुसार कोई सामग्री नहीं मिली।'}
+              </p>
+              <button
+                type="button"
+                className="latest-filter-pill is-active"
+                onClick={() => {
+                  setLatestFilter('all')
+                  setLatestSectionFilter('all')
+                }}
+              >
+                {homeLang === 'en' ? 'Reset Filters' : 'फ़िल्टर रीसेट करें'}
+              </button>
+            </div>
+          ) : (
+            <PostCardsGrid
+              posts={showAllPosts ? filteredLatestPosts : filteredLatestPosts.slice(0, 6)}
+              publishedPages={publishedPages}
+              lang={homeLang}
+              onOpenPath={onOpenPath}
+              onOpenQuizItem={handleOpenContainerQuiz}
+            />
+          )}
+          {filteredLatestPosts.length > 6 ? (
             <div style={{ marginTop: 12, display: 'flex', justifyContent: 'flex-end' }}>
               <button
                 type="button"
@@ -1600,8 +2314,12 @@ function Home({
                 }}
               >
                 {showAllPosts
-                  ? 'कम पोस्ट दिखाएं'
-                  : `सभी पोस्ट दिखाएं (${sortedLatestPosts.length})`}
+                  ? latestFilter === 'tool'
+                    ? 'कम टूल्स दिखाएं'
+                    : 'कम पोस्ट दिखाएं'
+                  : latestFilter === 'tool'
+                    ? `सभी टूल्स दिखाएं (${filteredLatestPosts.length})`
+                    : `सभी पोस्ट दिखाएं (${filteredLatestPosts.length})`}
               </button>
             </div>
           ) : null}
@@ -4748,6 +5466,9 @@ function renderBody({
         publishedPosts={publishedPosts}
         publishedPages={publishedPages}
         publishedQuizzes={publishedQuizzes}
+        publishedPracticeSets={publishedPracticeSets}
+        publishedNcertQuizzes={publishedNcertQuizzes}
+        publishedCurrentAffairsQuizzes={publishedCurrentAffairsQuizzes}
         publishedNotes={publishedNotes}
         publishedNcert={publishedNcert}
         publishedPyq={publishedPyq}
@@ -5361,8 +6082,15 @@ export default function MainContent(props) {
       })
     }
     const onOpenHtmlPopup = (ev) => {
-      const { title, html } = ev.detail || {}
-      setChapterHtmlPopup({ title: title || 'विवरण', html: html || '' })
+      const { id, title, html, isOneLiner, sharePath, shareTitleLine } = ev.detail || {}
+      setChapterHtmlPopup({
+        id: id || '',
+        title: title || 'विवरण',
+        html: html || '',
+        isOneLiner: Boolean(isOneLiner),
+        sharePath: sharePath || '',
+        shareTitleLine: shareTitleLine || title || '',
+      })
     }
     const onToast = (ev) => {
       if (ev.detail) showToast(String(ev.detail))
@@ -5492,7 +6220,11 @@ export default function MainContent(props) {
       } catch {}
     }
 
-    if (props.routeSlug) {
+    const isQuizRoute =
+      (props.view === 'quiz' || props.view === 'practice' || props.view === 'ncert') &&
+      Boolean(props.routeSlug)
+
+    if (isQuizRoute) {
       const slugKey = String(props.routeSlug || closingQuiz?.slug || closingQuiz?.id || '').trim()
       const savedReturnPath = readQuizReturnPath(slugKey)
       if (savedReturnPath) {
@@ -5506,15 +6238,27 @@ export default function MainContent(props) {
       }
       const closingType = String(closingQuiz?.itemType || '').toLowerCase()
       const isPractice = props.view === 'practice' || closingType === 'practice'
-      const isNcert = props.view === 'ncert' || closingType === 'ncert'
-      const fallbackPath = isPractice ? '/practice' : isNcert ? '/ncert' : '/quiz'
+      const isNcert =
+        props.view === 'ncert' || closingType === 'ncert' || closingType === 'ncert_books'
+      const hasNcertCmsPage =
+        Array.isArray(props.publishedPages) &&
+        props.publishedPages.some(
+          (p) => String(p?.slug || '').trim().toLowerCase() === 'ncert' && p?.status === 'published',
+        )
+      const fallbackPath = isPractice
+        ? '/practice'
+        : isNcert
+          ? hasNcertCmsPage
+            ? '/page/ncert'
+            : '/ncert'
+          : '/quiz'
       if (props.onOpenPath) {
         props.onOpenPath(fallbackPath, { replace: true })
       } else {
         navigateToPath(fallbackPath, { replace: true })
       }
     }
-  }, [activeQuiz, props.routeSlug, props.view, props.onOpenPath])
+  }, [activeQuiz, props.routeSlug, props.view, props.onOpenPath, props.publishedPages])
 
   // Deep-link & refresh auto launcher: supports ?swquiz=:ref (on any page such as NCERT)
   // as well as /quiz/:slug, /practice/:slug, and /ncert/:slug routes.
@@ -5730,6 +6474,23 @@ export default function MainContent(props) {
         <Suspense fallback={null}>
           <SwHtmlViewerModal
             item={chapterHtmlPopup}
+            initialLang={props.lang}
+            initialTheme={props.theme}
+            onLangChange={props.onLang}
+            onThemeChange={props.onTheme}
+            onShare={
+              chapterHtmlPopup.sharePath
+                ? () => {
+                    void copyPostShareLinkToClipboard({
+                      post: {
+                        targetPath: chapterHtmlPopup.sharePath,
+                        title: chapterHtmlPopup.title,
+                      },
+                      shareTitleLine: chapterHtmlPopup.shareTitleLine || chapterHtmlPopup.title,
+                    })
+                  }
+                : null
+            }
             onClose={() => {
               setChapterHtmlPopup(null)
               clearSwDocParam()

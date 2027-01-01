@@ -293,6 +293,8 @@ export const ActionButton = Node.create({
       blinkDot: { default: false },
       liveBadge: { default: false },
       effectsJson: { default: '{}' },
+      addedAt: { default: '' },
+      savedAt: { default: '' },
     }
   },
 
@@ -317,6 +319,8 @@ export const ActionButton = Node.create({
             decodeUtf8B64(el.getAttribute('data-effects-b64')) ||
             el.getAttribute('data-effects') ||
             '{}',
+          savedAt: el.getAttribute('data-saved-at') || '',
+          addedAt: el.getAttribute('data-added-at') || '',
         }),
       },
     ]
@@ -431,6 +435,8 @@ export const ActionButton = Node.create({
         ...(ef.shimmer ? { 'data-shimmer': 'true' } : {}),
         ...(ef.blinkDot ? { 'data-blink-dot': 'true' } : {}),
         ...(ef.liveBadge ? { 'data-live-badge': 'true' } : {}),
+        ...(HTMLAttributes.savedAt ? { 'data-saved-at': String(HTMLAttributes.savedAt) } : {}),
+        ...(HTMLAttributes.addedAt ? { 'data-added-at': String(HTMLAttributes.addedAt) } : {}),
         href: url,
         ...(isInternalHref(url) ? {} : { target: '_blank', rel: 'noopener noreferrer' }),
         class: `sw-inline-btn sw-inline-btn--${tone} sw-chip-size-${size}${description ? ' sw-inline-btn--has-desc' : ''}${efCls ? ` ${efCls}` : ''}`,
@@ -462,6 +468,8 @@ export const SwHtmlBlock = Node.create({
       blinkDot: { default: false },
       liveBadge: { default: false },
       effectsJson: { default: '{}' },
+      addedAt: { default: '' },
+      savedAt: { default: '' },
     }
   },
 
@@ -487,6 +495,8 @@ export const SwHtmlBlock = Node.create({
             decodeUtf8B64(el.getAttribute('data-effects-b64')) ||
             el.getAttribute('data-effects') ||
             '{}',
+          savedAt: el.getAttribute('data-saved-at') || '',
+          addedAt: el.getAttribute('data-added-at') || '',
         }),
       },
     ]
@@ -508,6 +518,8 @@ export const SwHtmlBlock = Node.create({
         ...(HTMLAttributes.shimmer ? { 'data-shimmer': 'true' } : {}),
         ...(HTMLAttributes.blinkDot ? { 'data-blink-dot': 'true' } : {}),
         ...(HTMLAttributes.liveBadge ? { 'data-live-badge': 'true' } : {}),
+        ...(HTMLAttributes.savedAt ? { 'data-saved-at': String(HTMLAttributes.savedAt) } : {}),
+        ...(HTMLAttributes.addedAt ? { 'data-added-at': String(HTMLAttributes.addedAt) } : {}),
         class: `sw-html-block-placeholder sw-card-theme-${HTMLAttributes.theme || 'royal'}`,
       },
     ]
@@ -533,6 +545,7 @@ export const SwContainerCard = Node.create({
       theme: { default: 'royal' },
       cols: { default: '1' },
       effectsJson: { default: '{}' },
+      createdAt: { default: '' },
       savedAt: { default: '' },
     }
   },
@@ -559,6 +572,7 @@ export const SwContainerCard = Node.create({
               el.getAttribute('data-effects') ||
               '{}',
             savedAt: el.getAttribute('data-saved-at') || '',
+            createdAt: el.getAttribute('data-created-at') || '',
           }
         },
         getContent: (el, schema) => {
@@ -641,6 +655,8 @@ export const SwContainerCard = Node.create({
             decodeUtf8B64(el.getAttribute('data-effects-b64')) ||
             el.getAttribute('data-effects') ||
             '{}',
+          savedAt: el.getAttribute('data-saved-at') || '',
+          createdAt: el.getAttribute('data-created-at') || '',
         }),
       },
     ]
@@ -658,6 +674,7 @@ export const SwContainerCard = Node.create({
         'data-theme': HTMLAttributes.theme || 'royal',
         'data-cols': HTMLAttributes.cols || '1',
         'data-effects-b64': encodeUtf8B64(HTMLAttributes.effectsJson || '{}'),
+        ...(HTMLAttributes.createdAt ? { 'data-created-at': String(HTMLAttributes.createdAt) } : {}),
         ...(HTMLAttributes.savedAt ? { 'data-saved-at': String(HTMLAttributes.savedAt) } : {}),
         class: `sw-container-card-placeholder sw-card-theme-${HTMLAttributes.theme || 'royal'} sw-container-cols-${HTMLAttributes.cols || '1'}${efCls ? ` ${efCls}` : ''}`,
       },
@@ -727,6 +744,8 @@ export const SwPdfCard = Node.create({
       sizeLabel: { default: '' },
       note: { default: '' },
       theme: { default: 'royal' },
+      addedAt: { default: '' },
+      savedAt: { default: '' },
     }
   },
 
@@ -741,6 +760,8 @@ export const SwPdfCard = Node.create({
           sizeLabel: el.getAttribute('data-size-label') || '',
           note: el.getAttribute('data-note') || '',
           theme: el.getAttribute('data-theme') || 'royal',
+          addedAt: el.getAttribute('data-added-at') || '',
+          savedAt: el.getAttribute('data-saved-at') || '',
         }),
       },
     ]
@@ -757,6 +778,8 @@ export const SwPdfCard = Node.create({
         'data-size-label': HTMLAttributes.sizeLabel || '',
         'data-note': HTMLAttributes.note || '',
         'data-theme': HTMLAttributes.theme || 'royal',
+        ...(HTMLAttributes.addedAt ? { 'data-added-at': String(HTMLAttributes.addedAt) } : {}),
+        ...(HTMLAttributes.savedAt ? { 'data-saved-at': String(HTMLAttributes.savedAt) } : {}),
         class: 'sw-pdf-card-placeholder',
       },
     ]
@@ -918,9 +941,12 @@ export const SwTemplateContainer = Node.create({
       playEffectsJson: { default: '{}' },
       effectsJson: { default: '{}' },
       summaryHtml: { default: '' },
+      summaryAddedAt: { default: '' },
+      summarySavedAt: { default: '' },
       row1Json: { default: '[]' },
       row2Json: { default: '[]' },
       row3Json: { default: '[]' },
+      createdAt: { default: '' },
       savedAt: { default: '' },
     }
   },
@@ -938,9 +964,12 @@ export const SwTemplateContainer = Node.create({
           playEffectsJson: decodeUtf8B64(el.getAttribute('data-play-effects-b64')) || '{}',
           effectsJson: decodeUtf8B64(el.getAttribute('data-effects-b64')) || '{}',
           summaryHtml: decodeUtf8B64(el.getAttribute('data-summary-b64')) || '',
+          summaryAddedAt: el.getAttribute('data-summary-added-at') || '',
+          summarySavedAt: el.getAttribute('data-summary-saved-at') || '',
           row1Json: decodeUtf8B64(el.getAttribute('data-row1-b64')) || '[]',
           row2Json: decodeUtf8B64(el.getAttribute('data-row2-b64')) || '[]',
           row3Json: decodeUtf8B64(el.getAttribute('data-row3-b64')) || '[]',
+          createdAt: el.getAttribute('data-created-at') || '',
           savedAt: el.getAttribute('data-saved-at') || '',
         }),
       },
@@ -963,7 +992,10 @@ export const SwTemplateContainer = Node.create({
         'data-row1-b64': encodeUtf8B64(HTMLAttributes.row1Json || '[]'),
         'data-row2-b64': encodeUtf8B64(HTMLAttributes.row2Json || '[]'),
         'data-row3-b64': encodeUtf8B64(HTMLAttributes.row3Json || '[]'),
+        ...(HTMLAttributes.createdAt ? { 'data-created-at': String(HTMLAttributes.createdAt) } : {}),
         ...(HTMLAttributes.savedAt ? { 'data-saved-at': String(HTMLAttributes.savedAt) } : {}),
+        ...(HTMLAttributes.summaryAddedAt ? { 'data-summary-added-at': String(HTMLAttributes.summaryAddedAt) } : {}),
+        ...(HTMLAttributes.summarySavedAt ? { 'data-summary-saved-at': String(HTMLAttributes.summarySavedAt) } : {}),
         class: 'sw-template-container-placeholder',
       },
     ]

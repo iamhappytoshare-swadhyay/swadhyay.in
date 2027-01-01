@@ -53,7 +53,8 @@ import {
   savePost,
   togglePostDashboardVisibility,
 } from '../services/cmsService.js'
-import { formatDateTime, slugify, toShortAsciiSlug } from '../utils/slugify.js'
+import { formatDateTime, slugify, toShortAsciiSlug, translateTitleToEnglishSlug } from '../utils/slugify.js'
+import { hasDevanagari } from '../utils/translateHtml.js'
 import { postNeedsUniversalFrame, validatePostCode } from '../utils/postValidator.js'
 import UniversalPostRenderer from '../components/UniversalPostRenderer.jsx'
 import RichTextEditor from './components/RichTextEditor.jsx'
@@ -148,8 +149,13 @@ export default function PostsManager({ onEditorOpenChange }) {
   const [editingPost, setEditingPost] = useState(null) // null = list, {} = new, post = existing
   const [form, setForm] = useState(() => buildEmptyForm(user))
   const [slugTouched, setSlugTouched] = useState(false)
+  const slugTouchedRef = useRef(false)
+  const [translatingSlug, setTranslatingSlug] = useState(false)
   const [tagInput, setTagInput] = useState('')
   const [saving, setSaving] = useState(false)
+  const [isDirty, setIsDirty] = useState(false)
+  const isDirtyRef = useRef(false)
+  const postGuardPushedRef = useRef(false)
   const [autosaveState, setAutosaveState] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
   const [revisionsOpen, setRevisionsOpen] = useState(false)
@@ -230,15 +236,83 @@ export default function PostsManager({ onEditorOpenChange }) {
     return [...map.values()]
   }, [categories])
 
+  useEffect(() => {
+    isDirtyRef.current = isDirty
+  }, [isDirty])
+
+  useEffect(() => {
+    slugTouchedRef.current = slugTouched
+  }, [slugTouched])
+
+  useEffect(() => {
+    if (editingPost === null || slugTouched) return undefined
+    const titleVal = String(form.title || '').trim()
+    if (!titleVal || !hasDevanagari(titleVal)) return undefined
+    let active = true
+    const timer = window.setTimeout(async () => {
+      const englishSlug = await translateTitleToEnglishSlug(titleVal, 'post')
+      if (!active || slugTouchedRef.current) return
+      if (String(formRef.current?.title || '').trim() !== titleVal) return
+      setForm((prev) => (prev.slug === englishSlug ? prev : { ...prev, slug: englishSlug }))
+    }, 450)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [editingPost, slugTouched, form.title])
+
+  useEffect(() => {
+    if (editingPost === null || !isDirty) return undefined
+    const handleBeforeUnload = (e) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+  }, [editingPost, isDirty])
+
+  useEffect(() => {
+    if (editingPost === null) {
+      postGuardPushedRef.current = false
+      return undefined
+    }
+    if (isDirty && !postGuardPushedRef.current) {
+      window.history.pushState({ swPostDirtyGuard: true }, '', window.location.href)
+      postGuardPushedRef.current = true
+    }
+    const handlePopState = async () => {
+      if (!isDirtyRef.current) return
+      window.history.pushState({ swPostDirtyGuard: true }, '', window.location.href)
+      const ok = await adminConfirm('बिना सेव किए बदलाव हैं। क्या आप वाकई बिना सेव किए वापस जाना चाहते हैं?')
+      if (ok) {
+        dirtyRef.current = false
+        isDirtyRef.current = false
+        postGuardPushedRef.current = false
+        setIsDirty(false)
+        setEditingPost(null)
+        setFocusMode(false)
+        loadData()
+      }
+    }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [editingPost, isDirty, loadData])
+
   function updateForm(updater) {
     dirtyRef.current = true
+    isDirtyRef.current = true
+    setIsDirty(true)
     setForm(updater)
   }
 
   function openNewPost() {
     dirtyRef.current = false
+    isDirtyRef.current = false
+    postGuardPushedRef.current = false
+    setIsDirty(false)
     setEditingPost({})
     setSlugTouched(false)
+    slugTouchedRef.current = false
     setForm(buildEmptyForm(user))
     setTagInput('')
     setAutosaveState('')
@@ -248,8 +322,12 @@ export default function PostsManager({ onEditorOpenChange }) {
 
   function openEditPost(post) {
     dirtyRef.current = false
+    isDirtyRef.current = false
+    postGuardPushedRef.current = false
+    setIsDirty(false)
     setEditingPost(post)
     setSlugTouched(true)
+    slugTouchedRef.current = true
     const loadFromDraft = Boolean(post.hasUnpublishedChanges && post.draftSnapshot)
     setForm(formFromPost(post, loadFromDraft ? post.draftSnapshot : post))
     setTagInput('')
@@ -332,6 +410,9 @@ export default function PostsManager({ onEditorOpenChange }) {
         mode,
       })
       dirtyRef.current = false
+      isDirtyRef.current = false
+      postGuardPushedRef.current = false
+      setIsDirty(false)
       const prevPost = editingPost?.id ? editingPost : null
       const nextStatus =
         res.status ||
@@ -601,7 +682,17 @@ export default function PostsManager({ onEditorOpenChange }) {
                   type="button"
                   className="adm-btn-secondary"
                   disabled={saving}
-                  onClick={() => {
+                  onClick={async () => {
+                    if (
+                      isDirty &&
+                      !(await adminConfirm('बिना सेव किए बदलाव हैं। क्या आप वाकई बिना सेव किए वापस जाना चाहते हैं?'))
+                    ) {
+                      return
+                    }
+                    dirtyRef.current = false
+                    isDirtyRef.current = false
+                    postGuardPushedRef.current = false
+                    setIsDirty(false)
                     setEditingPost(null)
                     setFocusMode(false)
                     loadData()
@@ -653,9 +744,12 @@ export default function PostsManager({ onEditorOpenChange }) {
                       gap: 6,
                       borderRadius: 8,
                       border: 'none',
-                      background: 'linear-gradient(135deg, #16a34a, #15803d)',
+                      background: isDirty
+                        ? 'linear-gradient(135deg, #f87171, #ef4444)'
+                        : 'linear-gradient(135deg, #16a34a, #15803d)',
                       color: '#ffffff',
                       cursor: saving ? 'not-allowed' : 'pointer',
+                      transition: 'background 0.2s ease',
                     }}
                   >
                     <span>
@@ -754,13 +848,22 @@ export default function PostsManager({ onEditorOpenChange }) {
                     type="button"
                     className="admin-secondary-btn"
                     style={{ padding: '2px 6px', fontSize: '0.68rem' }}
-                    onClick={() => {
-                      const nextShort = toShortAsciiSlug(form.title || form.slug, 'post', 24)
+                    onClick={async () => {
+                      const src = (form.title || form.slug || '').trim()
+                      if (!src) return
                       setSlugTouched(true)
-                      updateForm((prev) => ({ ...prev, slug: nextShort }))
+                      slugTouchedRef.current = true
+                      setTranslatingSlug(true)
+                      try {
+                        const nextEnglishSlug = await translateTitleToEnglishSlug(src, 'post')
+                        updateForm((prev) => ({ ...prev, slug: nextEnglishSlug }))
+                      } finally {
+                        setTranslatingSlug(false)
+                      }
                     }}
+                    disabled={translatingSlug}
                   >
-                    ✨ छोटा URL
+                    {translatingSlug ? 'अनुवाद हो रहा...' : '✨ English URL'}
                   </button>
                 </div>
                 <input
@@ -774,6 +877,21 @@ export default function PostsManager({ onEditorOpenChange }) {
                   placeholder="post-url-slug"
                   style={{ padding: '6px 8px', borderRadius: 7, border: '1px solid var(--border, #cbd5e1)', background: 'var(--input-bg, #ffffff)', color: 'var(--text, #0f172a)', fontSize: '0.78rem' }}
                 />
+                {(() => {
+                  const curSlug = String(form.slug || '').trim().toLowerCase()
+                  const dupPost = curSlug
+                    ? posts.find(
+                        (p) =>
+                          p.id !== editingPost?.id &&
+                          String(p.slug || '').trim().toLowerCase() === curSlug,
+                      )
+                    : null
+                  return dupPost ? (
+                    <span style={{ fontSize: '0.7rem', color: '#dc2626', fontWeight: 700, lineHeight: 1.3 }}>
+                      ⚠️ यह URL स्लग पहले से "{dupPost.title || dupPost.slug}" में उपयोग हो रहा है — सेव करने पर यह अलग स्लग में बदल जाएगा या ऊपर "✨ English URL" दबाएं।
+                    </span>
+                  ) : null
+                })()}
               </div>
 
               <div style={{ fontSize: '0.7rem', opacity: 0.78, wordBreak: 'break-all', lineHeight: 1.35 }}>
@@ -1400,9 +1518,12 @@ export default function PostsManager({ onEditorOpenChange }) {
                     gap: 6,
                     borderRadius: 8,
                     border: 'none',
-                    background: 'linear-gradient(135deg, #16a34a, #15803d)',
+                    background: isDirty
+                      ? 'linear-gradient(135deg, #f87171, #ef4444)'
+                      : 'linear-gradient(135deg, #16a34a, #15803d)',
                     color: '#ffffff',
                     cursor: saving ? 'not-allowed' : 'pointer',
+                    transition: 'background 0.2s ease',
                   }}
                 >
                   <span>

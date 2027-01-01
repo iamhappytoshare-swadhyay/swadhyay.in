@@ -37,6 +37,7 @@ import {
   Table2,
   Tags,
   Trash2,
+  X,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext.jsx'
 import { uploadInlineDataImagesInHtml } from '../services/mediaService.js'
@@ -230,6 +231,9 @@ export default function PagesNavManager({ onEditorOpenChange }) {
   const [ogMediaOpen, setOgMediaOpen] = useState(false)
   const skipDirtyRef = useRef(true)
   const editHydrationRef = useRef('')
+  const isDirtyRef = useRef(false)
+  const modalOpenRef = useRef(false)
+  const pageEditUrlRef = useRef('')
 
   const currentEditKey = editingRow?.page?.id || editingRow?.menuItem?.id || 'new'
   const pageMenusList = Array.isArray(form.pageMenus) ? form.pageMenus : []
@@ -356,10 +360,39 @@ export default function PagesNavManager({ onEditorOpenChange }) {
   }
 
   useEffect(() => {
-    const syncFromUrl = () => setUrlEditor(readUrlEditParam())
+    isDirtyRef.current = isDirty
+  }, [isDirty])
+
+  useEffect(() => {
+    modalOpenRef.current = modalOpen
+    if (modalOpen) {
+      pageEditUrlRef.current = window.location.href
+    }
+  }, [modalOpen])
+
+  useEffect(() => {
+    const syncFromUrl = async () => {
+      const next = readUrlEditParam()
+      if (modalOpenRef.current && isDirtyRef.current && next.mode === 'list') {
+        const prevUrl = pageEditUrlRef.current
+        if (prevUrl && window.location.href !== prevUrl) {
+          window.history.pushState(null, '', prevUrl)
+        }
+        const ok = await adminConfirm('बिना सेव किए बदलाव हैं। क्या आप वाकई बाहर जाना चाहते हैं?')
+        if (!ok) return
+        isDirtyRef.current = false
+        setIsDirty(false)
+        setModalOpen(false)
+        setInitializedKey('')
+        setUrlEditor(next)
+        navigateToPath('/admin/pages')
+        return
+      }
+      setUrlEditor(next)
+    }
     window.addEventListener('popstate', syncFromUrl)
     window.addEventListener('hashchange', syncFromUrl)
-  return () => {
+    return () => {
       window.removeEventListener('popstate', syncFromUrl)
       window.removeEventListener('hashchange', syncFromUrl)
     }
@@ -1818,305 +1851,281 @@ export default function PagesNavManager({ onEditorOpenChange }) {
     )
   }
 
+  const filterCounts = useMemo(() => {
+    let header = 0
+    let footer = 0
+    for (const r of allUnifiedRows) {
+      if (r.kind === 'menu' && r.location === 'header') header += 1
+      else if (r.kind === 'menu' && r.location === 'footer') footer += 1
+    }
+    return { header, footer, all: allUnifiedRows.length }
+  }, [allUnifiedRows])
+
   return (
-    <div className="admin-page mnu-page">
-      {/* Header Actions */}
-      <div className="mnu-top-bar">
-        <div className="mnu-top-actions">
-          <button type="button" className="adm-btn-primary" onClick={openCreateModal}>
-            <Plus size={16} />
-            <span>नया मेन मेन्यू / पेज जोड़ें</span>
-          </button>
-          <button type="button" className="adm-btn-secondary" onClick={handleResetDefaults} title="डिफ़ॉल्ट मेन्यू रीसेट करें">
-            <RotateCcw size={15} />
+    <div className="admin-page mnu-page mnu-workspace">
+      {/* Left Control Sidebar: Actions, Search, Sections & Stats */}
+      <aside className="mnu-left-sidebar" aria-label="मेन्यू और पेज नियंत्रण">
+        <button type="button" className="mnu-side-primary-btn" onClick={openCreateModal}>
+          <Plus size={15} />
+          <span>नया मेन्यू / पेज जोड़ें</span>
+        </button>
+
+        <div className="mnu-side-action-row">
+          <button
+            type="button"
+            className="mnu-side-btn"
+            onClick={handleResetDefaults}
+            title="डिफ़ॉल्ट मेन्यू रीसेट करें"
+          >
+            <RotateCcw size={13} />
             <span>डिफ़ॉल्ट रीसेट</span>
           </button>
-          <button type="button" className="adm-btn-secondary" onClick={loadData}>
-            <RefreshCw size={15} />
+          <button type="button" className="mnu-side-btn" onClick={loadData} title="डेटा रिफ्रेश करें">
+            <RefreshCw size={13} />
             <span>रिफ्रेश</span>
           </button>
         </div>
-      </div>
 
-      {statusMessage ? (
-        <div
-          className="mnu-status-toast"
-          style={statusError ? { borderColor: '#ef4444', color: '#f87171' } : undefined}
-        >
-          <span>{statusMessage}</span>
-          <button type="button" onClick={() => setStatusMessage('')} aria-label="Close">
-            <X size={14} />
-          </button>
-        </div>
-      ) : null}
-
-      {/* Summary Stats */}
-      <div className="mnu-stats-grid">
-        <div className="mnu-stat-card">
-          <div className="mnu-stat-icon mnu-stat-blue"><MenuIcon size={18} /></div>
-          <div>
-            <strong>{stats.headerCount}</strong>
-            <span>हेडर मेन मेन्यू (Top Bar)</span>
-          </div>
-        </div>
-        <div className="mnu-stat-card">
-          <div className="mnu-stat-icon mnu-stat-green"><CheckCircle2 size={18} /></div>
-          <div>
-            <strong>{stats.contentCount}</strong>
-            <span>प्रकाशित पेजेस (Published)</span>
-          </div>
-        </div>
-        <div className="mnu-stat-card">
-          <div className="mnu-stat-icon mnu-stat-amber"><Layers size={18} /></div>
-          <div>
-            <strong>{stats.footerCount}</strong>
-            <span>फुटर लिंक (Footer)</span>
-          </div>
-        </div>
-        <div className="mnu-stat-card">
-          <div className="mnu-stat-icon mnu-stat-purple"><Compass size={18} /></div>
-          <div>
-            <strong>{stats.totalMenus}</strong>
-            <span>कुल मेन्यू आइटम</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Unified Filter Bar */}
-      <div className="mnu-toolbar">
-        <div className="mnu-search-box">
-          <Search size={16} />
+        <div className="mnu-search-box mnu-side-search">
+          <Search size={14} />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="मेन मेन्यू या URL खोजें..."
+            placeholder="मेन्यू या URL खोजें..."
           />
         </div>
-        <div className="mnu-filter-pills">
-          <button
-            type="button"
-            className={`mnu-main-tab-btn ${viewFilter === 'header' ? 'is-active' : ''}`}
-            onClick={() => setViewFilter('header')}
-          >
-            हेडर मेन मेन्यू (Title Bar)
-          </button>
-          <button
-            type="button"
-            className={`mnu-main-tab-btn ${viewFilter === 'footer' ? 'is-active' : ''}`}
-            onClick={() => setViewFilter('footer')}
-          >
-            फुटर मेन्यू
-          </button>
-          <button
-            type="button"
-            className={`mnu-main-tab-btn ${viewFilter === 'all' ? 'is-active' : ''}`}
-            onClick={() => setViewFilter('all')}
-          >
-            सभी पेजेस व मेन्यू
-          </button>
-        </div>
-      </div>
 
-      {/* Unified Table */}
-      <div className="mnu-table-card">
-        {loading ? (
-          <div className="mnu-empty-state">मेन मेन्यू एवं पेजेस लोड हो रहे हैं...</div>
-        ) : unifiedRows.length === 0 ? (
-          <div className="mnu-empty-state">
-            <Compass size={32} style={{ opacity: 0.4 }} />
-            <p>कोई मेन्यू या पेज नहीं मिला। ऊपर "+ नया मेन मेन्यू / पेज जोड़ें" पर क्लिक करें।</p>
+        <div className="mnu-side-section">
+          <span className="mnu-side-heading">मेन्यू सेक्शन</span>
+          <div className="mnu-side-tabs">
+            <button
+              type="button"
+              className={`mnu-side-tab-btn ${viewFilter === 'header' ? 'is-active' : ''}`}
+              onClick={() => setViewFilter('header')}
+            >
+              <span>हेडर मेन मेन्यू</span>
+              <span className="mnu-side-tab-count">{filterCounts.header}</span>
+            </button>
+            <button
+              type="button"
+              className={`mnu-side-tab-btn ${viewFilter === 'footer' ? 'is-active' : ''}`}
+              onClick={() => setViewFilter('footer')}
+            >
+              <span>फुटर मेन्यू</span>
+              <span className="mnu-side-tab-count">{filterCounts.footer}</span>
+            </button>
+            <button
+              type="button"
+              className={`mnu-side-tab-btn ${viewFilter === 'all' ? 'is-active' : ''}`}
+              onClick={() => setViewFilter('all')}
+            >
+              <span>सभी पेजेस व मेन्यू</span>
+              <span className="mnu-side-tab-count">{filterCounts.all}</span>
+            </button>
           </div>
-        ) : (
-          <div className="mnu-table-scroll">
-            <table className="mnu-table">
-              <thead>
-                <tr>
-                  <th style={{ width: 90 }}>क्रम</th>
-                  <th>मेन मेन्यू / पेज नाम</th>
-                  <th>URL पाथ</th>
-                  <th>स्थिति</th>
-                  <th style={{ textAlign: 'right' }}>क्रियाएं</th>
-                </tr>
-              </thead>
-              <tbody>
-                {unifiedRows.map((row, idx) => (
-                  <tr
-                    key={row.key}
-                    draggable={Boolean(row.menuItem)}
-                    onDragStart={(e) => {
-                      if (!row.menuItem) return
-                      setDragRowIdx(idx)
-                      e.dataTransfer.effectAllowed = 'move'
-                    }}
-                    onDragOver={(e) => {
-                      if (dragRowIdx >= 0 && dragRowIdx !== idx && row.menuItem) e.preventDefault()
-                    }}
-                    onDrop={(e) => {
-                      if (dragRowIdx >= 0 && dragRowIdx !== idx && row.menuItem) {
-                        e.preventDefault()
-                        handleDropRow(dragRowIdx, idx)
-                      }
-                      setDragRowIdx(-1)
-                    }}
-                    onDragEnd={() => setDragRowIdx(-1)}
-                    style={dragRowIdx === idx ? { opacity: 0.55, outline: '1.5px dashed #2563eb' } : undefined}
-                  >
-                    <td>
-                      {row.menuItem ? (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                          <span
-                            title="खींचकर क्रम बदलें (Drag & Drop)"
-                            style={{ cursor: 'grab', display: 'inline-flex', alignItems: 'center', opacity: 0.68, padding: '2px' }}
+        </div>
+
+        <div className="mnu-side-section">
+          <span className="mnu-side-heading">सारांश</span>
+          <div className="mnu-side-stats">
+            <div className="mnu-side-stat">
+              <strong>{stats.headerCount}</strong>
+              <span>हेडर (Top)</span>
+            </div>
+            <div className="mnu-side-stat">
+              <strong>{stats.contentCount}</strong>
+              <span>प्रकाशित</span>
+            </div>
+            <div className="mnu-side-stat">
+              <strong>{stats.footerCount}</strong>
+              <span>फुटर</span>
+            </div>
+            <div className="mnu-side-stat">
+              <strong>{stats.totalMenus}</strong>
+              <span>कुल मेन्यू</span>
+            </div>
+          </div>
+        </div>
+
+        {statusMessage ? (
+          <div
+            className="mnu-status-toast"
+            style={statusError ? { borderColor: '#ef4444', color: '#f87171' } : undefined}
+          >
+            <span>{statusMessage}</span>
+            <button type="button" onClick={() => setStatusMessage('')} aria-label="Close">
+              <X size={13} />
+            </button>
+          </div>
+        ) : null}
+      </aside>
+
+      {/* Main Content: Compact Unified Table */}
+      <div className="mnu-main-pane">
+        <div className="mnu-table-card">
+          {loading ? (
+            <div className="mnu-empty-state">मेन मेन्यू एवं पेजेस लोड हो रहे हैं...</div>
+          ) : unifiedRows.length === 0 ? (
+            <div className="mnu-empty-state">
+              <Compass size={28} style={{ opacity: 0.4 }} />
+              <p>कोई मेन्यू या पेज नहीं मिला। बाईं ओर "+ नया मेन्यू / पेज जोड़ें" पर क्लिक करें।</p>
+            </div>
+          ) : (
+            <div className="mnu-table-scroll">
+              <table className="mnu-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: 76 }}>क्रम</th>
+                    <th>मेन मेन्यू / पेज नाम</th>
+                    <th>URL पाथ</th>
+                    <th style={{ width: 112 }}>स्थिति</th>
+                    <th style={{ width: 72, textAlign: 'right' }}>क्रियाएं</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {unifiedRows.map((row, idx) => (
+                    <tr
+                      key={row.key}
+                      draggable={Boolean(row.menuItem)}
+                      onDragStart={(e) => {
+                        if (!row.menuItem) return
+                        setDragRowIdx(idx)
+                        e.dataTransfer.effectAllowed = 'move'
+                      }}
+                      onDragOver={(e) => {
+                        if (dragRowIdx >= 0 && dragRowIdx !== idx && row.menuItem) e.preventDefault()
+                      }}
+                      onDrop={(e) => {
+                        if (dragRowIdx >= 0 && dragRowIdx !== idx && row.menuItem) {
+                          e.preventDefault()
+                          handleDropRow(dragRowIdx, idx)
+                        }
+                        setDragRowIdx(-1)
+                      }}
+                      onDragEnd={() => setDragRowIdx(-1)}
+                      style={dragRowIdx === idx ? { opacity: 0.55, outline: '1.5px dashed #2563eb' } : undefined}
+                    >
+                      <td>
+                        {row.menuItem ? (
+                          <div className="mnu-order-controls">
+                            <span
+                              title="खींचकर क्रम बदलें (Drag & Drop)"
+                              className="mnu-row-grip"
+                            >
+                              <GripVertical size={13} />
+                            </span>
+                            <button
+                              type="button"
+                              className="mnu-icon-btn"
+                              disabled={idx === 0}
+                              onClick={() => handleMoveRow(idx, 'up')}
+                              title="ऊपर ले जाएं"
+                            >
+                              <ArrowUp size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="mnu-icon-btn"
+                              disabled={idx === unifiedRows.length - 1}
+                              onClick={() => handleMoveRow(idx, 'down')}
+                              title="नीचे ले जाएं"
+                            >
+                              <ArrowDown size={12} />
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="mnu-muted">—</span>
+                        )}
+                      </td>
+                      <td>
+                        <div className="mnu-name-cell">
+                          <a
+                            href={`/admin/pages?edit=${encodeURIComponent(row.key)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mnu-icon-btn mnu-icon-edit"
+                            title="नए टैब में संपादित करें (फुल पेज)"
                           >
-                            <GripVertical size={14} />
-                          </span>
+                            <Edit3 size={13} />
+                          </a>
+                          <a
+                            href={`/admin/pages?edit=${encodeURIComponent(row.key)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mnu-title-btn"
+                          >
+                            <strong>{row.titleHi}</strong>
+                            {row.titleEn && row.titleEn !== row.titleHi ? (
+                              <span className="mnu-title-en"> ({row.titleEn})</span>
+                            ) : null}
+                          </a>
+                          {row.hasContent ? (
+                            <span className="mnu-badge mnu-badge-blue">
+                              <FileText size={10} /> विवरण
+                            </span>
+                          ) : row.isBuiltin ? (
+                            <span className="mnu-badge mnu-badge-gray">बिल्ट-इन</span>
+                          ) : (
+                            <span className="mnu-badge mnu-badge-gray">खाली पेज</span>
+                          )}
+                        </div>
+                      </td>
+                      <td>
+                        <div className="mnu-slug-cell">
+                          <code>{row.url || '/'}</code>
+                          <a
+                            href={isExternalUrl(row.url) ? row.url : `/#${normalizeMenuPath(row.url || '/home')}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="mnu-icon-btn"
+                            title="वेबसाइट पर देखें"
+                          >
+                            <ExternalLink size={12} />
+                          </a>
+                        </div>
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className={`mnu-status-pill ${row.enabled && row.status === 'published' ? 'is-published' : 'is-draft'}`}
+                          onClick={() => handleToggleVisibility(row)}
+                          title="दिखाएं / छिपाएं"
+                        >
+                          {row.enabled && row.status === 'published' ? (
+                            <><Eye size={12} /> दिख रहा है</>
+                          ) : (
+                            <><EyeOff size={12} /> छिपा हुआ</>
+                          )}
+                        </button>
+                      </td>
+                      <td>
+                        <div className="mnu-row-actions">
                           <button
                             type="button"
                             className="mnu-icon-btn"
-                            disabled={idx === 0}
-                            onClick={() => handleMoveRow(idx, 'up')}
-                            title="ऊपर ले जाएं"
+                            onClick={() => handleCloneRow(row)}
+                            title="डुप्लीकेट / क्लोन करें"
                           >
-                            <ArrowUp size={13} />
+                            <Copy size={13} />
                           </button>
                           <button
                             type="button"
-                            className="mnu-icon-btn"
-                            disabled={idx === unifiedRows.length - 1}
-                            onClick={() => handleMoveRow(idx, 'down')}
-                            title="नीचे ले जाएं"
+                            className="mnu-icon-btn mnu-icon-danger"
+                            onClick={() => handleDeleteRow(row)}
+                            title="हटाएं"
                           >
-                            <ArrowDown size={13} />
+                            <Trash2 size={13} />
                           </button>
                         </div>
-                      ) : (
-                        <span className="mnu-muted">—</span>
-                      )}
-                    </td>
-                    <td>
-                      <a
-                        href={`/admin/pages?edit=${encodeURIComponent(row.key)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mnu-title-btn"
-                        style={{ textDecoration: 'none', display: 'inline-block' }}
-                      >
-                        <strong>{row.titleHi}</strong>
-                        {row.titleEn && row.titleEn !== row.titleHi ? (
-                          <span style={{ opacity: 0.7, fontWeight: 400 }}> ({row.titleEn})</span>
-                        ) : null}
-                      </a>
-                      <div style={{ display: 'flex', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
-                        {row.hasContent ? (
-                          <span className="mnu-badge mnu-badge-blue" style={{ fontSize: '0.72rem' }}>
-                            <FileText size={11} /> विवरण उपलब्ध
-                          </span>
-                        ) : row.isBuiltin ? (
-                          <span className="mnu-badge mnu-badge-gray" style={{ fontSize: '0.72rem' }}>
-                            बिल्ट-इन सेक्शन
-                          </span>
-                        ) : (
-                          <span className="mnu-badge mnu-badge-gray" style={{ fontSize: '0.72rem' }}>
-                            खाली पेज
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td>
-                      <div className="mnu-slug-cell">
-                        <code>{row.url || '/'}</code>
-                        <a
-                          href={isExternalUrl(row.url) ? row.url : `/#${normalizeMenuPath(row.url || '/home')}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="mnu-icon-btn"
-                          title="वेबसाइट पर देखें"
-                        >
-                          <ExternalLink size={13} />
-                        </a>
-                      </div>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className={`mnu-status-pill ${row.enabled && row.status === 'published' ? 'is-published' : 'is-draft'}`}
-                        onClick={() => handleToggleVisibility(row)}
-                        title="दिखाएं / छिपाएं"
-                      >
-                        {row.enabled && row.status === 'published' ? (
-                          <><Eye size={13} /> दिख रहा है (Visible)</>
-                        ) : (
-                          <><EyeOff size={13} /> छिपा हुआ (Hidden)</>
-                        )}
-                      </button>
-                    </td>
-                    <td>
-                      <div
-                        className="mnu-row-actions"
-                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 14 }}
-                      >
-                        <a
-                          href={`/admin/pages?edit=${encodeURIComponent(row.key)}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="mnu-icon-btn"
-                          title="नए टैब में संपादित करें (फुल पेज)"
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            width: 32,
-                            height: 32,
-                            borderRadius: 8,
-                            border: '1px solid var(--border, #475569)',
-                            background: 'rgba(148, 163, 184, 0.14)',
-                            color: 'inherit',
-                            textDecoration: 'none',
-                          }}
-                        >
-                          <Edit3 size={15} />
-                        </a>
-                        <button
-                          type="button"
-                          className="mnu-icon-btn"
-                          onClick={() => handleCloneRow(row)}
-                          title="डुप्लीकेट / क्लोन करें"
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            width: 32,
-                            height: 32,
-                            borderRadius: 8,
-                          }}
-                        >
-                          <Copy size={15} />
-                        </button>
-                        <button
-                          type="button"
-                          className="mnu-icon-btn mnu-icon-danger"
-                          onClick={() => handleDeleteRow(row)}
-                          title="हटाएं"
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            width: 32,
-                            height: 32,
-                            borderRadius: 8,
-                          }}
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   )

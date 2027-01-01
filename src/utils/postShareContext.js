@@ -9,6 +9,14 @@ let cachedContainerTitleMap = new Map()
 let cachedContainerEntries = []
 let inflightIndexPromise = null
 
+export function invalidatePostShareContextCache() {
+  cachedIndexKey = ''
+  cachedShareMap = new Map()
+  cachedContainerTitleMap = new Map()
+  cachedContainerEntries = []
+  inflightIndexPromise = null
+}
+
 export function formatPostShareBreadcrumbs(parts = []) {
   const cleaned = []
   for (const raw of Array.isArray(parts) ? parts : []) {
@@ -126,7 +134,168 @@ function isTemplateButtonFilled(btn, variant = '') {
   return hasUrl || hasQuizId || hasRaw
 }
 
-function scanHtmlForPageContainers(html, targetPath, sectionLabels, pageTs, pageSlug, outList, seenKeys) {
+function extractPlainSnippet(rawHtml = '', maxLen = 135) {
+  const text = String(rawHtml || '')
+    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!text) return ''
+  return text.length > maxLen ? `${text.slice(0, maxLen).trim()}...` : text
+}
+
+function buildContainerItemTitle(containerTitle = '', itemLabel = '') {
+  const base = String(containerTitle || '').replace(/\s+/g, ' ').trim()
+  const sub = String(itemLabel || '').replace(/\s+/g, ' ').trim()
+  if (!sub) return base
+  if (!base) return sub
+  if (base.toLowerCase().includes(sub.toLowerCase())) return base
+  return `${base} — ${sub}`
+}
+
+function buildSwDocPath(targetPath, anchorId, btnIdx = 0) {
+  const base = String(targetPath || '/home').split('#')[0]
+  if (!anchorId) return targetPath
+  const sep = base.includes('?') ? '&' : '?'
+  return `${base}${sep}swdoc=${encodeURIComponent(`${anchorId}:${Math.max(0, btnIdx)}`)}#${anchorId}`
+}
+
+function isInteractiveToolContent({ pageSlug = '', pageTitle = '', label = '', containerTitle = '', rawHtml = '' } = {}) {
+  const pSlug = String(pageSlug || '').trim().toLowerCase()
+  const pTitle = String(pageTitle || '').trim().toLowerCase()
+  if (pSlug === 'tools' || pSlug === 'tool' || /\btools?\b|टूल/i.test(pTitle)) {
+    return true
+  }
+  const combinedLabel = `${containerTitle} ${label}`.toLowerCase()
+  if (/\b(?:calculator|convertor|converter|resizer|compressor|image editor|age calculator|score calculator)\b/i.test(combinedLabel)) {
+    return true
+  }
+  const htmlStr = String(rawHtml || '')
+  if (/<(?:script|input|textarea|select|canvas|form)\b/i.test(htmlStr)) {
+    return true
+  }
+  return false
+}
+
+function classifyContainerItemKind(action = '', label = '', url = '', lang = 'hi', ctx = {}) {
+  const act = String(action || '').trim().toLowerCase()
+  const lbl = String(label || '').trim().toLowerCase()
+  const u = String(url || '').trim().toLowerCase()
+  const isEn = lang === 'en'
+
+  if (isInteractiveToolContent({ ...ctx, label })) {
+    return {
+      contentKind: 'tool',
+      kindLabel: isEn ? 'Tool' : 'टूल',
+      icon: 'layers',
+    }
+  }
+  if (act === 'quiz_oneliner' || /वन\s*लाइनर|1\s*लाइनर|one[\s-]*liner/i.test(lbl)) {
+    return {
+      contentKind: 'oneliner',
+      kindLabel: isEn ? 'One-Liner' : 'वन लाइनर',
+      icon: 'sparkles',
+    }
+  }
+  if (act === 'quiz_play' || /\bquiz\b|क्विज|क्विज़/i.test(lbl) || /^\/(?:quiz|practice|ncert)\//i.test(u)) {
+    return {
+      contentKind: 'quiz',
+      kindLabel: isEn ? 'Quiz' : 'क्विज़',
+      icon: 'trophy',
+    }
+  }
+  if (/सारांश|\bsummary\b/i.test(lbl)) {
+    return {
+      contentKind: 'summary',
+      kindLabel: isEn ? 'Summary' : 'सारांश',
+      icon: 'book',
+    }
+  }
+  if (
+    act === 'pdf_read' ||
+    act === 'pdf_download' ||
+    /\.pdf(?:\?|$)/i.test(u) ||
+    /pdf|पीडीएफ|हिंदी में पढ़ें|read in english/i.test(lbl)
+  ) {
+    return {
+      contentKind: 'pdf',
+      kindLabel: 'PDF',
+      icon: 'file',
+    }
+  }
+  if (act === 'doc_popup' || /शब्दावली|कीवर्ड|glossary|keyword|नोट्स|notes/i.test(lbl)) {
+    return {
+      contentKind: 'notes',
+      kindLabel: /शब्दावली|कीवर्ड|glossary|keyword/i.test(lbl)
+        ? isEn
+          ? 'Keywords'
+          : 'शब्दावली'
+        : isEn
+          ? 'Study Note'
+          : 'अध्ययन नोट्स',
+      icon: 'file',
+    }
+  }
+  return {
+    contentKind: 'post',
+    kindLabel: isEn ? 'Study Article' : 'अध्ययन लेख',
+    icon: 'file',
+  }
+}
+
+function inferContainerBtnAction(btn, variant = '') {
+  if (btn?.action) return String(btn.action).trim()
+  if (variant !== 'chapter_action') return ''
+  const id = String(btn?.id || '')
+  const label = String(btn?.label || '').trim().toLowerCase()
+  if (id === 'r1_1' || id === 'r1_2' || label.includes('पढ़ें') || label.includes('read')) return 'pdf_read'
+  if (label.includes('डाउनलोड') || label.includes('download')) return 'pdf_download'
+  if (
+    id === 'r1_3' ||
+    id === 'r2_1' ||
+    id === 'r2_2' ||
+    id === 'r2_3' ||
+    label.includes('सारांश') ||
+    label.includes('कीवर्ड') ||
+    label.includes('शब्दावली') ||
+    label.includes('वन लाइनर')
+  ) {
+    if (label === 'क्विज' || label === 'क्विज़' || label === 'quiz') return 'quiz_play'
+    if (label.includes('बुकमार्क')) return 'quiz_bookmarks'
+    if (label.includes('लीडरबोर्ड') || label.includes('leaderboard')) return 'quiz_leaderboard'
+    return 'doc_popup'
+  }
+  if (id === 'r3_1' || label === 'क्विज़' || label === 'क्विज' || label === 'quiz') return 'quiz_play'
+  if (id === 'r3_2' || label.includes('बुकमार्क')) return 'quiz_bookmarks'
+  if (id === 'r3_3' || label.includes('लीडरबोर्ड') || label.includes('leaderboard')) return 'quiz_leaderboard'
+  return ''
+}
+
+const SECONDARY_TEMPLATE_ACTIONS = new Set([
+  'quiz_count',
+  'quiz_share',
+  'quiz_bookmarks',
+  'quiz_leaderboard',
+  'quiz_solved_pdf',
+])
+
+function scanHtmlForPageContainers(
+  html,
+  targetPath,
+  sectionLabels,
+  pageTs,
+  pageSlug,
+  outList,
+  seenKeys,
+  lang = 'hi',
+  extraCategories = null,
+) {
   if (!html || typeof DOMParser === 'undefined') return
   const raw = String(html)
   if (!raw.includes('data-sw-template-container') && !raw.includes('data-sw-container-card')) return
@@ -139,107 +308,523 @@ function scanHtmlForPageContainers(html, targetPath, sectionLabels, pageTs, page
 
   const locationLabel = formatPostShareBreadcrumbs(sectionLabels)
   const pageTitle = String(sectionLabels?.[0] || '').trim()
+  const resolvedCategories =
+    Array.isArray(extraCategories) && extraCategories.length > 0
+      ? extraCategories
+      : pageSlug
+        ? [pageSlug]
+        : []
+  const usedAnchorIds = new Map()
+  const assignAnchorId = (explicitId, titleText, fallbackPrefix) => {
+    const cleanExplicit = String(explicitId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '')
+    const base = cleanExplicit || `sw-c-${hashTitleToAsciiId(titleText || fallbackPrefix)}`
+    const count = (usedAnchorIds.get(base) || 0) + 1
+    usedAnchorIds.set(base, count)
+    return count === 1 ? base : `${base}-${count}`
+  }
 
-  doc.querySelectorAll('div[data-sw-template-container], div[data-sw-container-card]').forEach((el, idx) => {
-    const isTpl = el.hasAttribute('data-sw-template-container')
+  const pushContainerPost = (item) => {
+    if (!item || !item.title) return
+    const isFromToolsPage = isInteractiveToolContent({ pageSlug, pageTitle })
+    const normalizedItem = isFromToolsPage
+      ? {
+          ...item,
+          contentKind: 'tool',
+          kindLabel: lang === 'en' ? 'Tool' : 'टूल',
+          icon: 'layers',
+        }
+      : item
+    const keyPart = normalizedItem.quizId
+      ? `quiz::${normalizedItem.quizId.toLowerCase()}::${normalizedItem.containerTitleKey || ''}`
+      : normalizedItem.linkedPostSlug
+        ? `post::${normalizedItem.linkedPostSlug}`
+        : `item::${normalizedItem.title.toLowerCase()}::${normalizedItem.contentKind || ''}`
+    const dedupeKey = `${targetPath}::${keyPart}`
+    if (seenKeys.has(dedupeKey)) return
+    seenKeys.add(dedupeKey)
+    const seq = outList.length
+    outList.push({
+      id: `pg_cnt_${slugify(`${pageSlug}_${normalizedItem.title}_${seq}`, `cnt_${seq}`)}`,
+      isPageContainer: true,
+      pageTitle,
+      locationLabel,
+      publishedAt: normalizedItem.ts,
+      updatedAt: normalizedItem.ts,
+      showDate: normalizedItem.ts > 0,
+      categories: resolvedCategories,
+      ...normalizedItem,
+    })
+  }
+
+  doc.querySelectorAll('div[data-sw-template-container]').forEach((el) => {
+    const variant = String(el.getAttribute('data-variant') || 'quiz_action').trim()
     const title = String(el.getAttribute('data-title') || el.getAttribute('data-subtitle') || '')
       .replace(/\s+/g, ' ')
       .trim()
     if (!title || /^(?:शीर्षक|शीर्षक यहाँ लिखें|क्विज़ शीर्षक)$/i.test(title)) return
 
-    let shortDescription = locationLabel
-    if (isTpl) {
-      const variant = String(el.getAttribute('data-variant') || 'quiz_action').trim()
-      const playUrl = String(el.getAttribute('data-play-url') || '').trim()
-      const summaryHtml = decodeUtf8B64(el.getAttribute('data-summary-b64')) || ''
-      const allBtns = []
-      for (const attr of ['data-row1-b64', 'data-row2-b64', 'data-row3-b64']) {
-        try {
-          const parsed = JSON.parse(decodeUtf8B64(el.getAttribute(attr)) || '[]')
-          if (Array.isArray(parsed)) parsed.forEach((b) => allBtns.push(b))
-        } catch {
-          // ignore malformed row payload
-        }
-      }
+    const anchorId = assignAnchorId(el.getAttribute('id'), title, 'tpl')
+    const containerTargetPath = anchorId ? `${targetPath}#${anchorId}` : targetPath
+    const containerCreatedAt = Number(el.getAttribute('data-created-at') || 0)
+    const containerSavedAt = Number(el.getAttribute('data-saved-at') || 0)
+    const containerBaseTs = containerCreatedAt || containerSavedAt || pageTs
+    const summaryAddedAt = Number(el.getAttribute('data-summary-added-at') || 0)
+    const summarySavedAt = Number(el.getAttribute('data-summary-saved-at') || 0)
+    const playLabel = String(
+      el.getAttribute('data-play-label') || (variant === 'chapter_action' ? 'सारांश' : 'Start'),
+    ).trim()
+    const playUrl = String(el.getAttribute('data-play-url') || '').trim()
+    const summaryHtml = decodeUtf8B64(el.getAttribute('data-summary-b64')) || ''
 
-      if (variant === 'chapter_action') {
-        const hasSummary = Boolean((playUrl && playUrl !== '#') || hasMeaningfulHtmlValue(summaryHtml))
-        const hasOneLiner = allBtns.some(
-          (b) =>
-            (b?.action === 'doc_popup' || /वन\s*लाइनर|1\s*लाइनर|one[\s-]*liner/i.test(String(b?.label || ''))) &&
-            isTemplateButtonFilled(b, variant),
-        )
-        const hasQuiz = allBtns.some(
-          (b) =>
-            (b?.action === 'quiz_play' || /^(?:क्विज|क्विज़|quiz)$/i.test(String(b?.label || '').trim())) &&
-            (Boolean(String(b?.quizId || '').trim()) || (b?.url && String(b.url).trim() !== '#')),
-        )
-        if (!hasSummary || !hasOneLiner || !hasQuiz) return
-      } else if (variant === 'quiz_container') {
-        const hasQuiz = allBtns.some((b) => Boolean(String(b?.quizId || '').trim()))
-        if (!hasQuiz) return
-      } else {
-        const hasPlay = Boolean(playUrl && playUrl !== '#')
-        const allButtonsReady = allBtns.length > 0 && allBtns.every((b) => isTemplateButtonFilled(b, variant))
-        if (!hasPlay || !allButtonsReady) return
+    const row1 = []
+    const row2 = []
+    const row3 = []
+    for (const [attr, targetArr] of [
+      ['data-row1-b64', row1],
+      ['data-row2-b64', row2],
+      ['data-row3-b64', row3],
+    ]) {
+      try {
+        const parsed = JSON.parse(decodeUtf8B64(el.getAttribute(attr)) || '[]')
+        if (Array.isArray(parsed)) parsed.forEach((b) => targetArr.push(b))
+      } catch {
+        // ignore malformed row payload
       }
+    }
+    const allBtns = [...row1, ...row2, ...row3]
+    let docPopupIdx = 0
+    let emittedCount = 0
+    const emittedQuizIds = new Set()
+    const containerTitleKey = title.toLowerCase()
 
-      const btnLabels = allBtns.map((b) => String(b?.label || '').trim()).filter(Boolean)
-      if (btnLabels.length > 0) {
-        shortDescription = locationLabel
-          ? `${locationLabel} · ${btnLabels.slice(0, 4).join(', ')}`
-          : btnLabels.slice(0, 4).join(', ')
-      }
-    } else {
-      const sub = String(el.getAttribute('data-subtitle') || '').trim()
-      const itemsRaw =
-        decodeUtf8B64(el.getAttribute('data-items-b64')) ||
-        el.getAttribute('data-items') ||
-        ''
-      const hasBodyContent =
-        Boolean((el.textContent || '').replace(/\s+/g, ' ').trim()) ||
-        Boolean(
-          el.querySelector(
-            'a[href]:not([href="#"]), img, iframe, [data-sw-pdf-card], [data-sw-html-block], [data-sw-keyinfo-box], [data-sw-faq-box], [data-sw-alert-box], [data-sw-quick-links], [data-action-button]',
-          ),
-        ) ||
-        Boolean(itemsRaw && itemsRaw !== '[]')
-      if (!hasBodyContent) return
-      if (sub && sub.toLowerCase() !== title.toLowerCase()) {
-        shortDescription = locationLabel ? `${locationLabel} · ${sub}` : sub
+    // 1. Top action: Chapter Summary (URL or inline popup)
+    if (variant === 'chapter_action') {
+      const hasSummaryUrl = Boolean(playUrl && playUrl !== '#')
+      const hasSummaryHtml = hasMeaningfulHtmlValue(summaryHtml)
+      const summaryLabel = playLabel || 'सारांश'
+      const summaryTs = summaryAddedAt || summarySavedAt || containerBaseTs
+      if (hasSummaryUrl) {
+        const internal = resolveInternalPath(playUrl)
+        const itemTitle = buildContainerItemTitle(title, summaryLabel)
+        pushContainerPost({
+          containerTitleKey,
+          contentKind: 'summary',
+          kindLabel: lang === 'en' ? 'Summary' : 'सारांश',
+          title: itemTitle,
+          shortDescription: locationLabel ? `${locationLabel} · ${summaryLabel}` : summaryLabel,
+          targetPath: internal || playUrl,
+          linkedPostSlug: extractPostSlugFromHref(playUrl),
+          isExternalUrl: !internal && /^https?:\/\//i.test(playUrl),
+          ts: summaryTs,
+          icon: 'book',
+        })
+        emittedCount += 1
+      } else if (hasSummaryHtml) {
+        const myDocIdx = docPopupIdx
+        docPopupIdx += 1
+        const itemTitle = buildContainerItemTitle(title, summaryLabel)
+        const snippet = extractPlainSnippet(summaryHtml)
+        const searchText = extractPlainSnippet(summaryHtml, 1500)
+        pushContainerPost({
+          containerTitleKey,
+          contentKind: 'summary',
+          kindLabel: lang === 'en' ? 'Summary' : 'सारांश',
+          title: itemTitle,
+          shortDescription: snippet || (locationLabel ? `${locationLabel} · ${summaryLabel}` : summaryLabel),
+          searchText,
+          targetPath: buildSwDocPath(targetPath, anchorId, myDocIdx),
+          popupHtml: summaryHtml,
+          popupTitle: itemTitle,
+          ts: summaryTs,
+          icon: 'book',
+        })
+        emittedCount += 1
       }
     }
 
-    const dedupeKey = `${targetPath}::${title.toLowerCase()}`
-    if (seenKeys.has(dedupeKey)) return
-    seenKeys.add(dedupeKey)
+    // 2. Row buttons (One-Liner, Quiz, PDF, Summary, Custom Links)
+    for (const btn of allBtns) {
+      if (!btn || typeof btn !== 'object') continue
+      const action = inferContainerBtnAction(btn, variant)
+      const btnUrl = String(btn.url || '').trim()
+      const isDocPopupRendered = action === 'doc_popup' && !(btnUrl && btnUrl !== '#')
+      const myDocIdx = isDocPopupRendered ? docPopupIdx++ : -1
 
-    const rawSavedAt = Number(el.getAttribute('data-saved-at') || 0)
-    const ts = rawSavedAt > 0 ? rawSavedAt : pageTs
+      if (!isTemplateButtonFilled(btn, variant)) continue
+      if (SECONDARY_TEMPLATE_ACTIONS.has(action)) continue
+      if (variant === 'quiz_container' && action === 'quiz_oneliner') continue
 
-    const explicitId = String(el.getAttribute('id') || '').trim().replace(/[^a-zA-Z0-9_-]/g, '')
-    const fallbackTitle = isTpl
-      ? title
-      : title || String(el.getAttribute('data-subtitle') || '').trim()
-    const anchorId = explicitId || `sw-c-${hashTitleToAsciiId(fallbackTitle || (isTpl ? 'tpl' : 'box'))}`
+      const btnLabel = String(btn.label || '').trim()
+      const btnQuizId = String(btn.quizId || '').trim()
+      const hasExplicitAddedAt = Boolean(Number(btn.addedAt || 0) > 0)
+      const btnTs = Number(btn.addedAt || 0) || Number(btn.savedAt || 0) || containerBaseTs
+
+      if (action === 'quiz_play' || action === 'quiz_oneliner') {
+        if (btnQuizId) {
+          const qKey = btnQuizId.toLowerCase()
+          if (emittedQuizIds.has(qKey)) continue
+          emittedQuizIds.add(qKey)
+        }
+        const isOneLinerAction = action === 'quiz_oneliner'
+        const fallbackLbl = isOneLinerAction
+          ? lang === 'en'
+            ? 'One-Liner'
+            : 'वन लाइनर'
+          : lang === 'en'
+            ? 'Quiz'
+            : 'क्विज़'
+        const itemTitle =
+          variant === 'quiz_container' && !isOneLinerAction
+            ? buildContainerItemTitle(title, lang === 'en' ? 'Quiz' : 'क्विज़')
+            : buildContainerItemTitle(title, btnLabel || fallbackLbl)
+        const internal = resolveInternalPath(btnUrl)
+        const quizPath = btnQuizId
+          ? `/quiz/${encodeURIComponent(btnQuizId)}`
+          : internal || btnUrl || containerTargetPath
+        pushContainerPost({
+          containerTitleKey,
+          contentKind: isOneLinerAction ? 'oneliner' : 'quiz',
+          kindLabel: isOneLinerAction
+            ? lang === 'en'
+              ? 'One-Liner'
+              : 'वन लाइनर'
+            : lang === 'en'
+              ? 'Quiz'
+              : 'क्विज़',
+          title: itemTitle,
+          shortDescription: locationLabel
+            ? `${locationLabel} · ${btn.quizTitle || btnLabel || 'क्विज़ अभ्यास'}`
+            : btn.quizTitle || btnLabel || 'क्विज़ अभ्यास',
+          targetPath: quizPath,
+          quizId: btnQuizId,
+          quizTitle: String(btn.quizTitle || title || '').trim(),
+          openOneLiner: isOneLinerAction,
+          hasExplicitAddedAt,
+          ts: btnTs,
+          icon: isOneLinerAction ? 'sparkles' : 'trophy',
+        })
+        emittedCount += 1
+        continue
+      }
+
+      if (action === 'doc_popup') {
+        const meta = classifyContainerItemKind(action, btnLabel, btnUrl, lang, {
+          pageSlug,
+          pageTitle,
+          containerTitle: title,
+          rawHtml: btn.rawHtml,
+        })
+        const itemTitle = buildContainerItemTitle(title, btnLabel || meta.kindLabel)
+        if (btnUrl && btnUrl !== '#') {
+          const internal = resolveInternalPath(btnUrl)
+          pushContainerPost({
+            containerTitleKey,
+            contentKind: meta.contentKind,
+            kindLabel: meta.kindLabel,
+            title: itemTitle,
+            shortDescription: locationLabel ? `${locationLabel} · ${btnLabel || meta.kindLabel}` : btnLabel || meta.kindLabel,
+            targetPath: internal || btnUrl,
+            linkedPostSlug: extractPostSlugFromHref(btnUrl),
+            isExternalUrl: !internal && /^https?:\/\//i.test(btnUrl),
+            ts: btnTs,
+            icon: meta.icon,
+          })
+          emittedCount += 1
+        } else if (hasMeaningfulHtmlValue(btn.rawHtml)) {
+          const snippet = meta.contentKind === 'tool' ? '' : extractPlainSnippet(btn.rawHtml)
+          const searchText = extractPlainSnippet(btn.rawHtml, 1500)
+          pushContainerPost({
+            containerTitleKey,
+            contentKind: meta.contentKind,
+            kindLabel: meta.kindLabel,
+            title: itemTitle,
+            shortDescription: snippet || (locationLabel ? `${locationLabel} · ${btnLabel || meta.kindLabel}` : btnLabel || meta.kindLabel),
+            searchText,
+            targetPath: buildSwDocPath(targetPath, anchorId, Math.max(0, myDocIdx)),
+            popupHtml: btn.rawHtml,
+            popupTitle: itemTitle,
+            ts: btnTs,
+            icon: meta.icon,
+          })
+          emittedCount += 1
+        }
+        continue
+      }
+
+      if (action === 'pdf_read' || action === 'pdf_download') {
+        if (!btnUrl || btnUrl === '#') continue
+        const itemTitle = buildContainerItemTitle(title, btnLabel || 'PDF')
+        pushContainerPost({
+          containerTitleKey,
+          contentKind: 'pdf',
+          kindLabel: 'PDF',
+          title: itemTitle,
+          shortDescription: locationLabel ? `${locationLabel} · ${btnLabel || 'PDF नोट्स'}` : btnLabel || 'PDF नोट्स',
+          targetPath: containerTargetPath,
+          pdfUrl: btnUrl,
+          fileName: String(btn.fileName || '').trim(),
+          ts: btnTs,
+          icon: 'file',
+        })
+        emittedCount += 1
+        continue
+      }
+
+      if (btnUrl && btnUrl !== '#' && !/^बटन\s*\d*$/i.test(btnLabel)) {
+        const internal = resolveInternalPath(btnUrl)
+        const quizMatch = internal ? internal.match(/^\/(?:quiz|practice|ncert)\/([^/?#]+)/i) : null
+        const meta = classifyContainerItemKind('', btnLabel, btnUrl, lang, {
+          pageSlug,
+          pageTitle,
+          containerTitle: title,
+        })
+        const itemTitle = buildContainerItemTitle(title, btnLabel || meta.kindLabel)
+        pushContainerPost({
+          containerTitleKey,
+          contentKind: quizMatch ? 'quiz' : meta.contentKind,
+          kindLabel: quizMatch ? (lang === 'en' ? 'Quiz' : 'क्विज़') : meta.kindLabel,
+          title: itemTitle,
+          shortDescription: locationLabel ? `${locationLabel} · ${btnLabel || meta.kindLabel}` : btnLabel || meta.kindLabel,
+          targetPath: internal || btnUrl,
+          linkedPostSlug: extractPostSlugFromHref(btnUrl),
+          quizId: quizMatch ? decodeURIComponent(quizMatch[1]) : '',
+          isExternalUrl: !internal && /^https?:\/\//i.test(btnUrl),
+          ts: btnTs,
+          icon: quizMatch ? 'trophy' : meta.icon,
+        })
+        emittedCount += 1
+      }
+    }
+
+    // 3. Top Play URL for generic quiz_action if not untouched default '/quiz'
+    if (
+      variant !== 'chapter_action' &&
+      variant !== 'quiz_container' &&
+      playUrl &&
+      playUrl !== '#' &&
+      (playUrl !== '/quiz' || emittedCount > 0)
+    ) {
+      const internal = resolveInternalPath(playUrl)
+      const quizMatch = internal ? internal.match(/^\/(?:quiz|practice|ncert)\/([^/?#]+)/i) : null
+      const qId = quizMatch ? decodeURIComponent(quizMatch[1]) : ''
+      if (!qId || !emittedQuizIds.has(qId.toLowerCase())) {
+        const meta = classifyContainerItemKind('', playLabel, playUrl, lang, {
+          pageSlug,
+          pageTitle,
+          containerTitle: title,
+        })
+        const itemTitle = buildContainerItemTitle(title, playLabel === 'Start' ? '' : playLabel)
+        pushContainerPost({
+          containerTitleKey,
+          contentKind: quizMatch ? 'quiz' : meta.contentKind,
+          kindLabel: quizMatch ? (lang === 'en' ? 'Quiz' : 'क्विज़') : meta.kindLabel,
+          title: itemTitle,
+          shortDescription: locationLabel ? `${locationLabel} · ${playLabel}` : playLabel,
+          targetPath: internal || playUrl,
+          linkedPostSlug: extractPostSlugFromHref(playUrl),
+          quizId: qId,
+          isExternalUrl: !internal && /^https?:\/\//i.test(playUrl),
+          ts: summaryAddedAt || summarySavedAt || containerBaseTs,
+          icon: quizMatch ? 'trophy' : meta.icon,
+        })
+      }
+    }
+  })
+
+  doc.querySelectorAll('div[data-sw-container-card]').forEach((el) => {
+    const title = String(el.getAttribute('data-title') || el.getAttribute('data-subtitle') || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    const sub = String(el.getAttribute('data-subtitle') || '').replace(/\s+/g, ' ').trim()
+    const anchorId = assignAnchorId(el.getAttribute('id'), title || sub, 'box')
     const containerTargetPath = anchorId ? `${targetPath}#${anchorId}` : targetPath
+    const containerCreatedAt = Number(el.getAttribute('data-created-at') || 0)
+    const containerSavedAt = Number(el.getAttribute('data-saved-at') || 0)
+    const cardTs = containerCreatedAt || containerSavedAt || pageTs
+    const itemsRaw =
+      decodeUtf8B64(el.getAttribute('data-items-b64')) ||
+      el.getAttribute('data-items') ||
+      ''
 
-    outList.push({
-      id: `pg_cnt_${slugify(`${pageSlug}_${title}_${idx}`, `cnt_${idx}`)}`,
-      isPageContainer: true,
-      title,
-      kindLabel: pageTitle || 'Study',
-      pageTitle,
-      locationLabel,
-      shortDescription,
-      targetPath: containerTargetPath,
-      publishedAt: ts,
-      updatedAt: ts,
-      ts,
-      showDate: ts > 0,
-      categories: pageSlug ? [pageSlug] : [],
-      icon: 'layers',
+    let emittedSubCount = 0
+
+    // Scan SwHtmlBlock items inside this container card
+    el.querySelectorAll('div[data-sw-html-block]').forEach((hb) => {
+      if (hb.closest('div[data-sw-template-container]')) return
+      const hbHtml = decodeUtf8B64(hb.getAttribute('data-raw-html-b64')) || hb.getAttribute('data-raw-html') || ''
+      if (!hasMeaningfulHtmlValue(hbHtml)) return
+      const hbTitle = String(hb.getAttribute('data-title') || '').replace(/\s+/g, ' ').trim()
+      const meta = classifyContainerItemKind('doc_popup', hbTitle, '', lang, {
+        pageSlug,
+        pageTitle,
+        containerTitle: title,
+        rawHtml: hbHtml,
+      })
+      const fullTitle = buildContainerItemTitle(title, hbTitle || meta.kindLabel)
+      const hbTs = Number(hb.getAttribute('data-added-at') || 0) || Number(hb.getAttribute('data-saved-at') || 0) || cardTs
+      const snippet = meta.contentKind === 'tool' ? '' : extractPlainSnippet(hbHtml)
+      pushContainerPost({
+        containerTitleKey: (title || hbTitle).toLowerCase(),
+        contentKind: meta.contentKind,
+        kindLabel: meta.kindLabel,
+        title: fullTitle,
+        shortDescription: snippet || (locationLabel ? `${locationLabel} · ${hbTitle || meta.kindLabel}` : hbTitle || meta.kindLabel),
+        searchText: extractPlainSnippet(hbHtml, 1500),
+        targetPath: containerTargetPath,
+        popupHtml: hbHtml,
+        popupTitle: fullTitle,
+        ts: hbTs,
+        icon: meta.icon,
+      })
+      emittedSubCount += 1
     })
+
+    // Scan SwPdfCard items inside this container card
+    el.querySelectorAll('div[data-sw-pdf-card]').forEach((pc) => {
+      if (pc.closest('div[data-sw-template-container]')) return
+      const pdfUrl = String(pc.getAttribute('data-url') || '').trim()
+      if (!pdfUrl || pdfUrl === '#') return
+      const pcTitle = String(pc.getAttribute('data-title') || 'PDF दस्तावेज़').replace(/\s+/g, ' ').trim()
+      const pcNote = String(pc.getAttribute('data-note') || '').trim()
+      const pcTs = Number(pc.getAttribute('data-added-at') || 0) || Number(pc.getAttribute('data-saved-at') || 0) || cardTs
+      pushContainerPost({
+        containerTitleKey: (title || pcTitle).toLowerCase(),
+        contentKind: 'pdf',
+        kindLabel: 'PDF',
+        title: buildContainerItemTitle(title, pcTitle),
+        shortDescription: pcNote || (locationLabel ? `${locationLabel} · ${pcTitle}` : pcTitle),
+        targetPath: containerTargetPath,
+        pdfUrl,
+        fileName: String(pc.getAttribute('data-filename') || '').trim(),
+        ts: pcTs,
+        icon: 'file',
+      })
+      emittedSubCount += 1
+    })
+
+    // Scan ActionButton / Links inside this container card (outside template containers)
+    el.querySelectorAll('a[href]').forEach((a) => {
+      if (a.closest('div[data-sw-template-container]')) return
+      const rawHref = String(a.getAttribute('href') || '').trim()
+      if (!rawHref || rawHref === '#') return
+      const lbl = String(a.getAttribute('data-label') || a.textContent || '').replace(/\s+/g, ' ').trim()
+      if (!lbl || /^बटन\s*\d*$/i.test(lbl)) return
+      const internal = resolveInternalPath(rawHref)
+      const quizMatch = internal ? internal.match(/^\/(?:quiz|practice|ncert)\/([^/?#]+)/i) : null
+      const meta = classifyContainerItemKind('', lbl, rawHref, lang, {
+        pageSlug,
+        pageTitle,
+        containerTitle: title,
+      })
+      const aTs = Number(a.getAttribute('data-added-at') || 0) || Number(a.getAttribute('data-saved-at') || 0) || cardTs
+      pushContainerPost({
+        containerTitleKey: (title || lbl).toLowerCase(),
+        contentKind: quizMatch ? 'quiz' : meta.contentKind,
+        kindLabel: quizMatch ? (lang === 'en' ? 'Quiz' : 'क्विज़') : meta.kindLabel,
+        title: buildContainerItemTitle(title, lbl),
+        shortDescription: locationLabel ? `${locationLabel} · ${lbl}` : lbl,
+        targetPath: internal || rawHref,
+        linkedPostSlug: extractPostSlugFromHref(rawHref),
+        quizId: quizMatch ? decodeURIComponent(quizMatch[1]) : '',
+        isExternalUrl: !internal && /^https?:\/\//i.test(rawHref),
+        ts: aTs,
+        icon: quizMatch ? 'trophy' : meta.icon,
+      })
+      emittedSubCount += 1
+    })
+
+    // Scan legacy data-items JSON payload if present
+    if (itemsRaw && itemsRaw !== '[]') {
+      try {
+        const items = JSON.parse(itemsRaw)
+        if (Array.isArray(items)) {
+          for (const it of items) {
+            if (!it || !it.kind) continue
+            const itTs = Number(it.addedAt || 0) || Number(it.savedAt || 0) || cardTs
+            if (it.kind === 'html' && hasMeaningfulHtmlValue(it.rawHtml)) {
+              const itTitle = String(it.title || 'HTML').trim()
+              const meta = classifyContainerItemKind('doc_popup', itTitle, '', lang, {
+                pageSlug,
+                pageTitle,
+                containerTitle: title,
+                rawHtml: it.rawHtml,
+              })
+              const fullTitle = buildContainerItemTitle(title, itTitle)
+              const snippet = meta.contentKind === 'tool' ? '' : extractPlainSnippet(it.rawHtml)
+              pushContainerPost({
+                containerTitleKey: (title || itTitle).toLowerCase(),
+                contentKind: meta.contentKind,
+                kindLabel: meta.kindLabel,
+                title: fullTitle,
+                shortDescription: snippet || (locationLabel ? `${locationLabel} · ${itTitle}` : itTitle),
+                searchText: extractPlainSnippet(it.rawHtml, 1500),
+                targetPath: containerTargetPath,
+                popupHtml: it.rawHtml,
+                popupTitle: fullTitle,
+                ts: itTs,
+                icon: meta.icon,
+              })
+              emittedSubCount += 1
+            } else if ((it.kind === 'quiz' || it.kind === 'button') && it.url && it.url !== '#') {
+              const itLabel = String(it.label || (it.kind === 'quiz' ? 'क्विज' : '')).trim()
+              if (!itLabel) continue
+              const internal = resolveInternalPath(it.url)
+              const quizMatch = internal ? internal.match(/^\/(?:quiz|practice|ncert)\/([^/?#]+)/i) : null
+              const meta = classifyContainerItemKind(it.kind === 'quiz' ? 'quiz_play' : '', itLabel, it.url, lang, {
+                pageSlug,
+                pageTitle,
+                containerTitle: title,
+              })
+              pushContainerPost({
+                containerTitleKey: (title || itLabel).toLowerCase(),
+                contentKind: it.kind === 'quiz' || quizMatch ? 'quiz' : meta.contentKind,
+                kindLabel: it.kind === 'quiz' || quizMatch ? (lang === 'en' ? 'Quiz' : 'क्विज़') : meta.kindLabel,
+                title: buildContainerItemTitle(title, itLabel),
+                shortDescription: locationLabel ? `${locationLabel} · ${itLabel}` : itLabel,
+                targetPath: internal || it.url,
+                linkedPostSlug: extractPostSlugFromHref(it.url),
+                quizId: quizMatch ? decodeURIComponent(quizMatch[1]) : '',
+                isExternalUrl: !internal && /^https?:\/\//i.test(it.url),
+                ts: itTs,
+                icon: it.kind === 'quiz' || quizMatch ? 'trophy' : meta.icon,
+              })
+              emittedSubCount += 1
+            }
+          }
+        }
+      } catch {
+        // ignore malformed items
+      }
+    }
+
+    // Fallback: if container card has plain body content (dates/notes) and no nested template containers/sub-items
+    const hasNestedTemplate = Boolean(el.querySelector('div[data-sw-template-container]'))
+    if (emittedSubCount === 0 && !hasNestedTemplate && title && !/^(?:शीर्षक|शीर्षक यहाँ लिखें)$/i.test(title)) {
+      const hasBodyContent =
+        Boolean((el.textContent || '').replace(/\s+/g, ' ').trim()) ||
+        Boolean(el.querySelector('img, iframe, [data-sw-keyinfo-box], [data-sw-faq-box], [data-sw-alert-box], [data-sw-quick-links]')) ||
+        Boolean(itemsRaw && itemsRaw !== '[]')
+      if (hasBodyContent) {
+        const snippet = extractPlainSnippet(el.innerHTML)
+        const desc =
+          snippet ||
+          (sub && sub.toLowerCase() !== title.toLowerCase()
+            ? locationLabel
+              ? `${locationLabel} · ${sub}`
+              : sub
+            : locationLabel)
+        pushContainerPost({
+          containerTitleKey: title.toLowerCase(),
+          contentKind: 'post',
+          kindLabel: pageTitle || (lang === 'en' ? 'Study' : 'अध्ययन'),
+          title,
+          shortDescription: desc,
+          targetPath: containerTargetPath,
+          ts: cardTs,
+          icon: 'layers',
+        })
+      }
+    }
   })
 }
 
@@ -311,25 +896,45 @@ function scanHtmlForPostShareEntries(html, sectionParts, outMap, outContainerMap
   })
 }
 
-function buildPagesFingerprint(publishedPages, lang) {
-  if (!Array.isArray(publishedPages) || publishedPages.length === 0) return `${lang}|empty`
-  const segs = publishedPages
-    .filter((p) => p && p.status === 'published')
-    .map((p) => {
-      const menuLen = Array.isArray(p.pageMenus) ? p.pageMenus.length : 0
-      return `${p.id || p.slug}:${p.updatedAtMs || ''}:${p.pageMenusExternal || ''}:${menuLen}`
-    })
-  return `${lang}|${segs.join(',')}`
+function buildPagesFingerprint(publishedPages, lang, publishedPosts = []) {
+  const safePages = Array.isArray(publishedPages) ? publishedPages.filter((p) => p && p.status === 'published') : []
+  const safePosts = Array.isArray(publishedPosts) ? publishedPosts.filter((p) => p && !p.hideFromDashboard) : []
+  if (safePages.length === 0 && safePosts.length === 0) return `${lang}|empty`
+  const pageSegs = safePages.map((p) => {
+    const menuLen = Array.isArray(p.pageMenus) ? p.pageMenus.length : 0
+    const upd = toMillis(p.updatedAt) || Number(p.updatedAtMs || 0) || 0
+    const contentLen = typeof p.content === 'string' ? p.content.length : 0
+    return `${p.id || p.slug}:${upd}:${contentLen}:${p.pageMenusExternal || ''}:${menuLen}`
+  })
+  const postSegs = safePosts
+    .filter(
+      (p) =>
+        typeof p.content === 'string' &&
+        (p.content.includes('data-sw-template-container') || p.content.includes('data-sw-container-card')),
+    )
+    .map((p) => `${p.id || p.slug}:${toMillis(p.updatedAt) || 0}:${p.content.length}`)
+  return `${lang}|${pageSegs.join(',')}||${postSegs.join(',')}`
 }
 
-export async function warmPostShareContextIndex(publishedPages = [], lang = 'hi') {
+export async function warmPostShareContextIndex(publishedPages = [], lang = 'hi', publishedPosts = []) {
   const safePages = Array.isArray(publishedPages)
     ? publishedPages.filter((p) => p && p.status === 'published')
     : []
-  if (safePages.length === 0) return cachedShareMap
+  const safeContainerPosts = Array.isArray(publishedPosts)
+    ? publishedPosts.filter(
+        (p) =>
+          p &&
+          !p.hideFromDashboard &&
+          p.visibility !== 'hidden' &&
+          p.visibility !== 'unlisted' &&
+          typeof p.content === 'string' &&
+          (p.content.includes('data-sw-template-container') || p.content.includes('data-sw-container-card')),
+      )
+    : []
+  if (safePages.length === 0 && safeContainerPosts.length === 0) return cachedShareMap
 
-  const key = buildPagesFingerprint(safePages, lang)
-  if (key === cachedIndexKey && cachedShareMap.size > 0) {
+  const key = buildPagesFingerprint(safePages, lang, safeContainerPosts)
+  if (key === cachedIndexKey && (cachedShareMap.size > 0 || cachedContainerEntries.length > 0)) {
     return cachedShareMap
   }
   if (inflightIndexPromise && inflightIndexPromise.key === key) {
@@ -346,12 +951,11 @@ export async function warmPostShareContextIndex(publishedPages = [], lang = 'hi'
         const pageLabel = String(page.title || '').trim()
         const pageBasePath = getPageSectionBasePath(page)
         const pageSlug = String(page.slug || '').trim().toLowerCase()
-        const pageTs = Math.max(
-          toMillis(page?.publishedAt),
-          toMillis(page?.updatedAt),
-          toMillis(page?.createdAt),
-          Number(page?.updatedAtMs || 0),
-        )
+        const pageTs =
+          toMillis(page?.publishedAt) ||
+          toMillis(page?.createdAt) ||
+          Number(page?.createdAtMs || 0) ||
+          0
         if (page.content) {
           scanHtmlForPostShareEntries(page.content, [pageLabel], nextMap, nextContainerMap)
           if (page.showMainContent !== false) {
@@ -363,6 +967,7 @@ export async function warmPostShareContextIndex(publishedPages = [], lang = 'hi'
               pageSlug,
               nextContainerList,
               seenContainerKeys,
+              lang,
             )
           }
         }
@@ -390,6 +995,7 @@ export async function warmPostShareContextIndex(publishedPages = [], lang = 'hi'
               pageSlug,
               nextContainerList,
               seenContainerKeys,
+              lang,
             )
           }
           const sortedSubs = [...(Array.isArray(menu.submenus) ? menu.submenus : [])].sort(
@@ -412,12 +1018,42 @@ export async function warmPostShareContextIndex(publishedPages = [], lang = 'hi'
                 pageSlug,
                 nextContainerList,
                 seenContainerKeys,
+                lang,
               )
             }
           }
         }
       }),
     )
+
+    for (const post of safeContainerPosts) {
+      const postSlug = String(post.slug || post.id || '').trim()
+      if (!postSlug) continue
+      const postPath = `/post/${encodeURIComponent(postSlug)}`
+      const postTitle = String(post.title || '').trim()
+      const postTs =
+        toMillis(post?.publishedAt) ||
+        toMillis(post?.createdAt) ||
+        0
+      const postCats = [
+        ...(Array.isArray(post.categories) ? post.categories : []),
+        post.category,
+      ]
+        .map((c) => String(c || '').trim().toLowerCase())
+        .filter(Boolean)
+      scanHtmlForPageContainers(
+        post.content,
+        postPath,
+        [postTitle],
+        postTs,
+        postSlug.toLowerCase(),
+        nextContainerList,
+        seenContainerKeys,
+        lang,
+        postCats,
+      )
+    }
+
     nextContainerList.sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0))
     cachedIndexKey = key
     cachedShareMap = nextMap
@@ -434,8 +1070,8 @@ export async function warmPostShareContextIndex(publishedPages = [], lang = 'hi'
   return run
 }
 
-export async function getPublishedPageContainerEntries(publishedPages = [], lang = 'hi') {
-  await warmPostShareContextIndex(publishedPages, lang)
+export async function getPublishedPageContainerEntries(publishedPages = [], lang = 'hi', publishedPosts = []) {
+  await warmPostShareContextIndex(publishedPages, lang, publishedPosts)
   return cachedContainerEntries
 }
 

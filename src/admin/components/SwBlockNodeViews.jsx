@@ -104,8 +104,15 @@ export function SwActionButtonView({ node, updateAttributes, deleteNode }) {
     blinkDot = false,
     liveBadge = false,
     effectsJson = '{}',
+    addedAt = '',
   } = node.attrs || {}
   const [editing, setEditing] = useState(false)
+  const editStartFilledRef = useRef(Boolean(url && url !== '#'))
+  useEffect(() => {
+    if (editing) {
+      editStartFilledRef.current = Boolean(url && url !== '#')
+    }
+  }, [editing]) // eslint-disable-line react-hooks/exhaustive-deps
   const ef = parseEffects({ effectsJson, shimmer, blinkDot, liveBadge })
   const efCls = getEffectContainerClasses(ef)
   const { styleObj: borderStyleObj } = getButtonBorderProps(borderWidth, borderDark)
@@ -330,7 +337,15 @@ export function SwActionButtonView({ node, updateAttributes, deleteNode }) {
       />
       <button
         type="button"
-        onClick={() => setEditing(false)}
+        onClick={() => {
+          const isNowFilled = Boolean(url && url !== '#')
+          if (!editStartFilledRef.current && !addedAt && isNowFilled) {
+            updateAttributes({ addedAt: String(Date.now()) })
+          } else if (!isNowFilled && addedAt) {
+            updateAttributes({ addedAt: '' })
+          }
+          setEditing(false)
+        }}
         title="सेव करें"
         style={{
           padding: '4px 10px',
@@ -600,13 +615,41 @@ export function SwEffectCheckboxes({ effects, shimmer = false, blinkDot = false,
 }
 
 export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
-  const { title = '', theme = 'royal', size = 'md', gradientDepth = '0', borderWidth = '', borderDark = '', rawHtml = '', shimmer = false, blinkDot = false, liveBadge = false, effectsJson = '{}' } = node.attrs || {}
+  const { title = '', theme = 'royal', size = 'md', gradientDepth = '0', borderWidth = '', borderDark = '', rawHtml = '', shimmer = false, blinkDot = false, liveBadge = false, effectsJson = '{}', addedAt = '' } = node.attrs || {}
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState(() => !title && !rawHtml)
+  const editStartFilledRef = useRef(
+    Boolean(
+      (rawHtml && String(rawHtml).replace(/<[^>]+>/g, '').trim()) ||
+        /<(?:img|iframe|video|audio|table|script|input|canvas|form)\b/i.test(String(rawHtml || '')),
+    ),
+  )
+  useEffect(() => {
+    if (editing) {
+      editStartFilledRef.current = Boolean(
+        (rawHtml && String(rawHtml).replace(/<[^>]+>/g, '').trim()) ||
+          /<(?:img|iframe|video|audio|table|script|input|canvas|form)\b/i.test(String(rawHtml || '')),
+      )
+    }
+  }, [editing]) // eslint-disable-line react-hooks/exhaustive-deps
   const meta = getThemeMeta(theme)
   const ef = parseEffects({ effectsJson, shimmer, blinkDot, liveBadge })
   const efCls = getEffectContainerClasses(ef)
   const { styleObj: borderStyleObj } = getButtonBorderProps(borderWidth, borderDark)
+
+  function resolveAddedAtPatch(htmlVal) {
+    const isNowFilled = Boolean(
+      (htmlVal && String(htmlVal).replace(/<[^>]+>/g, '').trim()) ||
+        /<(?:img|iframe|video|audio|table|script|input|canvas|form)\b/i.test(String(htmlVal || '')),
+    )
+    if (!editStartFilledRef.current && !addedAt && isNowFilled) {
+      return { addedAt: String(Date.now()) }
+    }
+    if (!isNowFilled && addedAt) {
+      return { addedAt: '' }
+    }
+    return {}
+  }
 
   function handleSaveRow() {
     updateAttributes({
@@ -617,6 +660,7 @@ export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
       borderWidth: borderWidth || '',
       borderDark: borderDark || '',
       rawHtml: rawHtml || '',
+      ...resolveAddedAtPatch(rawHtml),
       ...serializeEffects(ef),
     })
     setEditing(false)
@@ -633,13 +677,14 @@ export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
         borderWidth: borderWidth || '',
         borderDark: borderDark || '',
         rawHtml: rawHtml || '',
+        ...resolveAddedAtPatch(rawHtml),
         ...serializeEffects(ef),
       })
       setEditing(false)
     }
     window.addEventListener('sw-editor-flush-blocks', onFlush)
     return () => window.removeEventListener('sw-editor-flush-blocks', onFlush)
-  }, [editing, title, theme, size, gradientDepth, borderWidth, borderDark, rawHtml, ef, updateAttributes])
+  }, [editing, title, theme, size, gradientDepth, borderWidth, borderDark, rawHtml, ef, addedAt, updateAttributes]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!editing) {
     return (
@@ -876,7 +921,7 @@ export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
         initialHtml={rawHtml}
         onClose={() => setModalOpen(false)}
         onSave={(val) => {
-          updateAttributes({ rawHtml: val })
+          updateAttributes({ rawHtml: val, ...resolveAddedAtPatch(val) })
           setModalOpen(false)
         }}
       />
@@ -885,8 +930,7 @@ export function SwHtmlBlockView({ node, updateAttributes, deleteNode }) {
 }
 
 export function SwContainerCardView({ node, updateAttributes, deleteNode }) {
-  const patchAttributes = (patch) =>
-    updateAttributes({ ...patch, savedAt: String(Date.now()) })
+  const patchAttributes = (patch) => updateAttributes(patch)
   const { title = '', subtitle = '', theme = 'royal', cols = '1', effectsJson = '{}' } = node.attrs || {}
   const meta = getThemeMeta(theme)
   const [localTitle, setLocalTitle] = useState(title)

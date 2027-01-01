@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { NodeViewWrapper } from '@tiptap/react'
 import { BookOpen, Bookmark, Check, Download, FileText, HelpCircle, Move, Pencil, Plus, Settings, Share2, Trash2, Trophy, X } from 'lucide-react'
 import MediaLibrary from '../MediaLibrary.jsx'
+import { adminConfirm } from '../adminDialog.jsx'
 import { listPosts } from '../../services/cmsService.js'
 import { listQuizzes } from '../../services/eduService.js'
 import { SW_BLOCK_THEMES, SwEffectCheckboxes, SwEffectInner } from './SwBlockNodeViews.jsx'
@@ -272,9 +273,26 @@ export function SwQuickLinksView({ node, updateAttributes, deleteNode }) {
 }
 
 /* 2. PDF / Document Viewer Card */
-export function SwPdfCardView({ node, updateAttributes, deleteNode }) {
-  const { title = '', url = '', sizeLabel = '', note = '', theme = 'royal' } = node.attrs || {}
+export function SwPdfCardView({ node, updateAttributes: rawUpdateAttributes, deleteNode }) {
+  const { title = '', url = '', sizeLabel = '', note = '', theme = 'royal', addedAt = '' } = node.attrs || {}
   const [editing, setEditing] = useState(() => !title && !url)
+  const wasFilledAtEditStartRef = useRef(Boolean(url && url !== '#'))
+  useEffect(() => {
+    if (editing) {
+      wasFilledAtEditStartRef.current = Boolean(url && url !== '#')
+    }
+  }, [editing]) // eslint-disable-line react-hooks/exhaustive-deps
+  const updateAttributes = (patch) => {
+    const nextUrl = patch.url !== undefined ? patch.url : url
+    const isNowFilled = Boolean(nextUrl && nextUrl !== '#')
+    const next = { ...patch }
+    if (!wasFilledAtEditStartRef.current && !addedAt && isNowFilled) {
+      next.addedAt = String(Date.now())
+    } else if (!isNowFilled && addedAt) {
+      next.addedAt = ''
+    }
+    rawUpdateAttributes(next)
+  }
   const [mediaOpen, setMediaOpen] = useState(false)
   const meta = getThemeMeta(theme)
 
@@ -1221,8 +1239,6 @@ const DEFAULT_TPL_ROW2 = [
 
 /* 7. Template Container (Quiz / Chapter Action Card) */
 export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttributes, deleteNode, editor }) {
-  const updateAttributes = (patch) =>
-    rawUpdateAttributes({ ...patch, savedAt: String(Date.now()) })
   const {
     variant = 'quiz_action',
     title = 'शीर्षक',
@@ -1232,6 +1248,7 @@ export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttri
     playEffectsJson = '{}',
     effectsJson = '{}',
     summaryHtml = '',
+    summaryAddedAt = '',
     row1Json = JSON.stringify(DEFAULT_TPL_ROW1),
     row2Json = JSON.stringify(DEFAULT_TPL_ROW2),
     row3Json = '[]',
@@ -1241,6 +1258,25 @@ export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttri
   const [titleDraft, setTitleDraft] = useState(title)
   const [expandedBtnFx, setExpandedBtnFx] = useState('')
   const [activeBtnModal, setActiveBtnModal] = useState(null) // { rowKey, idx }
+  const modalInitialStateRef = useRef({ key: '', filled: false, addedAt: '', snapshot: null })
+  const updateAttributes = (patch) => {
+    const next = { ...patch }
+    if (patch.summaryHtml !== undefined || patch.playUrl !== undefined) {
+      const nextUrl = patch.playUrl !== undefined ? patch.playUrl : playUrl
+      const nextHtml = patch.summaryHtml !== undefined ? patch.summaryHtml : summaryHtml
+      const hasHtmlNow = Boolean(
+        (nextHtml && String(nextHtml).replace(/<[^>]+>/g, '').trim()) ||
+          /<(?:img|iframe|video|audio|table)\b/i.test(String(nextHtml || '')),
+      )
+      const isNowFilled = Boolean((nextUrl && nextUrl !== '#') || hasHtmlNow)
+      if (!modalInitialStateRef.current.filled && !summaryAddedAt && isNowFilled) {
+        next.summaryAddedAt = String(Date.now())
+      } else if (!isNowFilled && summaryAddedAt) {
+        next.summaryAddedAt = ''
+      }
+    }
+    rawUpdateAttributes(next)
+  }
   const [postOptions, setPostOptions] = useState([])
   const [loadingPosts, setLoadingPosts] = useState(false)
   const [postSearch, setPostSearch] = useState('')
@@ -1260,8 +1296,86 @@ export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttri
 
   useFlushCollapse(editing, () => setEditing(false))
 
+  function isBtnContentFilled(btn) {
+    if (!btn || typeof btn !== 'object') return false
+    const hasUrl = Boolean(btn.url && btn.url !== '#')
+    const hasQuiz = Boolean(String(btn.quizId || '').trim())
+    const hasHtml = Boolean(
+      (btn.rawHtml && String(btn.rawHtml).replace(/<[^>]+>/g, '').trim()) ||
+        /<(?:img|iframe|video|audio|table)\b/i.test(String(btn.rawHtml || '')),
+    )
+    return hasUrl || hasQuiz || hasHtml
+  }
+
+  function serializeModalBtnFields(btn) {
+    return JSON.stringify({
+      label: btn?.label || '',
+      url: btn?.url || '',
+      quizId: btn?.quizId || '',
+      quizTitle: btn?.quizTitle || '',
+      rawHtml: btn?.rawHtml || '',
+    })
+  }
+
+  function openBtnConfigModal(modalSpec, btnObj) {
+    const key = `${modalSpec.rowKey}:${modalSpec.idx ?? 0}`
+    modalInitialStateRef.current = {
+      key,
+      filled: isBtnContentFilled(btnObj),
+      addedAt: btnObj?.addedAt || '',
+      snapshot: {
+        playLabel: playLabel || '',
+        playUrl: playUrl || '',
+        summaryHtml: summaryHtml || '',
+        summaryAddedAt: summaryAddedAt || '',
+        row1Json,
+        row2Json,
+        row3Json,
+        title: title || '',
+        btnKeyFields: serializeModalBtnFields(btnObj),
+      },
+    }
+    setActiveBtnModal(modalSpec)
+  }
+
+  async function handleCloseBtnModal(currentBtn) {
+    const snap = modalInitialStateRef.current?.snapshot
+    if (snap && currentBtn) {
+      const currentFields = serializeModalBtnFields(currentBtn)
+      if (currentFields !== snap.btnKeyFields) {
+        const ok = await adminConfirm('बिना सेव किए बदलाव हैं। क्या आप वाकई बिना सेव किए बंद करना चाहते हैं?')
+        if (!ok) return
+        rawUpdateAttributes({
+          playLabel: snap.playLabel,
+          playUrl: snap.playUrl,
+          summaryHtml: snap.summaryHtml,
+          summaryAddedAt: snap.summaryAddedAt,
+          row1Json: snap.row1Json,
+          row2Json: snap.row2Json,
+          row3Json: snap.row3Json,
+          title: snap.title,
+        })
+      }
+    }
+    setActiveBtnModal(null)
+  }
+
   function updateRowBtn(rowKey, list, idx, patch) {
-    const next = list.map((b, i) => (i === idx ? { ...b, ...patch } : b))
+    const modalKey = `${rowKey}:${idx}`
+    const wasFilledAtOpen =
+      modalInitialStateRef.current.key === modalKey ? modalInitialStateRef.current.filled : null
+    const next = list.map((b, i) => {
+      if (i !== idx) return b
+      const merged = { ...b, ...patch }
+      const wasFilled = wasFilledAtOpen !== null ? wasFilledAtOpen : isBtnContentFilled(b)
+      const isNowFilled = isBtnContentFilled(merged)
+      if (!wasFilled && !b?.addedAt && isNowFilled) {
+        merged.addedAt = Date.now()
+      } else if (!isNowFilled && merged.addedAt) {
+        delete merged.addedAt
+      }
+      return merged
+    })
     updateAttributes({ [rowKey]: JSON.stringify(next) })
   }
 
@@ -1429,11 +1543,13 @@ export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttri
       qCountRaw !== undefined && qCountRaw !== null && Number.isFinite(Number(qCountRaw))
         ? Number(qCountRaw)
         : null
+    const now = Date.now()
+    const wasQuizFilledAtOpen = modalInitialStateRef.current.filled
     const syncRow = (list, isTargetRow) =>
       list.map((b, i) => {
         if (isTargetRow && i === activeBtnModal.idx && !isQuizHeaderModal) {
           const act = inferChapterBtnAction(b)
-          return {
+          const nextBtn = {
             ...b,
             quizId: savedId,
             quizTitle: savedTitle,
@@ -1442,6 +1558,12 @@ export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttri
               ? { label: savedId ? `कुल प्रश्न : ${qCount}` : 'कुल प्रश्न : 0' }
               : {}),
           }
+          if (savedId && !wasQuizFilledAtOpen && !b?.addedAt) {
+            nextBtn.addedAt = now
+          } else if (!savedId && nextBtn.addedAt) {
+            delete nextBtn.addedAt
+          }
+          return nextBtn
         }
         const act = inferChapterBtnAction(b)
         if (
@@ -1454,7 +1576,7 @@ export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttri
               act === 'quiz_share' ||
               act === 'quiz_solved_pdf'))
         ) {
-          return {
+          const nextBtn = {
             ...b,
             quizId: savedId,
             quizTitle: savedTitle,
@@ -1463,6 +1585,12 @@ export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttri
               ? { label: savedId ? `कुल प्रश्न : ${qCount}` : 'कुल प्रश्न : 0' }
               : {}),
           }
+          if (savedId && act === 'quiz_play' && !wasQuizFilledAtOpen && !b?.addedAt) {
+            nextBtn.addedAt = now
+          } else if (!savedId && nextBtn.addedAt) {
+            delete nextBtn.addedAt
+          }
+          return nextBtn
         }
         return b
       })
@@ -1589,7 +1717,10 @@ export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttri
                 className={`sw-tpl-play-btn sw-tpl-share-btn${playEfCls ? ` ${playEfCls}` : ''}`}
                 onClick={(e) => {
                   e.stopPropagation()
-                  setActiveBtnModal({ rowKey: 'summary', idx: 0 })
+                  openBtnConfigModal(
+                    { rowKey: 'summary', idx: 0 },
+                    { url: playUrl || '#', rawHtml: summaryHtml || '', addedAt: summaryAddedAt || '' },
+                  )
                 }}
                 title="सारांश लिखें / संपादित करें"
                 aria-label="सारांश लिखें / संपादित करें"
@@ -1624,7 +1755,7 @@ export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttri
                 className={`sw-tpl-play-btn sw-tpl-share-btn${playEfCls ? ` ${playEfCls}` : ''}`}
                 onClick={(e) => {
                   e.stopPropagation()
-                  setActiveBtnModal({ rowKey: 'quiz_header', idx: 0 })
+                  openBtnConfigModal({ rowKey: 'quiz_header', idx: 0 }, headerLinkedQuizBtn)
                 }}
                 title="क्विज़ चुनें / जोड़ें"
                 aria-label="क्विज़ चुनें / जोड़ें"
@@ -1713,7 +1844,7 @@ export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttri
                     onClick={(e) => {
                       e.stopPropagation()
                       if (canEditBtn) {
-                        setActiveBtnModal({ rowKey: rowObj.key, idx: i })
+                        openBtnConfigModal({ rowKey: rowObj.key, idx: i }, btn)
                       } else {
                         setEditing((p) => !p)
                       }
@@ -1945,7 +2076,7 @@ export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttri
               aria-modal="true"
               style={{ zIndex: 9999, padding: 0 }}
               onClick={(e) => {
-                if (e.target === e.currentTarget) setActiveBtnModal(null)
+                if (e.target === e.currentTarget) handleCloseBtnModal(modalBtn)
               }}
             >
               <div
@@ -1979,7 +2110,7 @@ export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttri
                                 ? 'लीडरबोर्ड सेटिंग'
                                 : 'बटन सेटिंग'}
                   </h2>
-                  <button type="button" className="admin-pill-link" onClick={() => setActiveBtnModal(null)}>
+                  <button type="button" className="admin-pill-link" onClick={() => handleCloseBtnModal(modalBtn)}>
                     बंद करें
                   </button>
                 </div>
@@ -2067,7 +2198,27 @@ export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttri
                           <strong style={{ fontSize: '0.84rem' }}>
                             🔗 पोस्ट से लिंक करें (Google SEO व फास्ट लोडिंग के लिए सर्वश्रेष्ठ)
                           </strong>
-                          <div style={{ display: 'inline-flex', gap: 6 }}>
+                          <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                            <button
+                              type="button"
+                              className="adm-btn-primary"
+                              onClick={() => setActiveBtnModal(null)}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 5,
+                                padding: '5px 12px',
+                                fontSize: '0.74rem',
+                                fontWeight: 700,
+                                borderRadius: 8,
+                                border: '1px solid #15803d',
+                                background: '#16a34a',
+                                color: '#ffffff',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <Check size={13} /> सहेजें व बंद करें
+                            </button>
                             <button
                               type="button"
                               onClick={handleRefreshPosts}
@@ -2122,9 +2273,16 @@ export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttri
                             </option>
                             {filteredPosts.map((p) => {
                               const pUrl = `/post/${p.slug}`
+                              const isDupSlug = postOptions.some(
+                                (other) =>
+                                  other.id !== p.id &&
+                                  String(other.slug || '').trim().toLowerCase() ===
+                                    String(p.slug || '').trim().toLowerCase(),
+                              )
                               return (
                                 <option key={p.id} value={pUrl}>
                                   {p.title || p.slug} {p.status === 'draft' ? '(Draft)' : ''} — {pUrl}
+                                  {isDupSlug ? ' ⚠️ (डुप्लीकेट URL!)' : ''}
                                 </option>
                               )
                             })}
@@ -2147,7 +2305,7 @@ export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttri
                 className={`sw-tpl-play-btn sw-tpl-share-btn${playEfCls ? ` ${playEfCls}` : ''}`}
                 onClick={(e) => {
                   e.stopPropagation()
-                  setActiveBtnModal({ rowKey: 'quiz_header', idx: 0 })
+                  openBtnConfigModal({ rowKey: 'quiz_header', idx: 0 }, headerLinkedQuizBtn)
                 }}
                 title="क्विज़ चुनें / जोड़ें"
                 aria-label="क्विज़ चुनें / जोड़ें"
@@ -2349,7 +2507,7 @@ export function SwTemplateContainerView({ node, updateAttributes: rawUpdateAttri
                 className={`sw-tpl-play-btn sw-tpl-share-btn${playEfCls ? ` ${playEfCls}` : ''}`}
                 onClick={(e) => {
                   e.stopPropagation()
-                  setActiveBtnModal({ rowKey: 'quiz_header', idx: 0 })
+                  openBtnConfigModal({ rowKey: 'quiz_header', idx: 0 }, headerLinkedQuizBtn)
                 }}
                 title="क्विज़ चुनें / जोड़ें"
                 aria-label="क्विज़ चुनें / जोड़ें"

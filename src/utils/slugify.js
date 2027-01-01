@@ -1,3 +1,5 @@
+import { hasDevanagari, translateTextsToEnglish } from './translateHtml.js'
+
 const DEV_VOWELS = {
   अ: 'a', आ: 'a', इ: 'i', ई: 'i', उ: 'u', ऊ: 'u', ऋ: 'ri',
   ए: 'e', ऐ: 'ai', ओ: 'o', औ: 'au', ऑ: 'o',
@@ -45,7 +47,7 @@ const DEV_LOANWORD_PATTERNS = [
   [/सिलेबस/g, ' syllabus '],
   [/मॉडल/g, ' model '],
   [/पेपर/g, ' paper '],
-  [/समरी/g, ' summary '],
+  [/समरी|सारांश/g, ' summary '],
   [/गाइड/g, ' guide '],
   [/री?विजन/g, ' revision '],
   [/ऑनलाइन/g, ' online '],
@@ -106,7 +108,7 @@ export function transliterateDevanagari(input) {
   return out
 }
 
-export function toShortAsciiSlug(value, fallbackPrefix = 'post', maxLength = 24) {
+export function toShortAsciiSlug(value, fallbackPrefix = 'post', maxLength = 52) {
   const romanized = transliterateDevanagari(value)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -123,6 +125,41 @@ export function toShortAsciiSlug(value, fallbackPrefix = 'post', maxLength = 24)
   const lastDash = sliced.lastIndexOf('-')
   const trimmed = lastDash >= Math.floor(maxLength * 0.5) ? sliced.slice(0, lastDash) : sliced
   return trimmed.replace(/-+$/g, '') || romanized.slice(0, maxLength)
+}
+
+const englishSlugCache = new Map()
+
+export async function translateTitleToEnglishSlug(
+  value,
+  fallbackPrefix = 'post',
+  maxLength = 56,
+) {
+  const raw = String(value || '').trim()
+  if (!raw) return toShortAsciiSlug('', fallbackPrefix, maxLength)
+  if (!hasDevanagari(raw)) {
+    return toShortAsciiSlug(raw, fallbackPrefix, maxLength)
+  }
+  const cacheKey = `${raw}::${maxLength}`
+  if (englishSlugCache.has(cacheKey)) {
+    return englishSlugCache.get(cacheKey)
+  }
+  try {
+    const translatedList = await Promise.race([
+      translateTextsToEnglish([raw], 'en'),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3500)),
+    ])
+    const translated = Array.isArray(translatedList) ? String(translatedList[0] || '').trim() : ''
+    if (translated && !hasDevanagari(translated)) {
+      const slug = toShortAsciiSlug(translated, fallbackPrefix, maxLength)
+      if (slug) {
+        englishSlugCache.set(cacheKey, slug)
+        return slug
+      }
+    }
+  } catch {
+    // Fall back to transliteration if translation fails or times out
+  }
+  return toShortAsciiSlug(raw, fallbackPrefix, maxLength)
 }
 
 export function slugify(value, fallbackPrefix = 'item') {

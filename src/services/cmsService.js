@@ -14,7 +14,7 @@ import {
   writeBatch,
 } from 'firebase/firestore'
 import { db } from '../firebase.js'
-import { slugify, toMillis, toShortAsciiSlug } from '../utils/slugify.js'
+import { slugify, toMillis, toShortAsciiSlug, translateTitleToEnglishSlug } from '../utils/slugify.js'
 import {
   normalizeRtdbList,
   readR2CacheMeta,
@@ -23,6 +23,7 @@ import {
   writeRtdbNode,
 } from './rtdbHelper.js'
 import { idbGet, idbSet } from '../utils/idbCache.js'
+import { invalidatePostShareContextCache } from '../utils/postShareContext.js'
 
 function ensureDb() {
   if (!db) {
@@ -358,9 +359,32 @@ export function normalizeInteractiveCard(raw) {
 
 export async function savePost({ id, existingPost, data, user, mode = 'draft' }) {
   const firestore = ensureDb()
-  const normalizedSlug = data.slug
+  const baseSlug = data.slug
     ? slugify(data.slug, 'post')
-    : toShortAsciiSlug(data.title, 'post')
+    : await translateTitleToEnglishSlug(data.title, 'post')
+  let normalizedSlug = baseSlug
+  try {
+    const slugMatches = await getDocs(
+      query(collection(firestore, 'posts'), where('slug', '==', normalizedSlug)),
+    )
+    const hasCollision = slugMatches.docs.some((d) => d.id !== id)
+    if (hasCollision) {
+      const allSnap = await getDocs(collection(firestore, 'posts'))
+      const taken = new Set(
+        allSnap.docs
+          .filter((d) => d.id !== id)
+          .map((d) => String(d.data()?.slug || '').trim().toLowerCase())
+          .filter(Boolean),
+      )
+      let suffix = 2
+      while (taken.has(`${baseSlug}-${suffix}`.toLowerCase())) {
+        suffix += 1
+      }
+      normalizedSlug = `${baseSlug}-${suffix}`
+    }
+  } catch (err) {
+    console.warn('[cmsService] Slug uniqueness check warning:', err)
+  }
   const categories = normalizeStringArray(data.categories)
   const tags = normalizeStringArray(data.tags)
   const authorName = (data.author || user?.displayName || user?.email || 'Admin').trim()
@@ -464,6 +488,7 @@ export async function savePost({ id, existingPost, data, user, mode = 'draft' })
   }
 
   if (mode !== 'autosave') {
+    invalidatePostShareContextCache()
     void syncPublishedPostsToRtdb().catch((err) =>
       console.warn('[cmsService] Background R2 posts sync warning:', err),
     )
@@ -872,19 +897,22 @@ export async function savePage({ id, existingPage, data, user, status = 'draft' 
     payload.publishedAt = existingPage?.publishedAt || serverTimestamp()
   }
 
+  const externalMenuPayload = useExternalCache ? buildExternalPageMenusPayload(menusJson) : null
+
   let targetId = id
   if (targetId) {
     if (useExternalCache) {
       const [savedExternal] = await Promise.all([
-        writeRtdbNode(
-          `public_cache/page_menus_${targetId}`,
-          buildExternalPageMenusPayload(menusJson),
-        ),
+        writeRtdbNode(`public_cache/page_menus_${targetId}`, externalMenuPayload),
         updateDoc(doc(firestore, 'pages', targetId), payload),
       ])
       if (!savedExternal) {
         throw new Error('पेज मेन्यू डेटा सेव करने में त्रुटि हुई। कृपया पुनः प्रयास करें।')
       }
+      void idbSet(`swadhyay_page_menus_${targetId}`, {
+        updatedAtMs: externalMenuPayload.updatedAtMs,
+        menus: normalizedMenus,
+      })
     } else {
       await updateDoc(doc(firestore, 'pages', targetId), payload)
     }
@@ -897,13 +925,18 @@ export async function savePage({ id, existingPage, data, user, status = 'draft' 
     if (useExternalCache) {
       const savedExternal = await writeRtdbNode(
         `public_cache/page_menus_${targetId}`,
-        buildExternalPageMenusPayload(menusJson),
+        externalMenuPayload,
       )
       if (!savedExternal) {
         throw new Error('पेज मेन्यू डेटा सेव करने में त्रुटि हुई। कृपया पुनः प्रयास करें।')
       }
+      void idbSet(`swadhyay_page_menus_${targetId}`, {
+        updatedAtMs: externalMenuPayload.updatedAtMs,
+        menus: normalizedMenus,
+      })
     }
   }
+  invalidatePostShareContextCache()
   void syncPublishedPagesToRtdb()
   return { id: targetId, slug: normalizedSlug }
 }

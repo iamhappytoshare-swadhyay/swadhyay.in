@@ -812,7 +812,7 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
         insertAtSavedSelection([
           {
             type: 'swContainerCard',
-            attrs: { title: '', theme: 'royal', savedAt: String(Date.now()) },
+            attrs: { title: '', theme: 'royal', createdAt: String(Date.now()), savedAt: String(Date.now()) },
             content: [{ type: 'paragraph' }],
           },
           {
@@ -905,6 +905,7 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
                   { id: 'r2_3', label: 'लीडरबोर्ड', url: '#', action: 'quiz_leaderboard', quizId: '', quizTitle: '' },
                 ]),
                 row3Json: '[]',
+                createdAt: String(Date.now()),
                 savedAt: String(Date.now()),
               }
             : isQuizContainer
@@ -926,6 +927,7 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
                     { id: 'r2_3', label: 'लीडरबोर्ड', url: '#', action: 'quiz_leaderboard', quizId: '', quizTitle: '' },
                   ]),
                   row3Json: '[]',
+                  createdAt: String(Date.now()),
                   savedAt: String(Date.now()),
                 }
             : {
@@ -945,6 +947,7 @@ const RichTextEditorInner = forwardRef(function RichTextEditorInner(
                   { id: 'r2_3', label: 'लीडरबोर्ड', url: '#' },
                 ]),
                 row3Json: '[]',
+                createdAt: String(Date.now()),
                 savedAt: String(Date.now()),
               },
         })
