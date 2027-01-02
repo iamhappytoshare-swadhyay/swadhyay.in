@@ -227,6 +227,32 @@ export default function PostsManager({ onEditorOpenChange }) {
     }
   }, [])
 
+  useEffect(() => {
+    try {
+      const rawDraft = sessionStorage.getItem('swadhyay_rss_post_draft')
+      if (!rawDraft) return
+      sessionStorage.removeItem('swadhyay_rss_post_draft')
+      const draft = JSON.parse(rawDraft)
+      if (!draft || typeof draft !== 'object') return
+      setEditingPost({})
+      setSlugTouched(false)
+      slugTouchedRef.current = false
+      dirtyRef.current = true
+      isDirtyRef.current = true
+      setIsDirty(true)
+      setForm((prev) => ({
+        ...buildEmptyForm(user),
+        ...prev,
+        title: draft.title || '',
+        content: draft.content || '',
+        shortDescription: draft.shortDescription || '',
+        categories: Array.isArray(draft.categories) ? draft.categories : [],
+        tags: Array.isArray(draft.tags) ? draft.tags : [],
+      }))
+      setStatusMessage('RSS खबर से नया पोस्ट ड्राफ्ट तैयार किया गया है — कृपया समीक्षा कर सेव/प्रकाशित करें।')
+    } catch {}
+  }, [user])
+
   const mergedCategories = useMemo(() => {
     const map = new Map()
     for (const c of BUILTIN_CATEGORIES) map.set(c.slug, c)

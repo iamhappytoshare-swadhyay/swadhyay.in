@@ -29,6 +29,8 @@ export const ADMIN_NAV_GROUPS = [
       { id: 'quizzes', label: 'Quizzes', icon: 'HelpCircle', description: 'Manage quizzes, question banks, negative marking, and results.' },
       { id: 'practice', label: 'Practice', icon: 'HelpCircle', description: 'Manage practice sets, question banks, negative marking, and results.' },
       { id: 'current_affairs', label: 'समसामयिकी', icon: 'Newspaper', description: 'Manage current affairs quizzes, 1-liners, and PDFs without categories.' },
+      { id: 'current_affairs_updates', label: 'समसामयिकी अपडेट अलर्ट', icon: 'AlertTriangle', description: 'Gemini / Groq AI द्वारा /page/current-aff की पुरानी प्रविष्टियों के लिए Updation Required अलर्ट।' },
+      { id: 'exam_rss_feed', label: 'परीक्षा न्यूज़ RSS', icon: 'Rss', description: '0 API क्रेडिट में देश-विदेश की परीक्षा-उपयोगी ताज़ा खबरों व सरकारी विज्ञप्तियों का लाइव RSS फ़ीड।' },
       { id: 'exam_dates', label: 'Exam Dates & Timer', icon: 'Clock', description: 'Manage exam apply dates, last dates, exam dates, and live countdown cards.' },
       { id: 'reports', label: 'Question Reports', icon: 'AlertTriangle', description: 'Review reported question errors, student descriptions, and attachments.' },
     ],

@@ -54,6 +54,8 @@ const PATH_TO_VIEW = {
   '/exam-updates': 'timer',
   '/page/exam-update': 'timer',
   '/page/exam-updates': 'timer',
+  '/news': 'news',
+  '/page/news': 'news',
   '/practice': 'practice',
   '/page/practice': 'practice',
   '/ncert': 'ncert',
@@ -298,6 +300,14 @@ export function readHash() {
     return 'timer'
   }
 
+  if (
+    lowerPath === '/news' ||
+    lowerPath.startsWith('/news/') ||
+    lowerPath === '/page/news' ||
+    lowerPath.startsWith('/page/news/')
+  ) {
+    return 'news'
+  }
   if (lowerPath === '/practice' || lowerPath === '/practice/' || lowerPath === '/page/practice') {
     return 'practice'
   }

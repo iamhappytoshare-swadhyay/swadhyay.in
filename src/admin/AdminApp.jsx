@@ -23,6 +23,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
+  Rss,
   Search,
   SearchCheck,
   Settings,
@@ -41,6 +42,8 @@ import AdminDashboard from './AdminDashboard.jsx'
 import AnalyticsManager from './AnalyticsManager.jsx'
 import CategoriesManager from './CategoriesManager.jsx'
 import CommentsManager from './CommentsManager.jsx'
+import CurrentAffairsUpdatesManager from './CurrentAffairsUpdatesManager.jsx'
+import ExamRssFeedManager from './ExamRssFeedManager.jsx'
 import LogsBackupManager from './LogsBackupManager.jsx'
 import MediaLibrary from './MediaLibrary.jsx'
 import NcertManager from './NcertManager.jsx'
@@ -58,6 +61,7 @@ import SettingsManager from './SettingsManager.jsx'
 import UsersManager from './UsersManager.jsx'
 import LeaderboardManager from './LeaderboardManager.jsx'
 import { subscribePendingComments } from '../services/commentService.js'
+import { getCaMonitorState } from '../services/adminApi.js'
 import {
   DEFAULT_PERMISSION_MATRIX,
   canAccessModule,
@@ -82,6 +86,8 @@ const ICON_MAP = {
   Users,
   Bell,
   BarChart3,
+  RefreshCw,
+  Rss,
   SearchCheck,
   Menu,
   Megaphone,
@@ -145,6 +151,7 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
   const [navSearch, setNavSearch] = useState('')
   const [avatarFailed, setAvatarFailed] = useState(false)
   const [pendingComments, setPendingComments] = useState([])
+  const [pendingCaAlerts, setPendingCaAlerts] = useState([])
   const [notifOpen, setNotifOpen] = useState(false)
   const [reportsTypeFilter, setReportsTypeFilter] = useState('all')
   const [dashboardRefreshTick, setDashboardRefreshTick] = useState(0)
@@ -167,7 +174,21 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
   useEffect(() => {
     const unsubscribe = subscribePendingComments(setPendingComments)
     getPermissionMatrix().then(setPermissionMatrix).catch(() => {})
-    return () => unsubscribe()
+    getCaMonitorState()
+      .then((res) => {
+        const list = Array.isArray(res?.alerts) ? res.alerts : []
+        setPendingCaAlerts(list.filter((a) => a.status === 'pending'))
+      })
+      .catch(() => {})
+    const onCaUpdated = (ev) => {
+      const list = Array.isArray(ev?.detail?.alerts) ? ev.detail.alerts : []
+      setPendingCaAlerts(list.filter((a) => a.status === 'pending'))
+    }
+    window.addEventListener('swadhyay:ca-alerts-updated', onCaUpdated)
+    return () => {
+      unsubscribe()
+      window.removeEventListener('swadhyay:ca-alerts-updated', onCaUpdated)
+    }
   }, [])
 
   useEffect(() => {
@@ -326,20 +347,62 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
               type="button"
               className="admin-icon-btn admin-notif-btn"
               onClick={() => setNotifOpen((prev) => !prev)}
-              aria-label={`Notifications (${pendingComments.length} pending comments)`}
+              aria-label={`Notifications (${pendingComments.length + pendingCaAlerts.length} pending)`}
               aria-expanded={notifOpen}
               title="Notifications"
             >
               <Bell size={18} />
-              {pendingComments.length > 0 ? (
+              {pendingComments.length + pendingCaAlerts.length > 0 ? (
                 <span className="admin-notif-badge">
-                  {pendingComments.length > 99 ? '99+' : pendingComments.length}
+                  {pendingComments.length + pendingCaAlerts.length > 99
+                    ? '99+'
+                    : pendingComments.length + pendingCaAlerts.length}
                 </span>
               ) : null}
             </button>
 
             {notifOpen ? (
-              <div className="admin-notif-dropdown" role="dialog" aria-label="Comment notifications">
+              <div className="admin-notif-dropdown" role="dialog" aria-label="Notifications">
+                {pendingCaAlerts.length > 0 ? (
+                  <>
+                    <div className="admin-notif-head">
+                      <strong>⚠️ समसामयिकी अपडेट ({pendingCaAlerts.length})</strong>
+                      <button
+                        type="button"
+                        className="cmt-inline-link"
+                        onClick={() => {
+                          setNotifOpen(false)
+                          selectSection('current_affairs_updates')
+                        }}
+                      >
+                        सभी देखें
+                      </button>
+                    </div>
+                    <ul className="admin-notif-list" style={{ marginBottom: 8 }}>
+                      {pendingCaAlerts.slice(0, 4).map((al) => (
+                        <li key={al.id}>
+                          <button
+                            type="button"
+                            className="admin-notif-item"
+                            onClick={() => {
+                              setNotifOpen(false)
+                              selectSection('current_affairs_updates')
+                            }}
+                          >
+                            <div className="admin-notif-item-head">
+                              <strong>{al.topicTitle}</strong>
+                              <span className="cmt-new-badge" style={{ background: '#ef4444' }}>
+                                UPDATE
+                              </span>
+                            </div>
+                            <span className="admin-notif-item-post">{al.sourceTitle}</span>
+                            <span className="admin-notif-item-text">{al.latestUpdate}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : null}
                 <div className="admin-notif-head">
                   <strong>Pending Comments ({pendingComments.length})</strong>
                   <button
@@ -437,7 +500,7 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
       />
 
       {(() => {
-        const rightGroupIds = new Set(['growth', 'system'])
+        const rightGroupIds = new Set(['overview', 'growth', 'system'])
         const leftGroups = filteredGroups.filter((g) => !rightGroupIds.has(g.id))
         const rightGroups = filteredGroups.filter((g) => rightGroupIds.has(g.id))
 
@@ -457,11 +520,16 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
                       title={collapsed ? item.label : undefined}
                       onClick={() => selectSection(item.id)}
                     >
-                      <NavIcon size={18} />
+                      <NavIcon size={16} />
                       <span className="admin-nav-item-label">{item.label}</span>
                       {item.id === 'comments' && pendingComments.length > 0 ? (
                         <span className="admin-nav-badge is-count">
                           {pendingComments.length > 99 ? '99+' : pendingComments.length}
+                        </span>
+                      ) : null}
+                      {item.id === 'current_affairs_updates' && pendingCaAlerts.length > 0 ? (
+                        <span className="admin-nav-badge is-count">
+                          {pendingCaAlerts.length > 99 ? '99+' : pendingCaAlerts.length}
                         </span>
                       ) : null}
                       {item.superAdminOnly ? (
@@ -535,6 +603,10 @@ export default function AdminApp({ sectionId, theme, onTheme }) {
           <QuizManager key="practice" mode="practice" />
         ) : currentSection.id === 'current_affairs' ? (
           <QuizManager key="current_affairs" mode="current_affairs" hideCategory />
+        ) : currentSection.id === 'current_affairs_updates' ? (
+          <CurrentAffairsUpdatesManager />
+        ) : currentSection.id === 'exam_rss_feed' ? (
+          <ExamRssFeedManager />
         ) : currentSection.id === 'exam_dates' ? (
           <ExamDatesManager />
         ) : currentSection.id === 'reports' ? (

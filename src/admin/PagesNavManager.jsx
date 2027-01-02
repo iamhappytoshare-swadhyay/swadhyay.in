@@ -483,6 +483,16 @@ export default function PagesNavManager({ onEditorOpenChange }) {
     }
   }, [menuItems, pages])
 
+  const filterCounts = useMemo(() => {
+    let header = 0
+    let footer = 0
+    for (const r of allUnifiedRows) {
+      if (r.kind === 'menu' && r.location === 'header') header += 1
+      else if (r.kind === 'menu' && r.location === 'footer') footer += 1
+    }
+    return { header, footer, all: allUnifiedRows.length }
+  }, [allUnifiedRows])
+
   function populateEditForm(row) {
     skipDirtyRef.current = true
     setIsDirty(false)
@@ -552,7 +562,11 @@ export default function PagesNavManager({ onEditorOpenChange }) {
     if (loading) return
     if (urlEditor.mode === 'edit' && urlEditor.key) {
       if (initializedKey === urlEditor.key) return
-      const target = allUnifiedRows.find((r) => r.key === urlEditor.key)
+      const target = allUnifiedRows.find(
+        (r) =>
+          r.key === urlEditor.key ||
+          (urlEditor.key.startsWith('page_') && r.page?.id === urlEditor.key.slice(5)),
+      )
       if (target) {
         populateEditForm(target)
         setInitializedKey(urlEditor.key)
@@ -1850,16 +1864,6 @@ export default function PagesNavManager({ onEditorOpenChange }) {
       </div>
     )
   }
-
-  const filterCounts = useMemo(() => {
-    let header = 0
-    let footer = 0
-    for (const r of allUnifiedRows) {
-      if (r.kind === 'menu' && r.location === 'header') header += 1
-      else if (r.kind === 'menu' && r.location === 'footer') footer += 1
-    }
-    return { header, footer, all: allUnifiedRows.length }
-  }, [allUnifiedRows])
 
   return (
     <div className="admin-page mnu-page mnu-workspace">

@@ -5,6 +5,7 @@ import ErrorBoundary from './ErrorBoundary.jsx'
 const PostCommentsSection = lazy(() => import('./PostCommentsSection.jsx'))
 const UniversalPostRenderer = lazy(() => import('./UniversalPostRenderer.jsx'))
 const ExamDatesPage = lazy(() => import('./ExamDatesPage.jsx'))
+const ExamNewsFeedPage = lazy(() => import('./ExamNewsFeedPage.jsx'))
 const InteractiveInfoCard = lazy(() => import('./InteractiveInfoCard.jsx'))
 const SwHtmlViewerModal = lazy(() => import('./SwHtmlViewerModal.jsx'))
 import PageMenuBar from './PageMenuBar.jsx'
@@ -5498,6 +5499,14 @@ function renderBody({
         onTheme={onTheme}
         onLang={onLang}
       />
+    )
+  }
+  if (view === 'news' || (view === 'page' && String(routeSlug || '').toLowerCase() === 'news')) {
+    const newsSiteLang = t?.locale === 'en' || t?.lang === 'en' || t?.nav?.home === 'Home' ? 'en' : 'hi'
+    return (
+      <Suspense fallback={<div className="panel" style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted, #64748b)' }}>समाचार लोड हो रहे हैं…</div>}>
+        <ExamNewsFeedPage siteLang={newsSiteLang} onLang={onLang} />
+      </Suspense>
     )
   }
   if (view === 'page') {
